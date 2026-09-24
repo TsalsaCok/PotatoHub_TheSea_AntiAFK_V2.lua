@@ -16,7 +16,7 @@ local alive = true
 local conns = {}
 local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; return c end
 
-local S = { Chest=false, Fly=false, ESP=false, AntiAFK=false }
+local S = { Chest=false, Fly=false, ESP=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -457,6 +457,7 @@ end)
 section("Visuals")
 tg("ESP", "Item ESP", "loot blue, chests gold, creatures red + distance")
 
+section("Misc")
 btn("Reset Chest List", function(b)
     chestDone = {}
     say("chest list cleared")
@@ -548,10 +549,8 @@ bind(RunS.Heartbeat, function()
     if not alive or os.clock() < nextStat then return end
     nextStat = os.clock() + 0.2
     local h = hum()
-
-
-    stat.Text = string.format(
-        "  %s\n  Food %d   O2 %d   HP %s\n  chests opened %d\n  %s",
+        stat.Text = string.format(
+        "  %s\n  Food %d   O2 %d   HP %s\n  chests opened %d\n  Anti AFK: %s\n  %s",
         mode,
         math.floor(tonumber(att("Food")) or 0),
         math.floor(tonumber(att("O2")) or 0),
@@ -572,6 +571,7 @@ local function u()
     getgenv().__POTATO_SEA = nil
 end
 bind(UIS.InputBegan, function(i, gp)
+    if not gp and i.KeyCode == Enum.KeyCode.B then m.Visible = not m.Visible end
     if not gp and i.KeyCode == Enum.KeyCode.End then u() end
 end)
 
@@ -580,4 +580,4 @@ do
     baseCF = hp and hp.CFrame or nil
 end
 getgenv().__POTATO_SEA = { S=S, u=u, net=network, stats=stats, base=returnToBase }
-warn("[POTATO SEA] loaded. C toggles fly. Unload: End.")
+warn("[POTATO SEA] loaded. C toggles fly. B hides/shows GUI. Unload: End.")
