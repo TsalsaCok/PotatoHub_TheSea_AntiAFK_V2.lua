@@ -3,11 +3,20 @@
 
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
 
 local player = Players.LocalPlayer
 local waypoints = {}
 local selected = nil
 local lastClickIndex, lastClickTime = nil, 0
+
+local NORMAL_SIZE = UDim2.fromOffset(310, 410)
+local MAX_SIZE = UDim2.fromOffset(420, 560)
+local TITLE_H = 35
+local MIN_SIZE = UDim2.fromOffset(310, TITLE_H)
+
+local mode = "normal" -- "normal" | "max" | "min"
+local connections = {}
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "WaypointManager"
@@ -15,10 +24,11 @@ gui.ResetOnSpawn = false
 gui.Parent = player:WaitForChild("PlayerGui")
 
 local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(310, 410)
+main.Size = NORMAL_SIZE
 main.Position = UDim2.new(0.5, -155, 0.5, -205)
 main.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
 main.BorderSizePixel = 0
+main.ClipsDescendants = true
 main.Parent = gui
 
 local corner = Instance.new("UICorner")
@@ -34,42 +44,85 @@ local function make(class, parent, props)
     return obj
 end
 
-local title = make("TextLabel", main, {
-    Size = UDim2.new(1, -20, 0, 35),
-    Position = UDim2.fromOffset(10, 5),
+---------------------------------------------------------------------
+-- TITLE BAR
+---------------------------------------------------------------------
+local titleBar = make("Frame", main, {
+    Size = UDim2.new(1, 0, 0, TITLE_H),
+    BackgroundColor3 = Color3.fromRGB(22, 24, 31),
+    BorderSizePixel = 0
+})
+make("UICorner", titleBar, {CornerRadius = UDim.new(0, 10)})
+
+make("TextLabel", titleBar, {
+    Size = UDim2.new(1, -110, 1, 0),
+    Position = UDim2.fromOffset(12, 0),
     BackgroundTransparency = 1,
     Text = "WAYPOINT MANAGER",
-    TextColor3 = Color3.new(1,1,1),
-    TextSize = 17,
+    TextColor3 = Color3.new(1, 1, 1),
+    TextSize = 15,
+    TextXAlignment = Enum.TextXAlignment.Left,
     Font = Enum.Font.GothamBold
 })
 
-local saveBtn = make("TextButton", main, {
+local function controlButton(text, offsetFromRight, color)
+    return make("TextButton", titleBar, {
+        Size = UDim2.fromOffset(26, 22),
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -offsetFromRight, 0.5, 0),
+        BackgroundColor3 = color,
+        Text = text,
+        TextColor3 = Color3.new(1, 1, 1),
+        Font = Enum.Font.GothamBold,
+        TextSize = 13,
+        AutoButtonColor = true
+    })
+end
+
+local closeBtn = controlButton("✕", 8, Color3.fromRGB(170, 60, 60))
+local maxBtn = controlButton("□", 40, Color3.fromRGB(60, 130, 90))
+local minBtn = controlButton("–", 72, Color3.fromRGB(160, 120, 40))
+for _, b in ipairs({closeBtn, maxBtn, minBtn}) do
+    make("UICorner", b, {CornerRadius = UDim.new(0, 5)})
+end
+
+---------------------------------------------------------------------
+-- CONTENT (semua isi window ada di sini)
+---------------------------------------------------------------------
+local content = make("Frame", main, {
+    Size = UDim2.new(1, 0, 1, -TITLE_H),
+    Position = UDim2.fromOffset(0, TITLE_H),
+    BackgroundTransparency = 1,
+    ClipsDescendants = true
+})
+
+local saveBtn = make("TextButton", content, {
     Size = UDim2.new(1, -20, 0, 35),
-    Position = UDim2.fromOffset(10, 45),
+    Position = UDim2.fromOffset(10, 8),
     BackgroundColor3 = Color3.fromRGB(45, 125, 90),
     Text = "+ SAVE CURRENT POSITION",
-    TextColor3 = Color3.new(1,1,1),
+    TextColor3 = Color3.new(1, 1, 1),
     Font = Enum.Font.GothamBold,
     TextSize = 13
 })
 
-local search = make("TextBox", main, {
+local search = make("TextBox", content, {
     Size = UDim2.new(1, -20, 0, 30),
-    Position = UDim2.fromOffset(10, 88),
+    Position = UDim2.fromOffset(10, 51),
     BackgroundColor3 = Color3.fromRGB(45, 47, 57),
     PlaceholderText = "Search waypoint...",
     Text = "",
-    TextColor3 = Color3.new(1,1,1),
-    PlaceholderColor3 = Color3.fromRGB(170,170,170),
+    TextColor3 = Color3.new(1, 1, 1),
+    PlaceholderColor3 = Color3.fromRGB(170, 170, 170),
     ClearTextOnFocus = false,
     Font = Enum.Font.Gotham,
     TextSize = 12
 })
 
-local list = make("ScrollingFrame", main, {
-    Size = UDim2.new(1, -20, 0, 165),
-    Position = UDim2.fromOffset(10, 125),
+-- list memanjang mengikuti tinggi window
+local list = make("ScrollingFrame", content, {
+    Size = UDim2.new(1, -20, 1, -(88 + 118)),
+    Position = UDim2.fromOffset(10, 88),
     BackgroundColor3 = Color3.fromRGB(38, 40, 49),
     BorderSizePixel = 0,
     CanvasSize = UDim2.new(),
@@ -81,12 +134,14 @@ local layout = make("UIListLayout", list, {
     SortOrder = Enum.SortOrder.LayoutOrder
 })
 
-local info = make("TextLabel", main, {
+local info = make("TextLabel", content, {
     Size = UDim2.new(1, -20, 0, 25),
-    Position = UDim2.fromOffset(10, 295),
+    AnchorPoint = Vector2.new(0, 1),
+    Position = UDim2.new(0, 10, 1, -90),
     BackgroundTransparency = 1,
     Text = "Selected: none",
-    TextColor3 = Color3.fromRGB(210,210,210),
+    TextColor3 = Color3.fromRGB(210, 210, 210),
+    TextXAlignment = Enum.TextXAlignment.Left,
     Font = Enum.Font.Gotham,
     TextSize = 11
 })
@@ -111,11 +166,8 @@ local function teleportTo(wp)
         return
     end
 
-    -- reset kecepatan agar tidak terlempar setelah pindah
     root.AssemblyLinearVelocity = Vector3.zero
     root.AssemblyAngularVelocity = Vector3.zero
-
-    -- naik 3 stud supaya tidak menyangkut di lantai
     root.CFrame = wp.cframe + Vector3.new(0, 3, 0)
 
     info.Text = "Teleported: " .. wp.name
@@ -158,7 +210,7 @@ local function refresh()
                 and Color3.fromRGB(65, 90, 130)
                 or Color3.fromRGB(52, 54, 65),
             Text = (wp.favorite and "★ " or "   ") .. wp.name,
-            TextColor3 = Color3.new(1,1,1),
+            TextColor3 = Color3.new(1, 1, 1),
             Font = Enum.Font.Gotham,
             TextSize = 12
         })
@@ -166,7 +218,6 @@ local function refresh()
         btn.MouseButton1Click:Connect(function()
             local now = os.clock()
 
-            -- klik dua kali pada item yang sama = teleport
             if lastClickIndex == index and now - lastClickTime < 0.4 then
                 lastClickIndex = nil
                 selected = index
@@ -207,13 +258,13 @@ search:GetPropertyChangedSignal("Text"):Connect(refresh)
 ---------------------------------------------------------------------
 -- TOMBOL AKSI
 ---------------------------------------------------------------------
--- Tombol teleport (lebar penuh)
-local tpBtn = make("TextButton", main, {
+local tpBtn = make("TextButton", content, {
     Size = UDim2.new(1, -20, 0, 34),
-    Position = UDim2.fromOffset(10, 322),
+    AnchorPoint = Vector2.new(0, 1),
+    Position = UDim2.new(0, 10, 1, -52),
     BackgroundColor3 = Color3.fromRGB(110, 80, 170),
     Text = "TELEPORT",
-    TextColor3 = Color3.new(1,1,1),
+    TextColor3 = Color3.new(1, 1, 1),
     Font = Enum.Font.GothamBold,
     TextSize = 13
 })
@@ -227,29 +278,42 @@ tpBtn.MouseButton1Click:Connect(function()
     teleportTo(waypoints[selected])
 end)
 
-local function actionButton(text, x, color, callback)
-    local btn = make("TextButton", main, {
-        Size = UDim2.fromOffset(90, 32),
-        Position = UDim2.fromOffset(x, 366),
+local actionRow = make("Frame", content, {
+    Size = UDim2.new(1, -20, 0, 32),
+    AnchorPoint = Vector2.new(0, 1),
+    Position = UDim2.new(0, 10, 1, -10),
+    BackgroundTransparency = 1
+})
+make("UIListLayout", actionRow, {
+    FillDirection = Enum.FillDirection.Horizontal,
+    Padding = UDim.new(0, 5),
+    SortOrder = Enum.SortOrder.LayoutOrder
+})
+
+local function actionButton(text, order, color, callback)
+    local btn = make("TextButton", actionRow, {
+        Size = UDim2.new(1/3, -4, 1, 0),
+        LayoutOrder = order,
         BackgroundColor3 = color,
         Text = text,
-        TextColor3 = Color3.new(1,1,1),
+        TextColor3 = Color3.new(1, 1, 1),
         Font = Enum.Font.GothamBold,
         TextSize = 11
     })
     btn.MouseButton1Click:Connect(callback)
 end
 
-actionButton("RENAME", 10, Color3.fromRGB(65,90,130), function()
+actionButton("RENAME", 1, Color3.fromRGB(65, 90, 130), function()
     if not selected or not waypoints[selected] then return end
 
     local wp = waypoints[selected]
-    local box = make("TextBox", main, {
+    local box = make("TextBox", content, {
         Size = UDim2.fromOffset(200, 35),
-        Position = UDim2.fromOffset(55, 185),
-        BackgroundColor3 = Color3.fromRGB(65,65,75),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.45),
+        BackgroundColor3 = Color3.fromRGB(65, 65, 75),
         Text = wp.name,
-        TextColor3 = Color3.new(1,1,1),
+        TextColor3 = Color3.new(1, 1, 1),
         ClearTextOnFocus = false,
         Font = Enum.Font.Gotham,
         TextSize = 13,
@@ -267,13 +331,13 @@ actionButton("RENAME", 10, Color3.fromRGB(65,90,130), function()
     box:CaptureFocus()
 end)
 
-actionButton("FAVORITE", 110, Color3.fromRGB(145,110,45), function()
+actionButton("FAVORITE", 2, Color3.fromRGB(145, 110, 45), function()
     if not selected or not waypoints[selected] then return end
     waypoints[selected].favorite = not waypoints[selected].favorite
     refresh()
 end)
 
-actionButton("DELETE", 210, Color3.fromRGB(145,60,60), function()
+actionButton("DELETE", 3, Color3.fromRGB(145, 60, 60), function()
     if not selected or not waypoints[selected] then return end
     table.remove(waypoints, selected)
     selected = nil
@@ -282,11 +346,70 @@ actionButton("DELETE", 210, Color3.fromRGB(145,60,60), function()
 end)
 
 ---------------------------------------------------------------------
--- DRAG WINDOW
+-- WINDOW CONTROLS: MINIMIZE / MAXIMIZE / CLOSE
+---------------------------------------------------------------------
+local tweenInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+local function applyMode(newMode)
+    mode = newMode
+
+    local targetSize
+    if mode == "min" then
+        targetSize = MIN_SIZE
+        minBtn.Text = "▢"
+    elseif mode == "max" then
+        targetSize = MAX_SIZE
+        content.Visible = true
+        minBtn.Text = "–"
+    else
+        targetSize = NORMAL_SIZE
+        content.Visible = true
+        minBtn.Text = "–"
+    end
+
+    local tween = TweenService:Create(main, tweenInfo, {Size = targetSize})
+    tween.Completed:Connect(function()
+        if mode == "min" then
+            content.Visible = false -- layout disembunyikan, title bar tetap
+        else
+            refresh()
+        end
+    end)
+    tween:Play()
+end
+
+-- minimize: toggle antara minimize dan normal
+minBtn.MouseButton1Click:Connect(function()
+    if mode == "min" then
+        applyMode("normal")
+    else
+        applyMode("min")
+    end
+end)
+
+-- maximize: toggle antara maximize dan normal (kalau sedang minimize -> normal)
+maxBtn.MouseButton1Click:Connect(function()
+    if mode == "normal" then
+        applyMode("max")
+    else
+        applyMode("normal")
+    end
+end)
+
+-- close: hapus GUI dan putus semua koneksi
+closeBtn.MouseButton1Click:Connect(function()
+    for _, c in ipairs(connections) do
+        c:Disconnect()
+    end
+    gui:Destroy()
+end)
+
+---------------------------------------------------------------------
+-- DRAG WINDOW (hanya lewat title bar)
 ---------------------------------------------------------------------
 local dragging, dragStart, startPos
 
-main.InputBegan:Connect(function(input)
+titleBar.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
     or input.UserInputType == Enum.UserInputType.Touch then
         dragging = true
@@ -295,7 +418,7 @@ main.InputBegan:Connect(function(input)
     end
 end)
 
-UIS.InputChanged:Connect(function(input)
+table.insert(connections, UIS.InputChanged:Connect(function(input)
     if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
     or input.UserInputType == Enum.UserInputType.Touch) then
         local delta = input.Position - dragStart
@@ -304,13 +427,13 @@ UIS.InputChanged:Connect(function(input)
             startPos.Y.Scale, startPos.Y.Offset + delta.Y
         )
     end
-end)
+end))
 
-UIS.InputEnded:Connect(function(input)
+table.insert(connections, UIS.InputEnded:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
     or input.UserInputType == Enum.UserInputType.Touch then
         dragging = false
     end
-end)
+end))
 
 refresh()
