@@ -1,7 +1,8 @@
 -- WAYPOINT MANAGER - LOCAL ONLY
 -- Session-only; no server manipulation.
 -- Fitur: save/rename/favorite/delete, search, teleport (tombol / klik 2x),
---        minimize / maximize / close, shortcut B untuk minimize.
+--        minimize / maximize / close, shortcut B (minimize), shortcut N (start/stop rute),
+--        AUTO ROUTE: teleport berurutan antar waypoint dengan delay per waypoint.
 
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -12,13 +13,24 @@ local waypoints = {}
 local selected = nil
 local lastClickIndex, lastClickTime = nil, 0
 
-local NORMAL_SIZE = UDim2.fromOffset(310, 410)
-local MAX_SIZE = UDim2.fromOffset(420, 560)
+-- pengaturan
+local DEFAULT_DELAY = 5     -- detik (default tiap waypoint baru)
+local MIN_DELAY = 0.5       -- detik
+local MAX_DELAY = 86400     -- detik (24 jam)
+
+local NORMAL_SIZE = UDim2.fromOffset(310, 520)
+local MAX_SIZE = UDim2.fromOffset(420, 640)
 local TITLE_H = 35
 local MIN_SIZE = UDim2.fromOffset(310, TITLE_H)
 
 local mode = "normal" -- "normal" | "max" | "min"
 local connections = {}
+
+-- state rute
+local routeRunning = false
+local routeToken = 0
+local routeIndex = nil
+local loopEnabled = false
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "WaypointManager"
@@ -27,7 +39,7 @@ gui.Parent = player:WaitForChild("PlayerGui")
 
 local main = Instance.new("Frame")
 main.Size = NORMAL_SIZE
-main.Position = UDim2.new(0.5, -155, 0.5, -205)
+main.Position = UDim2.new(0.5, -155, 0.5, -260)
 main.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
 main.BorderSizePixel = 0
 main.ClipsDescendants = true
@@ -44,6 +56,41 @@ local function make(class, parent, props)
     end
     obj.Parent = parent
     return obj
+end
+
+---------------------------------------------------------------------
+-- HELPER WAKTU
+---------------------------------------------------------------------
+-- 5 -> "5s", 90 -> "1m30s", 120 -> "2m"
+local function fmtDuration(sec)
+    sec = math.max(0, sec)
+    if sec >= 60 then
+        local m = math.floor(sec / 60)
+        local s = math.floor((sec - m * 60) * 10 + 0.5) / 10
+        if s <= 0 then
+            return string.format("%gm", m)
+        end
+        return string.format("%gm%gs", m, s)
+    end
+    return string.format("%gs", math.floor(sec * 10 + 0.5) / 10)
+end
+
+-- terima: "5", "30s", "2m", "1m30s", "0.5"
+local function parseDuration(text)
+    text = string.lower((tostring(text or ""):gsub("%s+", "")))
+    if text == "" then return nil end
+
+    local value = tonumber(text)
+    if not value then
+        if not string.match(text, "^[%d%.ms]+$") then return nil end
+        local mm = string.match(text, "(%d+%.?%d*)m")
+        local ss = string.match(text, "(%d+%.?%d*)s")
+        if not mm and not ss then return nil end
+        value = (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0)
+    end
+
+    if value ~= value then return nil end -- NaN
+    return math.clamp(value, MIN_DELAY, MAX_DELAY)
 end
 
 ---------------------------------------------------------------------
@@ -121,9 +168,9 @@ local search = make("TextBox", content, {
     TextSize = 12
 })
 
--- list memanjang mengikuti tinggi window
+-- list memanjang mengikuti tinggi window (sisakan 208px di bawah untuk panel)
 local list = make("ScrollingFrame", content, {
-    Size = UDim2.new(1, -20, 1, -(88 + 118)),
+    Size = UDim2.new(1, -20, 1, -(88 + 208)),
     Position = UDim2.fromOffset(10, 88),
     BackgroundColor3 = Color3.fromRGB(38, 40, 49),
     BorderSizePixel = 0,
@@ -137,20 +184,101 @@ local layout = make("UIListLayout", list, {
 })
 
 local info = make("TextLabel", content, {
-    Size = UDim2.new(1, -20, 0, 25),
+    Size = UDim2.new(1, -20, 0, 18),
     AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 10, 1, -90),
+    Position = UDim2.new(0, 10, 1, -184),
     BackgroundTransparency = 1,
     Text = "Selected: none",
     TextColor3 = Color3.fromRGB(210, 210, 210),
     TextXAlignment = Enum.TextXAlignment.Left,
+    TextTruncate = Enum.TextTruncate.AtEnd,
     Font = Enum.Font.Gotham,
     TextSize = 11
 })
 
+local statusLabel = make("TextLabel", content, {
+    Size = UDim2.new(1, -20, 0, 18),
+    AnchorPoint = Vector2.new(0, 1),
+    Position = UDim2.new(0, 10, 1, -164),
+    BackgroundTransparency = 1,
+    Text = "Rute: idle",
+    TextColor3 = Color3.fromRGB(150, 210, 170),
+    TextXAlignment = Enum.TextXAlignment.Left,
+    TextTruncate = Enum.TextTruncate.AtEnd,
+    Font = Enum.Font.GothamMedium,
+    TextSize = 11
+})
+
+-- baris delay + loop
+local routeRow = make("Frame", content, {
+    Size = UDim2.new(1, -20, 0, 28),
+    AnchorPoint = Vector2.new(0, 1),
+    Position = UDim2.new(0, 10, 1, -132),
+    BackgroundTransparency = 1
+})
+
+make("TextLabel", routeRow, {
+    Size = UDim2.fromOffset(88, 28),
+    BackgroundTransparency = 1,
+    Text = "Delay WP dipilih:",
+    TextColor3 = Color3.fromRGB(210, 210, 210),
+    TextXAlignment = Enum.TextXAlignment.Left,
+    Font = Enum.Font.Gotham,
+    TextSize = 10
+})
+
+local delayBox = make("TextBox", routeRow, {
+    Size = UDim2.fromOffset(70, 28),
+    Position = UDim2.fromOffset(90, 0),
+    BackgroundColor3 = Color3.fromRGB(45, 47, 57),
+    PlaceholderText = "5s / 2m",
+    PlaceholderColor3 = Color3.fromRGB(150, 150, 150),
+    Text = "",
+    TextColor3 = Color3.new(1, 1, 1),
+    ClearTextOnFocus = false,
+    Font = Enum.Font.Gotham,
+    TextSize = 12
+})
+make("UICorner", delayBox, {CornerRadius = UDim.new(0, 5)})
+
+local loopBtn = make("TextButton", routeRow, {
+    Size = UDim2.new(1, -168, 1, 0),
+    Position = UDim2.fromOffset(168, 0),
+    BackgroundColor3 = Color3.fromRGB(70, 72, 85),
+    Text = "LOOP: OFF",
+    TextColor3 = Color3.new(1, 1, 1),
+    Font = Enum.Font.GothamBold,
+    TextSize = 11
+})
+make("UICorner", loopBtn, {CornerRadius = UDim.new(0, 5)})
+
+local routeBtn = make("TextButton", content, {
+    Size = UDim2.new(1, -20, 0, 32),
+    AnchorPoint = Vector2.new(0, 1),
+    Position = UDim2.new(0, 10, 1, -94),
+    BackgroundColor3 = Color3.fromRGB(45, 125, 90),
+    Text = "▶ START ROUTE  (N)",
+    TextColor3 = Color3.new(1, 1, 1),
+    Font = Enum.Font.GothamBold,
+    TextSize = 13
+})
+make("UICorner", routeBtn, {CornerRadius = UDim.new(0, 6)})
+
 local function getRoot()
     local char = player.Character
     return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+-- root hanya dianggap valid kalau karakter masih hidup
+local function getAliveRoot()
+    local char = player.Character
+    if not char then return nil end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if root and hum and hum.Health > 0 then
+        return root
+    end
+    return nil
 end
 
 ---------------------------------------------------------------------
@@ -181,6 +309,12 @@ end
 ---------------------------------------------------------------------
 -- LIST
 ---------------------------------------------------------------------
+local function syncDelayBox()
+    if delayBox:IsFocused() then return end
+    local wp = selected and waypoints[selected]
+    delayBox.Text = wp and fmtDuration(wp.delay) or ""
+end
+
 local function refresh()
     for _, child in ipairs(list:GetChildren()) do
         if child:IsA("TextButton") then
@@ -208,14 +342,20 @@ local function refresh()
         local wp = item.data
         local index = item.index
 
+        local color = Color3.fromRGB(52, 54, 65)
+        if routeRunning and routeIndex == index then
+            color = Color3.fromRGB(45, 110, 80)      -- waypoint yang sedang dijalankan rute
+        elseif selected == index then
+            color = Color3.fromRGB(65, 90, 130)
+        end
+
         local btn = make("TextButton", list, {
             Size = UDim2.new(1, -8, 0, 30),
             LayoutOrder = order,
-            BackgroundColor3 = selected == index
-                and Color3.fromRGB(65, 90, 130)
-                or Color3.fromRGB(52, 54, 65),
-            Text = (wp.favorite and "★ " or "   ") .. wp.name,
+            BackgroundColor3 = color,
+            Text = (wp.favorite and "★ " or "   ") .. wp.name .. "  ·  " .. fmtDuration(wp.delay),
             TextColor3 = Color3.new(1, 1, 1),
+            TextXAlignment = Enum.TextXAlignment.Left,
             Font = Enum.Font.Gotham,
             TextSize = 12
         })
@@ -241,6 +381,7 @@ local function refresh()
     end
 
     list.CanvasSize = UDim2.fromOffset(0, layout.AbsoluteContentSize.Y + 5)
+    syncDelayBox()
 end
 
 saveBtn.MouseButton1Click:Connect(function()
@@ -251,7 +392,8 @@ saveBtn.MouseButton1Click:Connect(function()
     table.insert(waypoints, {
         name = "Waypoint " .. number,
         cframe = root.CFrame,
-        favorite = false
+        favorite = false,
+        delay = DEFAULT_DELAY
     })
 
     selected = #waypoints
@@ -260,6 +402,28 @@ saveBtn.MouseButton1Click:Connect(function()
 end)
 
 search:GetPropertyChangedSignal("Text"):Connect(refresh)
+
+---------------------------------------------------------------------
+-- DELAY PER WAYPOINT
+---------------------------------------------------------------------
+delayBox.FocusLost:Connect(function()
+    local wp = selected and waypoints[selected]
+    if not wp then
+        info.Text = "Pilih waypoint dulu"
+        delayBox.Text = ""
+        return
+    end
+
+    local value = parseDuration(delayBox.Text)
+    if value then
+        wp.delay = value
+        info.Text = wp.name .. " delay: " .. fmtDuration(value)
+    else
+        info.Text = "Delay tidak valid (contoh: 5, 30s, 2m, 1m30s)"
+    end
+    delayBox.Text = fmtDuration(wp.delay)
+    refresh()
+end)
 
 ---------------------------------------------------------------------
 -- TOMBOL AKSI
@@ -316,7 +480,7 @@ actionButton("RENAME", 1, Color3.fromRGB(65, 90, 130), function()
     local box = make("TextBox", content, {
         Size = UDim2.fromOffset(200, 35),
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.45),
+        Position = UDim2.fromScale(0.5, 0.4),
         BackgroundColor3 = Color3.fromRGB(65, 65, 75),
         Text = wp.name,
         TextColor3 = Color3.new(1, 1, 1),
@@ -347,8 +511,152 @@ actionButton("DELETE", 3, Color3.fromRGB(145, 60, 60), function()
     if not selected or not waypoints[selected] then return end
     table.remove(waypoints, selected)
     selected = nil
+    lastClickIndex = nil
     info.Text = "Selected: none"
     refresh()
+end)
+
+---------------------------------------------------------------------
+-- AUTO ROUTE
+---------------------------------------------------------------------
+local function setStatus(text)
+    statusLabel.Text = text
+end
+
+local function updateRouteButton()
+    if routeRunning then
+        routeBtn.Text = "■ STOP ROUTE  (N)"
+        routeBtn.BackgroundColor3 = Color3.fromRGB(170, 60, 60)
+    else
+        routeBtn.Text = "▶ START ROUTE  (N)"
+        routeBtn.BackgroundColor3 = Color3.fromRGB(45, 125, 90)
+    end
+end
+
+local function updateLoopButton()
+    loopBtn.Text = loopEnabled and "LOOP: ON" or "LOOP: OFF"
+    loopBtn.BackgroundColor3 = loopEnabled
+        and Color3.fromRGB(60, 130, 160)
+        or Color3.fromRGB(70, 72, 85)
+end
+
+local function stopRoute(message)
+    if not routeRunning then return end
+    routeRunning = false
+    routeToken += 1          -- membatalkan thread rute yang sedang berjalan
+    routeIndex = nil
+    setStatus(message or "Rute dihentikan")
+    updateRouteButton()
+    refresh()
+end
+
+local function startRoute()
+    if routeRunning then return end
+    if #waypoints == 0 then
+        setStatus("Belum ada waypoint untuk dijalankan")
+        return
+    end
+
+    routeRunning = true
+    routeToken += 1
+    local token = routeToken
+    updateRouteButton()
+
+    local function alive()
+        return routeRunning and routeToken == token
+    end
+
+    task.spawn(function()
+        local i = 1
+
+        while alive() do
+            local wp = waypoints[i]
+
+            if not wp then
+                -- waypoint habis (atau terhapus saat rute berjalan)
+                if loopEnabled and #waypoints > 0 then
+                    i = 1
+                else
+                    break
+                end
+            else
+                -- tunggu karakter hidup (misal setelah respawn)
+                local root = getAliveRoot()
+                while not root and alive() do
+                    setStatus("Menunggu karakter respawn...")
+                    task.wait(0.5)
+                    root = getAliveRoot()
+                end
+                if not alive() then break end
+
+                routeIndex = i
+                refresh()
+                teleportTo(wp)
+
+                local lastRoot = root
+                local elapsed = 0
+
+                -- hitung mundur; delay dibaca ulang tiap langkah supaya perubahan langsung berlaku
+                while alive() and elapsed < wp.delay do
+                    local r = getAliveRoot()
+                    if not r then
+                        setStatus("Karakter mati, menunggu respawn...")
+                        task.wait(0.5)
+                    else
+                        if r ~= lastRoot then
+                            -- karakter baru muncul: teleport ulang ke waypoint ini
+                            lastRoot = r
+                            task.wait(0.3)
+                            teleportTo(wp)
+                        end
+                        local remaining = math.max(0, wp.delay - elapsed)
+                        setStatus(string.format(
+                            "WP %d/%d: %s  ·  lanjut dalam %s",
+                            i, #waypoints, wp.name, fmtDuration(math.ceil(remaining))
+                        ))
+                        local step = math.min(0.25, math.max(0.05, remaining))
+                        task.wait(step)
+                        elapsed += step
+                    end
+                end
+                if not alive() then break end
+
+                if i >= #waypoints then
+                    if loopEnabled then
+                        i = 1
+                    else
+                        break
+                    end
+                else
+                    i += 1
+                end
+            end
+        end
+
+        -- rute selesai sendiri (bukan dihentikan manual)
+        if routeToken == token and routeRunning then
+            routeRunning = false
+            routeIndex = nil
+            setStatus("Rute selesai")
+            updateRouteButton()
+            refresh()
+        end
+    end)
+end
+
+local function toggleRoute()
+    if routeRunning then
+        stopRoute("Rute dihentikan")
+    else
+        startRoute()
+    end
+end
+
+routeBtn.MouseButton1Click:Connect(toggleRoute)
+
+loopBtn.MouseButton1Click:Connect(function()
+    loopEnabled = not loopEnabled
+    updateLoopButton()
 end)
 
 ---------------------------------------------------------------------
@@ -384,7 +692,7 @@ local function applyMode(newMode)
     tween:Play()
 end
 
--- minimize: toggle antara minimize dan normal
+-- minimize: toggle antara minimize dan normal (rute tetap berjalan saat minimize)
 local function toggleMinimize()
     if mode == "min" then
         applyMode("normal")
@@ -404,20 +712,24 @@ maxBtn.MouseButton1Click:Connect(function()
     end
 end)
 
--- close: hapus GUI dan putus semua koneksi
+-- close: hentikan rute, putus semua koneksi, hapus GUI
 closeBtn.MouseButton1Click:Connect(function()
+    routeRunning = false
+    routeToken += 1
     for _, c in ipairs(connections) do
         c:Disconnect()
     end
     gui:Destroy()
 end)
 
--- shortcut keyboard: tekan B untuk minimize / restore
+-- shortcut keyboard: B = minimize / restore, N = start / stop rute
 table.insert(connections, UIS.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end                 -- abaikan kalau input sudah dipakai game/chat
-    if UIS:GetFocusedTextBox() then return end       -- abaikan saat sedang mengetik (search / rename)
+    if UIS:GetFocusedTextBox() then return end       -- abaikan saat sedang mengetik (search / rename / delay)
     if input.KeyCode == Enum.KeyCode.B then
         toggleMinimize()
+    elseif input.KeyCode == Enum.KeyCode.N then
+        toggleRoute()
     end
 end))
 
@@ -453,4 +765,6 @@ table.insert(connections, UIS.InputEnded:Connect(function(input)
     end
 end))
 
+updateRouteButton()
+updateLoopButton()
 refresh()
