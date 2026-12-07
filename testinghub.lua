@@ -1,4 +1,3 @@
-
 -- WAYPOINT MANAGER - LOCAL ONLY
 -- Session-only; no server manipulation.
 
@@ -8,6 +7,7 @@ local UIS = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 local waypoints = {}
 local selected = nil
+local lastClickIndex, lastClickTime = nil, 0
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "WaypointManager"
@@ -15,8 +15,8 @@ gui.ResetOnSpawn = false
 gui.Parent = player:WaitForChild("PlayerGui")
 
 local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(310, 390)
-main.Position = UDim2.new(0.5, -155, 0.5, -195)
+main.Size = UDim2.fromOffset(310, 410)
+main.Position = UDim2.new(0.5, -155, 0.5, -205)
 main.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
 main.BorderSizePixel = 0
 main.Parent = gui
@@ -96,6 +96,34 @@ local function getRoot()
     return char and char:FindFirstChild("HumanoidRootPart")
 end
 
+---------------------------------------------------------------------
+-- TELEPORT
+---------------------------------------------------------------------
+local function teleportTo(wp)
+    if not wp then
+        info.Text = "Pilih waypoint dulu"
+        return
+    end
+
+    local root = getRoot()
+    if not root then
+        info.Text = "Karakter tidak ditemukan"
+        return
+    end
+
+    -- reset kecepatan agar tidak terlempar setelah pindah
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+
+    -- naik 3 stud supaya tidak menyangkut di lantai
+    root.CFrame = wp.cframe + Vector3.new(0, 3, 0)
+
+    info.Text = "Teleported: " .. wp.name
+end
+
+---------------------------------------------------------------------
+-- LIST
+---------------------------------------------------------------------
 local function refresh()
     for _, child in ipairs(list:GetChildren()) do
         if child:IsA("TextButton") then
@@ -119,12 +147,13 @@ local function refresh()
         return a.index < b.index
     end)
 
-    for _, item in ipairs(filtered) do
+    for order, item in ipairs(filtered) do
         local wp = item.data
         local index = item.index
 
         local btn = make("TextButton", list, {
             Size = UDim2.new(1, -8, 0, 30),
+            LayoutOrder = order,
             BackgroundColor3 = selected == index
                 and Color3.fromRGB(65, 90, 130)
                 or Color3.fromRGB(52, 54, 65),
@@ -135,6 +164,19 @@ local function refresh()
         })
 
         btn.MouseButton1Click:Connect(function()
+            local now = os.clock()
+
+            -- klik dua kali pada item yang sama = teleport
+            if lastClickIndex == index and now - lastClickTime < 0.4 then
+                lastClickIndex = nil
+                selected = index
+                teleportTo(wp)
+                refresh()
+                return
+            end
+
+            lastClickIndex = index
+            lastClickTime = now
             selected = index
             info.Text = "Selected: " .. wp.name
             refresh()
@@ -151,7 +193,7 @@ saveBtn.MouseButton1Click:Connect(function()
     local number = #waypoints + 1
     table.insert(waypoints, {
         name = "Waypoint " .. number,
-        position = root.Position,
+        cframe = root.CFrame,
         favorite = false
     })
 
@@ -162,10 +204,33 @@ end)
 
 search:GetPropertyChangedSignal("Text"):Connect(refresh)
 
+---------------------------------------------------------------------
+-- TOMBOL AKSI
+---------------------------------------------------------------------
+-- Tombol teleport (lebar penuh)
+local tpBtn = make("TextButton", main, {
+    Size = UDim2.new(1, -20, 0, 34),
+    Position = UDim2.fromOffset(10, 322),
+    BackgroundColor3 = Color3.fromRGB(110, 80, 170),
+    Text = "TELEPORT",
+    TextColor3 = Color3.new(1,1,1),
+    Font = Enum.Font.GothamBold,
+    TextSize = 13
+})
+make("UICorner", tpBtn, {CornerRadius = UDim.new(0, 6)})
+
+tpBtn.MouseButton1Click:Connect(function()
+    if not selected or not waypoints[selected] then
+        info.Text = "Pilih waypoint dulu"
+        return
+    end
+    teleportTo(waypoints[selected])
+end)
+
 local function actionButton(text, x, color, callback)
     local btn = make("TextButton", main, {
         Size = UDim2.fromOffset(90, 32),
-        Position = UDim2.fromOffset(x, 330),
+        Position = UDim2.fromOffset(x, 366),
         BackgroundColor3 = color,
         Text = text,
         TextColor3 = Color3.new(1,1,1),
@@ -187,12 +252,14 @@ actionButton("RENAME", 10, Color3.fromRGB(65,90,130), function()
         TextColor3 = Color3.new(1,1,1),
         ClearTextOnFocus = false,
         Font = Enum.Font.Gotham,
-        TextSize = 13
+        TextSize = 13,
+        ZIndex = 5
     })
 
     box.FocusLost:Connect(function()
         if box.Text ~= "" then
             wp.name = box.Text
+            info.Text = "Selected: " .. wp.name
         end
         box:Destroy()
         refresh()
@@ -214,7 +281,9 @@ actionButton("DELETE", 210, Color3.fromRGB(145,60,60), function()
     refresh()
 end)
 
--- Drag window
+---------------------------------------------------------------------
+-- DRAG WINDOW
+---------------------------------------------------------------------
 local dragging, dragStart, startPos
 
 main.InputBegan:Connect(function(input)
