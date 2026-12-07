@@ -1,5 +1,7 @@
 -- WAYPOINT MANAGER - LOCAL ONLY
 -- Session-only; no server manipulation.
+-- Fitur: save/rename/favorite/delete, search, teleport (tombol / klik 2x),
+--        minimize / maximize / close, shortcut B untuk minimize.
 
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -166,8 +168,11 @@ local function teleportTo(wp)
         return
     end
 
+    -- reset kecepatan agar tidak terlempar setelah pindah
     root.AssemblyLinearVelocity = Vector3.zero
     root.AssemblyAngularVelocity = Vector3.zero
+
+    -- naik 3 stud supaya tidak menyangkut di lantai
     root.CFrame = wp.cframe + Vector3.new(0, 3, 0)
 
     info.Text = "Teleported: " .. wp.name
@@ -218,6 +223,7 @@ local function refresh()
         btn.MouseButton1Click:Connect(function()
             local now = os.clock()
 
+            -- klik dua kali pada item yang sama = teleport
             if lastClickIndex == index and now - lastClickTime < 0.4 then
                 lastClickIndex = nil
                 selected = index
@@ -379,13 +385,15 @@ local function applyMode(newMode)
 end
 
 -- minimize: toggle antara minimize dan normal
-minBtn.MouseButton1Click:Connect(function()
+local function toggleMinimize()
     if mode == "min" then
         applyMode("normal")
     else
         applyMode("min")
     end
-end)
+end
+
+minBtn.MouseButton1Click:Connect(toggleMinimize)
 
 -- maximize: toggle antara maximize dan normal (kalau sedang minimize -> normal)
 maxBtn.MouseButton1Click:Connect(function()
@@ -403,6 +411,15 @@ closeBtn.MouseButton1Click:Connect(function()
     end
     gui:Destroy()
 end)
+
+-- shortcut keyboard: tekan B untuk minimize / restore
+table.insert(connections, UIS.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end                 -- abaikan kalau input sudah dipakai game/chat
+    if UIS:GetFocusedTextBox() then return end       -- abaikan saat sedang mengetik (search / rename)
+    if input.KeyCode == Enum.KeyCode.B then
+        toggleMinimize()
+    end
+end))
 
 ---------------------------------------------------------------------
 -- DRAG WINDOW (hanya lewat title bar)
