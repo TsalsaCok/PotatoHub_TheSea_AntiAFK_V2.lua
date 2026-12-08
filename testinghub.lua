@@ -1,12 +1,15 @@
--- WAYPOINT MANAGER - LOCAL ONLY
--- Session-only; no server manipulation.
+-- ARCHHUB  ·  Cyber Blueprint
+-- LOCAL ONLY. Session-only; no server manipulation.
 --
--- TAB WAYPOINT : save/rename/favorite/delete, search, teleport (tombol / klik 2x),
---                auto route dengan delay per waypoint (shortcut N)
--- TAB RECORD   : rekam pergerakan (shortcut R) dan replay (shortcut P) dengan metode HIBRID:
---                karakter digerakkan lewat Humanoid (gerak + lompat), lalu dikoreksi
---                ke jalur rekaman kalau melenceng.
--- Window       : minimize / maximize / close, shortcut B = minimize.
+-- Tab Waypoint : simpan / rename / favorite / delete / teleport (tombol atau klik 2x), delay per waypoint
+-- Tab Route    : auto route antar waypoint (delay per waypoint, loop)
+-- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame)
+-- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
+-- Tab Settings : minimize, teleport ke waypoint terpilih, animasi UI, reset hotkey
+--
+-- HOTKEY KUSTOM: klik kotak hotkey di baris fitur, lalu tekan tombol baru.
+--   Esc = batal, Backspace = kosongkan.
+-- Default: B = minimize, N = auto route, R = record, P = replay.
 
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -14,38 +17,62 @@ local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 
 local player = Players.LocalPlayer
-local waypoints = {}
-local selected = nil
-local lastClickIndex, lastClickTime = nil, 0
+
+---------------------------------------------------------------------
+-- TEMA (Cyber Blueprint)
+---------------------------------------------------------------------
+local T = {
+    bg         = Color3.fromHex("#0B1220"),
+    bg2        = Color3.fromHex("#0E1A30"),
+    panel      = Color3.fromHex("#111B2E"),
+    panel2     = Color3.fromHex("#16233B"),
+    line       = Color3.fromHex("#1E3350"),
+    accent     = Color3.fromHex("#1FB6FF"),
+    accentDeep = Color3.fromHex("#1478D4"),
+    text       = Color3.fromHex("#E6F1FF"),
+    muted      = Color3.fromHex("#8FA6C4"),
+    dark       = Color3.fromHex("#06101F"),
+    danger     = Color3.fromHex("#FF5C6C"),
+    ok         = Color3.fromHex("#3DDC97"),
+    warn       = Color3.fromHex("#F5B94A"),
+    off        = Color3.fromHex("#22304A"),
+    selected   = Color3.fromHex("#1B4468"),
+    running    = Color3.fromHex("#12483A"),
+}
 
 ---------------------------------------------------------------------
 -- PENGATURAN
 ---------------------------------------------------------------------
 local DEFAULT_DELAY = 5       -- detik (default delay tiap waypoint baru)
-local MIN_DELAY = 0.5         -- detik
-local MAX_DELAY = 86400       -- detik (24 jam)
+local MIN_DELAY = 0.5
+local MAX_DELAY = 86400
 
 local SAMPLE_INTERVAL = 0.1   -- rekam 10 titik per detik
-local CORRECT_DIST = 4        -- stud; kalau selisih > ini, karakter di-snap ke jalur rekaman
-local STEER_GAIN = 0.25       -- seberapa kuat Humanoid diarahkan kembali ke jalur
-local LOOP_GAP = 2            -- detik jeda antar putaran replay
+local CORRECT_DIST = 4        -- stud; selisih > ini => snap ke jalur rekaman
+local STEER_GAIN = 0.25       -- kekuatan arahan Humanoid kembali ke jalur
+local LOOP_GAP = 2            -- jeda antar putaran replay (detik)
 local MIN_SPEED, MAX_SPEED = 0.25, 3
 
-local NORMAL_SIZE = UDim2.fromOffset(310, 555)
-local MAX_SIZE = UDim2.fromOffset(420, 680)
-local TITLE_H = 35
-local MIN_SIZE = UDim2.fromOffset(310, TITLE_H)
+local HEADER_H = 46
+
+---------------------------------------------------------------------
+-- STATE
+---------------------------------------------------------------------
+local waypoints = {}
+local selected = nil
+local lastClickIndex, lastClickTime = nil, 0
 
 local mode = "normal" -- "normal" | "max" | "min"
 local connections = {}
+local animEnabled = true
 
--- state rute waypoint
+-- rute waypoint
 local routeRunning = false
 local routeToken = 0
 local routeIndex = nil
 local loopEnabled = false
 
--- state recorder
+-- recorder
 local recordings = {}
 local recSelected = nil
 local recCounter = 0
@@ -57,23 +84,12 @@ local replayLoop = false
 local startMode = "start"     -- "start" | "nearest"
 local replaySpeed = 1
 
-local gui = Instance.new("ScreenGui")
-gui.Name = "WaypointManager"
-gui.ResetOnSpawn = false
-gui.Parent = player:WaitForChild("PlayerGui")
+-- forward declaration
+local toast, updateAllRows, showTab, refresh, refreshRec, rebuildPinned
 
-local main = Instance.new("Frame")
-main.Size = NORMAL_SIZE
-main.Position = UDim2.new(0.5, -155, 0.5, -277)
-main.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
-main.BorderSizePixel = 0
-main.ClipsDescendants = true
-main.Parent = gui
-
-local corner = Instance.new("UICorner")
-corner.CornerRadius = UDim.new(0, 10)
-corner.Parent = main
-
+---------------------------------------------------------------------
+-- HELPER UI
+---------------------------------------------------------------------
 local function make(class, parent, props)
     local obj = Instance.new(class)
     for k, v in pairs(props) do
@@ -81,6 +97,102 @@ local function make(class, parent, props)
     end
     obj.Parent = parent
     return obj
+end
+
+local function corner(obj, radius)
+    return make("UICorner", obj, {CornerRadius = UDim.new(0, radius)})
+end
+
+local function stroke(obj, color, thickness, transparency)
+    return make("UIStroke", obj, {
+        Color = color,
+        Thickness = thickness or 1,
+        Transparency = transparency or 0,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    })
+end
+
+local function tw(obj, props, duration)
+    if animEnabled then
+        TweenService:Create(
+            obj,
+            TweenInfo.new(duration or 0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            props
+        ):Play()
+    else
+        for k, v in pairs(props) do
+            obj[k] = v
+        end
+    end
+end
+
+local function sectionTitle(parent, text, order)
+    return make("TextLabel", parent, {
+        Size = UDim2.new(1, -6, 0, 20),
+        LayoutOrder = order or 0,
+        BackgroundTransparency = 1,
+        Text = "// " .. text,
+        TextColor3 = T.accent,
+        TextSize = 12,
+        Font = Enum.Font.Code,
+        TextXAlignment = Enum.TextXAlignment.Left
+    })
+end
+
+local function noteLabel(parent, text, order, color, height)
+    return make("TextLabel", parent, {
+        Size = UDim2.new(1, -6, 0, height or 30),
+        LayoutOrder = order,
+        BackgroundTransparency = 1,
+        Text = text,
+        TextColor3 = color or T.muted,
+        TextSize = 11,
+        Font = Enum.Font.Code,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top
+    })
+end
+
+local function styledButton(parent, text, bg, textColor, height, order)
+    local b = make("TextButton", parent, {
+        Size = UDim2.new(1, 0, 0, height),
+        LayoutOrder = order or 0,
+        BackgroundColor3 = bg,
+        Text = text,
+        TextColor3 = textColor or T.text,
+        Font = Enum.Font.GothamBold,
+        TextSize = 12,
+        AutoButtonColor = true
+    })
+    corner(b, 8)
+    return b
+end
+
+local function clearPage(page)
+    for _, c in ipairs(page:GetChildren()) do
+        if c:IsA("GuiObject") then
+            c:Destroy()
+        end
+    end
+end
+
+local function newScroll(parent)
+    local s = make("ScrollingFrame", parent, {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = T.accent,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        Visible = false
+    })
+    make("UIListLayout", s, {
+        Padding = UDim.new(0, 6),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    })
+    return s
 end
 
 ---------------------------------------------------------------------
@@ -119,231 +231,451 @@ local function parseDuration(text)
 end
 
 ---------------------------------------------------------------------
--- TITLE BAR
+-- WINDOW (shell)
 ---------------------------------------------------------------------
-local titleBar = make("Frame", main, {
-    Size = UDim2.new(1, 0, 0, TITLE_H),
-    BackgroundColor3 = Color3.fromRGB(22, 24, 31),
-    BorderSizePixel = 0
-})
-make("UICorner", titleBar, {CornerRadius = UDim.new(0, 10)})
+local camera = workspace.CurrentCamera
+local viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
 
-make("TextLabel", titleBar, {
-    Size = UDim2.new(1, -110, 1, 0),
-    Position = UDim2.fromOffset(12, 0),
+local NORMAL_W = math.min(660, viewport.X - 20)
+local NORMAL_H = math.min(400, viewport.Y - 20)
+local MAX_W = math.min(820, viewport.X - 10)
+local MAX_H = math.min(520, viewport.Y - 10)
+
+local NORMAL_SIZE = UDim2.fromOffset(NORMAL_W, NORMAL_H)
+local MAX_SIZE = UDim2.fromOffset(MAX_W, MAX_H)
+local MIN_SIZE = UDim2.fromOffset(NORMAL_W, HEADER_H)
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "ArchHub"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 50
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local main = make("Frame", gui, {
+    Size = NORMAL_SIZE,
+    Position = UDim2.new(0.5, -NORMAL_W / 2, 0.5, -NORMAL_H / 2),
+    BackgroundColor3 = Color3.new(1, 1, 1),
+    BorderSizePixel = 0,
+    ClipsDescendants = true
+})
+corner(main, 12)
+stroke(main, T.accent, 1.5, 0.45)
+make("UIGradient", main, {
+    Color = ColorSequence.new(T.bg2, T.bg),
+    Rotation = 90
+})
+
+-- HEADER
+local header = make("Frame", main, {
+    Size = UDim2.new(1, 0, 0, HEADER_H),
+    BackgroundTransparency = 1
+})
+
+make("TextLabel", header, {
+    Size = UDim2.fromOffset(160, 24),
+    Position = UDim2.fromOffset(16, 4),
     BackgroundTransparency = 1,
-    Text = "WAYPOINT MANAGER",
-    TextColor3 = Color3.new(1, 1, 1),
-    TextSize = 15,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    Font = Enum.Font.GothamBold
+    RichText = true,
+    Text = 'Arch<font color="#1FB6FF">Hub</font>',
+    TextColor3 = T.text,
+    TextSize = 22,
+    Font = Enum.Font.GothamBold,
+    TextXAlignment = Enum.TextXAlignment.Left
 })
 
-local function controlButton(text, offsetFromRight, color)
-    return make("TextButton", titleBar, {
-        Size = UDim2.fromOffset(26, 22),
+make("TextLabel", header, {
+    Size = UDim2.fromOffset(220, 12),
+    Position = UDim2.fromOffset(17, 28),
+    BackgroundTransparency = 1,
+    Text = "WAYPOINT · ROUTE · RECORD",
+    TextColor3 = T.muted,
+    TextSize = 9,
+    Font = Enum.Font.Code,
+    TextXAlignment = Enum.TextXAlignment.Left
+})
+
+local function headerButton(text, offsetFromRight, color)
+    local b = make("TextButton", header, {
+        Size = UDim2.fromOffset(28, 26),
         AnchorPoint = Vector2.new(1, 0.5),
         Position = UDim2.new(1, -offsetFromRight, 0.5, 0),
-        BackgroundColor3 = color,
+        BackgroundColor3 = T.panel,
         Text = text,
-        TextColor3 = Color3.new(1, 1, 1),
+        TextColor3 = color or T.text,
         Font = Enum.Font.GothamBold,
-        TextSize = 13,
-        AutoButtonColor = true
+        TextSize = 13
     })
+    corner(b, 7)
+    stroke(b, T.line, 1, 0)
+    return b
 end
 
-local closeBtn = controlButton("✕", 8, Color3.fromRGB(170, 60, 60))
-local maxBtn = controlButton("□", 40, Color3.fromRGB(60, 130, 90))
-local minBtn = controlButton("–", 72, Color3.fromRGB(160, 120, 40))
-for _, b in ipairs({closeBtn, maxBtn, minBtn}) do
-    make("UICorner", b, {CornerRadius = UDim.new(0, 5)})
-end
+local closeBtn = headerButton("✕", 12, T.danger)
+local maxBtn = headerButton("□", 46, T.text)
+local minBtn = headerButton("–", 80, T.text)
 
----------------------------------------------------------------------
--- CONTENT + TAB
----------------------------------------------------------------------
-local content = make("Frame", main, {
-    Size = UDim2.new(1, 0, 1, -TITLE_H),
-    Position = UDim2.fromOffset(0, TITLE_H),
+local searchBox = make("TextBox", header, {
+    Size = UDim2.fromOffset(180, 28),
+    AnchorPoint = Vector2.new(1, 0.5),
+    Position = UDim2.new(1, -118, 0.5, 0),
+    BackgroundColor3 = T.panel,
+    PlaceholderText = "Search features...",
+    PlaceholderColor3 = T.muted,
+    Text = "",
+    TextColor3 = T.text,
+    ClearTextOnFocus = false,
+    Font = Enum.Font.Code,
+    TextSize = 12
+})
+corner(searchBox, 8)
+stroke(searchBox, T.line, 1, 0)
+
+-- garis pemisah header (glow memudar ke kanan)
+local headerLine = make("Frame", main, {
+    Size = UDim2.new(1, -24, 0, 1),
+    Position = UDim2.fromOffset(12, HEADER_H - 1),
+    BackgroundColor3 = T.accent,
+    BackgroundTransparency = 0.2,
+    BorderSizePixel = 0
+})
+make("UIGradient", headerLine, {
+    Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0),
+        NumberSequenceKeypoint.new(1, 1)
+    })
+})
+
+-- BODY
+local body = make("Frame", main, {
+    Size = UDim2.new(1, 0, 1, -HEADER_H),
+    Position = UDim2.fromOffset(0, HEADER_H),
     BackgroundTransparency = 1,
     ClipsDescendants = true
 })
 
-local tabBar = make("Frame", content, {
-    Size = UDim2.new(1, -20, 0, 26),
-    Position = UDim2.fromOffset(10, 4),
+local sidebar = make("Frame", body, {
+    Size = UDim2.new(0, 140, 1, -38),
+    Position = UDim2.fromOffset(12, 8),
     BackgroundTransparency = 1
 })
-make("UIListLayout", tabBar, {
+make("UIListLayout", sidebar, {
+    Padding = UDim.new(0, 6),
+    SortOrder = Enum.SortOrder.LayoutOrder
+})
+
+make("Frame", body, {
+    Size = UDim2.new(0, 1, 1, -38),
+    Position = UDim2.fromOffset(156, 8),
+    BackgroundColor3 = T.line,
+    BorderSizePixel = 0
+})
+
+local pageHost = make("Frame", body, {
+    Size = UDim2.new(1, -174, 1, -38),
+    Position = UDim2.fromOffset(164, 8),
+    BackgroundTransparency = 1
+})
+
+-- FOOTER
+local footer = make("Frame", body, {
+    Size = UDim2.new(1, 0, 0, 22),
+    AnchorPoint = Vector2.new(0, 1),
+    Position = UDim2.new(0, 0, 1, 0),
+    BackgroundTransparency = 1
+})
+
+local footerLabel = make("TextLabel", footer, {
+    Size = UDim2.new(1, -150, 1, 0),
+    Position = UDim2.fromOffset(14, 0),
+    BackgroundTransparency = 1,
+    Text = "Ready",
+    TextColor3 = T.muted,
+    TextSize = 10,
+    Font = Enum.Font.Code,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    TextTruncate = Enum.TextTruncate.AtEnd
+})
+
+make("TextLabel", footer, {
+    Size = UDim2.fromOffset(130, 22),
+    AnchorPoint = Vector2.new(1, 0),
+    Position = UDim2.new(1, -14, 0, 0),
+    BackgroundTransparency = 1,
+    Text = "ARCHHUB · LOCAL",
+    TextColor3 = T.muted,
+    TextTransparency = 0.4,
+    TextSize = 9,
+    Font = Enum.Font.Code,
+    TextXAlignment = Enum.TextXAlignment.Right
+})
+
+local toastToken = 0
+toast = function(text, color)
+    toastToken += 1
+    local token = toastToken
+    footerLabel.Text = text
+    footerLabel.TextColor3 = color or T.muted
+    task.delay(4, function()
+        if toastToken == token and footerLabel.Parent then
+            footerLabel.Text = "Ready"
+            footerLabel.TextColor3 = T.muted
+        end
+    end)
+end
+
+---------------------------------------------------------------------
+-- PAGES
+---------------------------------------------------------------------
+local pages = {}
+
+pages.wp = make("Frame", pageHost, {
+    Size = UDim2.new(1, 0, 1, 0),
+    BackgroundTransparency = 1,
+    Visible = false
+})
+pages.route = newScroll(pageHost)
+pages.rec = make("Frame", pageHost, {
+    Size = UDim2.new(1, 0, 1, 0),
+    BackgroundTransparency = 1,
+    Visible = false
+})
+pages.pinned = newScroll(pageHost)
+pages.settings = newScroll(pageHost)
+pages.search = newScroll(pageHost)
+
+---------------------------------------------------------------------
+-- PAGE WAYPOINT: UI
+---------------------------------------------------------------------
+local filterBox = make("TextBox", pages.wp, {
+    Size = UDim2.new(1, -206, 0, 30),
+    BackgroundColor3 = T.panel,
+    PlaceholderText = "Filter waypoint...",
+    PlaceholderColor3 = T.muted,
+    Text = "",
+    TextColor3 = T.text,
+    ClearTextOnFocus = false,
+    Font = Enum.Font.Code,
+    TextSize = 12
+})
+corner(filterBox, 8)
+stroke(filterBox, T.line, 1, 0)
+
+local list = make("ScrollingFrame", pages.wp, {
+    Size = UDim2.new(1, -206, 1, -36),
+    Position = UDim2.fromOffset(0, 36),
+    BackgroundColor3 = T.panel,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 3,
+    ScrollBarImageColor3 = T.accent,
+    CanvasSize = UDim2.new(),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y
+})
+corner(list, 8)
+stroke(list, T.line, 1, 0)
+make("UIListLayout", list, {
+    Padding = UDim.new(0, 4),
+    SortOrder = Enum.SortOrder.LayoutOrder
+})
+make("UIPadding", list, {
+    PaddingTop = UDim.new(0, 4),
+    PaddingLeft = UDim.new(0, 4),
+    PaddingRight = UDim.new(0, 4),
+    PaddingBottom = UDim.new(0, 4)
+})
+
+local wpRight = make("Frame", pages.wp, {
+    Size = UDim2.new(0, 196, 1, 0),
+    AnchorPoint = Vector2.new(1, 0),
+    Position = UDim2.new(1, 0, 0, 0),
+    BackgroundTransparency = 1
+})
+make("UIListLayout", wpRight, {
+    Padding = UDim.new(0, 6),
+    SortOrder = Enum.SortOrder.LayoutOrder
+})
+
+local saveBtn = styledButton(wpRight, "+ SAVE POSITION", T.accent, T.dark, 36, 1)
+
+local tpBtn = styledButton(wpRight, "TELEPORT", T.panel2, T.accent, 36, 2)
+stroke(tpBtn, T.accent, 1, 0.3)
+
+local delayRow = make("Frame", wpRight, {
+    Size = UDim2.new(1, 0, 0, 30),
+    LayoutOrder = 3,
+    BackgroundTransparency = 1
+})
+make("TextLabel", delayRow, {
+    Size = UDim2.fromOffset(50, 30),
+    BackgroundTransparency = 1,
+    Text = "Delay",
+    TextColor3 = T.muted,
+    TextSize = 11,
+    Font = Enum.Font.Code,
+    TextXAlignment = Enum.TextXAlignment.Left
+})
+local delayBox = make("TextBox", delayRow, {
+    Size = UDim2.new(1, -54, 1, 0),
+    Position = UDim2.fromOffset(54, 0),
+    BackgroundColor3 = T.panel,
+    PlaceholderText = "5s / 2m / 1m30s",
+    PlaceholderColor3 = T.muted,
+    Text = "",
+    TextColor3 = T.text,
+    ClearTextOnFocus = false,
+    Font = Enum.Font.Code,
+    TextSize = 12
+})
+corner(delayBox, 8)
+stroke(delayBox, T.line, 1, 0)
+
+local wpActionRow = make("Frame", wpRight, {
+    Size = UDim2.new(1, 0, 0, 30),
+    LayoutOrder = 4,
+    BackgroundTransparency = 1
+})
+make("UIListLayout", wpActionRow, {
     FillDirection = Enum.FillDirection.Horizontal,
     Padding = UDim.new(0, 6),
     SortOrder = Enum.SortOrder.LayoutOrder
 })
 
-local function tabButton(text, order)
-    local b = make("TextButton", tabBar, {
+local function halfButton(parent, text, order, color, textColor)
+    local b = make("TextButton", parent, {
         Size = UDim2.new(0.5, -3, 1, 0),
         LayoutOrder = order,
-        BackgroundColor3 = Color3.fromRGB(45, 47, 57),
+        BackgroundColor3 = color,
         Text = text,
-        TextColor3 = Color3.new(1, 1, 1),
+        TextColor3 = textColor or T.text,
         Font = Enum.Font.GothamBold,
-        TextSize = 12
+        TextSize = 11
     })
-    make("UICorner", b, {CornerRadius = UDim.new(0, 5)})
+    corner(b, 8)
     return b
 end
 
-local wpTab = tabButton("WAYPOINT", 1)
-local recTab = tabButton("RECORD", 2)
+local renameBtn = halfButton(wpActionRow, "RENAME", 1, T.panel2)
+local favBtn = halfButton(wpActionRow, "FAVORITE", 2, T.panel2)
 
-local wpPage = make("Frame", content, {
-    Size = UDim2.new(1, 0, 1, -34),
-    Position = UDim2.fromOffset(0, 34),
-    BackgroundTransparency = 1,
-    ClipsDescendants = true
-})
+local deleteBtn = styledButton(wpRight, "DELETE", T.panel, T.danger, 30, 5)
+stroke(deleteBtn, T.danger, 1, 0.55)
 
-local recPage = make("Frame", content, {
-    Size = UDim2.new(1, 0, 1, -34),
-    Position = UDim2.fromOffset(0, 34),
-    BackgroundTransparency = 1,
-    ClipsDescendants = true,
-    Visible = false
-})
-
-local function showTab(name)
-    wpPage.Visible = (name == "wp")
-    recPage.Visible = (name == "rec")
-    wpTab.BackgroundColor3 = (name == "wp") and Color3.fromRGB(65, 90, 130) or Color3.fromRGB(45, 47, 57)
-    recTab.BackgroundColor3 = (name == "rec") and Color3.fromRGB(65, 90, 130) or Color3.fromRGB(45, 47, 57)
-end
-
-wpTab.MouseButton1Click:Connect(function() showTab("wp") end)
-recTab.MouseButton1Click:Connect(function() showTab("rec") end)
-
----------------------------------------------------------------------
--- PAGE WAYPOINT: UI
----------------------------------------------------------------------
-local saveBtn = make("TextButton", wpPage, {
-    Size = UDim2.new(1, -20, 0, 35),
-    Position = UDim2.fromOffset(10, 8),
-    BackgroundColor3 = Color3.fromRGB(45, 125, 90),
-    Text = "+ SAVE CURRENT POSITION",
-    TextColor3 = Color3.new(1, 1, 1),
-    Font = Enum.Font.GothamBold,
-    TextSize = 13
-})
-
-local search = make("TextBox", wpPage, {
-    Size = UDim2.new(1, -20, 0, 30),
-    Position = UDim2.fromOffset(10, 51),
-    BackgroundColor3 = Color3.fromRGB(45, 47, 57),
-    PlaceholderText = "Search waypoint...",
-    Text = "",
-    TextColor3 = Color3.new(1, 1, 1),
-    PlaceholderColor3 = Color3.fromRGB(170, 170, 170),
-    ClearTextOnFocus = false,
-    Font = Enum.Font.Gotham,
-    TextSize = 12
-})
-
--- list memanjang mengikuti tinggi window (sisakan 208px di bawah untuk panel)
-local list = make("ScrollingFrame", wpPage, {
-    Size = UDim2.new(1, -20, 1, -(88 + 208)),
-    Position = UDim2.fromOffset(10, 88),
-    BackgroundColor3 = Color3.fromRGB(38, 40, 49),
-    BorderSizePixel = 0,
-    CanvasSize = UDim2.new(),
-    ScrollBarThickness = 4
-})
-
-local layout = make("UIListLayout", list, {
-    Padding = UDim.new(0, 4),
-    SortOrder = Enum.SortOrder.LayoutOrder
-})
-
-local info = make("TextLabel", wpPage, {
-    Size = UDim2.new(1, -20, 0, 18),
-    AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 10, 1, -184),
+local wpInfo = make("TextLabel", wpRight, {
+    Size = UDim2.new(1, 0, 0, 60),
+    LayoutOrder = 6,
     BackgroundTransparency = 1,
     Text = "Selected: none",
-    TextColor3 = Color3.fromRGB(210, 210, 210),
+    TextColor3 = T.muted,
+    TextSize = 11,
+    Font = Enum.Font.Code,
+    TextWrapped = true,
     TextXAlignment = Enum.TextXAlignment.Left,
-    TextTruncate = Enum.TextTruncate.AtEnd,
-    Font = Enum.Font.Gotham,
-    TextSize = 11
+    TextYAlignment = Enum.TextYAlignment.Top
 })
 
-local statusLabel = make("TextLabel", wpPage, {
-    Size = UDim2.new(1, -20, 0, 18),
-    AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 10, 1, -164),
-    BackgroundTransparency = 1,
-    Text = "Rute: idle",
-    TextColor3 = Color3.fromRGB(150, 210, 170),
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextTruncate = Enum.TextTruncate.AtEnd,
-    Font = Enum.Font.GothamMedium,
-    TextSize = 11
-})
+local function setInfo(text)
+    wpInfo.Text = text
+end
 
--- baris delay + loop
-local routeRow = make("Frame", wpPage, {
-    Size = UDim2.new(1, -20, 0, 28),
-    AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 10, 1, -132),
+---------------------------------------------------------------------
+-- PAGE ROUTE: UI (baris fitur ditambahkan nanti)
+---------------------------------------------------------------------
+sectionTitle(pages.route, "AUTO ROUTE", 0)
+local routeStatus = noteLabel(pages.route, "Rute: idle", 100, T.ok, 20)
+noteLabel(pages.route, "Delay tiap waypoint diatur di tab Waypoint (kolom Delay). Rute berjalan sesuai urutan list.", 101, T.muted, 44)
+
+local function setStatus(text)
+    routeStatus.Text = text
+end
+
+---------------------------------------------------------------------
+-- PAGE RECORD: UI
+---------------------------------------------------------------------
+local recLeft = make("Frame", pages.rec, {
+    Size = UDim2.new(0, 210, 1, 0),
     BackgroundTransparency = 1
 })
 
-make("TextLabel", routeRow, {
-    Size = UDim2.fromOffset(88, 28),
-    BackgroundTransparency = 1,
-    Text = "Delay WP dipilih:",
-    TextColor3 = Color3.fromRGB(210, 210, 210),
-    TextXAlignment = Enum.TextXAlignment.Left,
-    Font = Enum.Font.Gotham,
-    TextSize = 10
+local recList = make("ScrollingFrame", recLeft, {
+    Size = UDim2.new(1, 0, 1, -36),
+    BackgroundColor3 = T.panel,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 3,
+    ScrollBarImageColor3 = T.accent,
+    CanvasSize = UDim2.new(),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y
+})
+corner(recList, 8)
+stroke(recList, T.line, 1, 0)
+make("UIListLayout", recList, {
+    Padding = UDim.new(0, 4),
+    SortOrder = Enum.SortOrder.LayoutOrder
+})
+make("UIPadding", recList, {
+    PaddingTop = UDim.new(0, 4),
+    PaddingLeft = UDim.new(0, 4),
+    PaddingRight = UDim.new(0, 4),
+    PaddingBottom = UDim.new(0, 4)
 })
 
-local delayBox = make("TextBox", routeRow, {
-    Size = UDim2.fromOffset(70, 28),
-    Position = UDim2.fromOffset(90, 0),
-    BackgroundColor3 = Color3.fromRGB(45, 47, 57),
-    PlaceholderText = "5s / 2m",
-    PlaceholderColor3 = Color3.fromRGB(150, 150, 150),
-    Text = "",
-    TextColor3 = Color3.new(1, 1, 1),
-    ClearTextOnFocus = false,
+local recActionRow = make("Frame", recLeft, {
+    Size = UDim2.new(1, 0, 0, 30),
+    AnchorPoint = Vector2.new(0, 1),
+    Position = UDim2.new(0, 0, 1, 0),
+    BackgroundTransparency = 1
+})
+make("UIListLayout", recActionRow, {
+    FillDirection = Enum.FillDirection.Horizontal,
+    Padding = UDim.new(0, 6),
+    SortOrder = Enum.SortOrder.LayoutOrder
+})
+local recRenameBtn = halfButton(recActionRow, "RENAME", 1, T.panel2)
+local recDeleteBtn = halfButton(recActionRow, "DELETE", 2, T.panel, T.danger)
+stroke(recDeleteBtn, T.danger, 1, 0.55)
+
+local recRight = newScroll(pages.rec)
+recRight.Position = UDim2.fromOffset(220, 0)
+recRight.Size = UDim2.new(1, -220, 1, 0)
+recRight.Visible = true
+
+sectionTitle(recRight, "RECORDER", 0)
+
+-- baris speed
+local speedRow = make("Frame", recRight, {
+    Size = UDim2.new(1, -6, 0, 40),
+    LayoutOrder = 100,
+    BackgroundColor3 = T.panel
+})
+corner(speedRow, 8)
+stroke(speedRow, T.line, 1, 0)
+make("TextLabel", speedRow, {
+    Size = UDim2.new(1, -90, 1, 0),
+    Position = UDim2.fromOffset(14, 0),
+    BackgroundTransparency = 1,
+    Text = "Replay Speed",
+    TextColor3 = T.text,
+    TextSize = 13,
     Font = Enum.Font.Gotham,
+    TextXAlignment = Enum.TextXAlignment.Left
+})
+local speedBox = make("TextBox", speedRow, {
+    Size = UDim2.fromOffset(64, 24),
+    AnchorPoint = Vector2.new(1, 0.5),
+    Position = UDim2.new(1, -10, 0.5, 0),
+    BackgroundColor3 = T.panel2,
+    Text = "1x",
+    TextColor3 = T.text,
+    ClearTextOnFocus = false,
+    Font = Enum.Font.Code,
     TextSize = 12
 })
-make("UICorner", delayBox, {CornerRadius = UDim.new(0, 5)})
+corner(speedBox, 6)
+stroke(speedBox, T.line, 1, 0)
 
-local loopBtn = make("TextButton", routeRow, {
-    Size = UDim2.new(1, -168, 1, 0),
-    Position = UDim2.fromOffset(168, 0),
-    BackgroundColor3 = Color3.fromRGB(70, 72, 85),
-    Text = "LOOP: OFF",
-    TextColor3 = Color3.new(1, 1, 1),
-    Font = Enum.Font.GothamBold,
-    TextSize = 11
-})
-make("UICorner", loopBtn, {CornerRadius = UDim.new(0, 5)})
+local recStatusLbl = noteLabel(recRight, "Idle", 101, T.ok, 18)
+local recInfoLbl = noteLabel(recRight, "Belum ada rekaman", 102, T.muted, 30)
 
-local routeBtn = make("TextButton", wpPage, {
-    Size = UDim2.new(1, -20, 0, 32),
-    AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 10, 1, -94),
-    BackgroundColor3 = Color3.fromRGB(45, 125, 90),
-    Text = "▶ START ROUTE  (N)",
-    TextColor3 = Color3.new(1, 1, 1),
-    Font = Enum.Font.GothamBold,
-    TextSize = 13
-})
-make("UICorner", routeBtn, {CornerRadius = UDim.new(0, 6)})
+local function setRecStatus(text) recStatusLbl.Text = text end
+local function setRecInfo(text) recInfoLbl.Text = text end
 
 ---------------------------------------------------------------------
 -- HELPER KARAKTER
@@ -358,7 +690,7 @@ local function getHumanoid()
     return char and char:FindFirstChildOfClass("Humanoid")
 end
 
--- root hanya dianggap valid kalau karakter masih hidup
+-- root hanya valid kalau karakter masih hidup
 local function getAliveRoot()
     local char = player.Character
     if not char then return nil end
@@ -370,18 +702,42 @@ local function getAliveRoot()
     return nil
 end
 
+local function promptRename(parent, currentName, onDone)
+    local box = make("TextBox", parent, {
+        Size = UDim2.fromOffset(240, 38),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.4),
+        BackgroundColor3 = T.panel2,
+        Text = currentName,
+        TextColor3 = T.text,
+        ClearTextOnFocus = false,
+        Font = Enum.Font.Code,
+        TextSize = 13,
+        ZIndex = 10
+    })
+    corner(box, 8)
+    stroke(box, T.accent, 1.5, 0)
+
+    box.FocusLost:Connect(function()
+        local text = box.Text
+        box:Destroy()
+        onDone(text)
+    end)
+    box:CaptureFocus()
+end
+
 ---------------------------------------------------------------------
 -- TELEPORT
 ---------------------------------------------------------------------
 local function teleportTo(wp)
     if not wp then
-        info.Text = "Pilih waypoint dulu"
+        setInfo("Pilih waypoint dulu")
         return
     end
 
     local root = getRoot()
     if not root then
-        info.Text = "Karakter tidak ditemukan"
+        setInfo("Karakter tidak ditemukan")
         return
     end
 
@@ -392,7 +748,7 @@ local function teleportTo(wp)
     -- naik 3 stud supaya tidak menyangkut di lantai
     root.CFrame = wp.cframe + Vector3.new(0, 3, 0)
 
-    info.Text = "Teleported: " .. wp.name
+    setInfo("Teleported: " .. wp.name)
 end
 
 ---------------------------------------------------------------------
@@ -404,7 +760,7 @@ local function syncDelayBox()
     delayBox.Text = wp and fmtDuration(wp.delay) or ""
 end
 
-local function refresh()
+refresh = function()
     for _, child in ipairs(list:GetChildren()) do
         if child:IsA("TextButton") then
             child:Destroy()
@@ -412,7 +768,7 @@ local function refresh()
     end
 
     local filtered = {}
-    local query = string.lower(search.Text)
+    local query = string.lower(filterBox.Text)
 
     for i, wp in ipairs(waypoints) do
         if string.find(string.lower(wp.name), query, 1, true) then
@@ -431,23 +787,29 @@ local function refresh()
         local wp = item.data
         local index = item.index
 
-        local color = Color3.fromRGB(52, 54, 65)
+        local color = T.panel2
         if routeRunning and routeIndex == index then
-            color = Color3.fromRGB(45, 110, 80)      -- waypoint yang sedang dijalankan rute
+            color = T.running          -- waypoint yang sedang dijalankan rute
         elseif selected == index then
-            color = Color3.fromRGB(65, 90, 130)
+            color = T.selected
         end
 
         local btn = make("TextButton", list, {
-            Size = UDim2.new(1, -8, 0, 30),
+            Size = UDim2.new(1, -6, 0, 30),
             LayoutOrder = order,
             BackgroundColor3 = color,
             Text = (wp.favorite and "★ " or "   ") .. wp.name .. "  ·  " .. fmtDuration(wp.delay),
-            TextColor3 = Color3.new(1, 1, 1),
+            TextColor3 = T.text,
             TextXAlignment = Enum.TextXAlignment.Left,
             Font = Enum.Font.Gotham,
-            TextSize = 12
+            TextSize = 12,
+            AutoButtonColor = false
         })
+        corner(btn, 6)
+        make("UIPadding", btn, {PaddingLeft = UDim.new(0, 8)})
+        if selected == index then
+            stroke(btn, T.accent, 1, 0.3)
+        end
 
         btn.MouseButton1Click:Connect(function()
             local now = os.clock()
@@ -464,18 +826,20 @@ local function refresh()
             lastClickIndex = index
             lastClickTime = now
             selected = index
-            info.Text = "Selected: " .. wp.name
+            setInfo("Selected: " .. wp.name .. "\nDelay: " .. fmtDuration(wp.delay))
             refresh()
         end)
     end
 
-    list.CanvasSize = UDim2.fromOffset(0, layout.AbsoluteContentSize.Y + 5)
     syncDelayBox()
 end
 
 saveBtn.MouseButton1Click:Connect(function()
     local root = getRoot()
-    if not root then return end
+    if not root then
+        toast("Karakter tidak ditemukan", T.warn)
+        return
+    end
 
     local number = #waypoints + 1
     table.insert(waypoints, {
@@ -486,19 +850,25 @@ saveBtn.MouseButton1Click:Connect(function()
     })
 
     selected = #waypoints
-    info.Text = "Saved: " .. waypoints[selected].name
+    setInfo("Saved: " .. waypoints[selected].name)
+    toast("Posisi disimpan: " .. waypoints[selected].name, T.ok)
     refresh()
 end)
 
-search:GetPropertyChangedSignal("Text"):Connect(refresh)
+filterBox:GetPropertyChangedSignal("Text"):Connect(function() refresh() end)
 
----------------------------------------------------------------------
--- DELAY PER WAYPOINT
----------------------------------------------------------------------
+tpBtn.MouseButton1Click:Connect(function()
+    if not selected or not waypoints[selected] then
+        setInfo("Pilih waypoint dulu")
+        return
+    end
+    teleportTo(waypoints[selected])
+end)
+
 delayBox.FocusLost:Connect(function()
     local wp = selected and waypoints[selected]
     if not wp then
-        info.Text = "Pilih waypoint dulu"
+        setInfo("Pilih waypoint dulu")
         delayBox.Text = ""
         return
     end
@@ -506,154 +876,73 @@ delayBox.FocusLost:Connect(function()
     local value = parseDuration(delayBox.Text)
     if value then
         wp.delay = value
-        info.Text = wp.name .. " delay: " .. fmtDuration(value)
+        setInfo(wp.name .. "\nDelay: " .. fmtDuration(value))
     else
-        info.Text = "Delay tidak valid (contoh: 5, 30s, 2m, 1m30s)"
+        setInfo("Delay tidak valid (contoh: 5, 30s, 2m, 1m30s)")
     end
     delayBox.Text = fmtDuration(wp.delay)
     refresh()
 end)
 
----------------------------------------------------------------------
--- TOMBOL AKSI WAYPOINT
----------------------------------------------------------------------
-local tpBtn = make("TextButton", wpPage, {
-    Size = UDim2.new(1, -20, 0, 34),
-    AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 10, 1, -52),
-    BackgroundColor3 = Color3.fromRGB(110, 80, 170),
-    Text = "TELEPORT",
-    TextColor3 = Color3.new(1, 1, 1),
-    Font = Enum.Font.GothamBold,
-    TextSize = 13
-})
-make("UICorner", tpBtn, {CornerRadius = UDim.new(0, 6)})
-
-tpBtn.MouseButton1Click:Connect(function()
+renameBtn.MouseButton1Click:Connect(function()
     if not selected or not waypoints[selected] then
-        info.Text = "Pilih waypoint dulu"
+        setInfo("Pilih waypoint dulu")
         return
     end
-    teleportTo(waypoints[selected])
-end)
-
-local actionRow = make("Frame", wpPage, {
-    Size = UDim2.new(1, -20, 0, 32),
-    AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 10, 1, -10),
-    BackgroundTransparency = 1
-})
-make("UIListLayout", actionRow, {
-    FillDirection = Enum.FillDirection.Horizontal,
-    Padding = UDim.new(0, 5),
-    SortOrder = Enum.SortOrder.LayoutOrder
-})
-
-local function actionButton(text, order, color, callback)
-    local btn = make("TextButton", actionRow, {
-        Size = UDim2.new(1/3, -4, 1, 0),
-        LayoutOrder = order,
-        BackgroundColor3 = color,
-        Text = text,
-        TextColor3 = Color3.new(1, 1, 1),
-        Font = Enum.Font.GothamBold,
-        TextSize = 11
-    })
-    btn.MouseButton1Click:Connect(callback)
-end
-
-actionButton("RENAME", 1, Color3.fromRGB(65, 90, 130), function()
-    if not selected or not waypoints[selected] then return end
-
     local wp = waypoints[selected]
-    local box = make("TextBox", wpPage, {
-        Size = UDim2.fromOffset(200, 35),
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.4),
-        BackgroundColor3 = Color3.fromRGB(65, 65, 75),
-        Text = wp.name,
-        TextColor3 = Color3.new(1, 1, 1),
-        ClearTextOnFocus = false,
-        Font = Enum.Font.Gotham,
-        TextSize = 13,
-        ZIndex = 5
-    })
-
-    box.FocusLost:Connect(function()
-        if box.Text ~= "" then
-            wp.name = box.Text
-            info.Text = "Selected: " .. wp.name
+    promptRename(pages.wp, wp.name, function(text)
+        if text ~= "" then
+            wp.name = text
+            setInfo("Selected: " .. wp.name .. "\nDelay: " .. fmtDuration(wp.delay))
         end
-        box:Destroy()
         refresh()
     end)
-    box:CaptureFocus()
 end)
 
-actionButton("FAVORITE", 2, Color3.fromRGB(145, 110, 45), function()
+favBtn.MouseButton1Click:Connect(function()
     if not selected or not waypoints[selected] then return end
     waypoints[selected].favorite = not waypoints[selected].favorite
     refresh()
 end)
 
-actionButton("DELETE", 3, Color3.fromRGB(145, 60, 60), function()
+deleteBtn.MouseButton1Click:Connect(function()
     if not selected or not waypoints[selected] then return end
     table.remove(waypoints, selected)
     selected = nil
     lastClickIndex = nil
-    info.Text = "Selected: none"
+    setInfo("Selected: none")
     refresh()
 end)
 
 ---------------------------------------------------------------------
 -- AUTO ROUTE (WAYPOINT)
 ---------------------------------------------------------------------
-local function setStatus(text)
-    statusLabel.Text = text
-end
-
-local function updateRouteButton()
-    if routeRunning then
-        routeBtn.Text = "■ STOP ROUTE  (N)"
-        routeBtn.BackgroundColor3 = Color3.fromRGB(170, 60, 60)
-    else
-        routeBtn.Text = "▶ START ROUTE  (N)"
-        routeBtn.BackgroundColor3 = Color3.fromRGB(45, 125, 90)
-    end
-end
-
-local function updateLoopButton()
-    loopBtn.Text = loopEnabled and "LOOP: ON" or "LOOP: OFF"
-    loopBtn.BackgroundColor3 = loopEnabled
-        and Color3.fromRGB(60, 130, 160)
-        or Color3.fromRGB(70, 72, 85)
-end
-
 local function stopRoute(message)
     if not routeRunning then return end
     routeRunning = false
     routeToken += 1          -- membatalkan thread rute yang sedang berjalan
     routeIndex = nil
     setStatus(message or "Rute dihentikan")
-    updateRouteButton()
+    updateAllRows()
     refresh()
 end
 
 local function startRoute()
     if routeRunning then return end
     if recording or playing then
-        setStatus("Hentikan rekaman/replay dulu")
+        toast("Hentikan rekaman/replay dulu", T.warn)
         return
     end
     if #waypoints == 0 then
         setStatus("Belum ada waypoint untuk dijalankan")
+        toast("Belum ada waypoint", T.warn)
         return
     end
 
     routeRunning = true
     routeToken += 1
     local token = routeToken
-    updateRouteButton()
+    updateAllRows()
 
     local function alive()
         return routeRunning and routeToken == token
@@ -704,7 +993,7 @@ local function startRoute()
                         end
                         local remaining = math.max(0, wp.delay - elapsed)
                         setStatus(string.format(
-                            "WP %d/%d: %s  ·  lanjut dalam %s",
+                            "WP %d/%d: %s · lanjut dalam %s",
                             i, #waypoints, wp.name, fmtDuration(math.ceil(remaining))
                         ))
                         local step = math.min(0.25, math.max(0.05, remaining))
@@ -731,7 +1020,7 @@ local function startRoute()
             routeRunning = false
             routeIndex = nil
             setStatus("Rute selesai")
-            updateRouteButton()
+            updateAllRows()
             refresh()
         end
     end)
@@ -745,179 +1034,10 @@ local function toggleRoute()
     end
 end
 
-routeBtn.MouseButton1Click:Connect(toggleRoute)
-
-loopBtn.MouseButton1Click:Connect(function()
-    loopEnabled = not loopEnabled
-    updateLoopButton()
-end)
-
 ---------------------------------------------------------------------
--- PAGE RECORD: UI
+-- RECORDER: LIST
 ---------------------------------------------------------------------
-local recBtn = make("TextButton", recPage, {
-    Size = UDim2.new(1, -20, 0, 35),
-    Position = UDim2.fromOffset(10, 8),
-    BackgroundColor3 = Color3.fromRGB(150, 55, 55),
-    Text = "● RECORD  (R)",
-    TextColor3 = Color3.new(1, 1, 1),
-    Font = Enum.Font.GothamBold,
-    TextSize = 13
-})
-make("UICorner", recBtn, {CornerRadius = UDim.new(0, 6)})
-
-local recList = make("ScrollingFrame", recPage, {
-    Size = UDim2.new(1, -20, 1, -(51 + 166)),
-    Position = UDim2.fromOffset(10, 51),
-    BackgroundColor3 = Color3.fromRGB(38, 40, 49),
-    BorderSizePixel = 0,
-    CanvasSize = UDim2.new(),
-    ScrollBarThickness = 4
-})
-local recLayout = make("UIListLayout", recList, {
-    Padding = UDim.new(0, 4),
-    SortOrder = Enum.SortOrder.LayoutOrder
-})
-
-local recInfo = make("TextLabel", recPage, {
-    Size = UDim2.new(1, -20, 0, 18),
-    AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 10, 1, -142),
-    BackgroundTransparency = 1,
-    Text = "Belum ada rekaman",
-    TextColor3 = Color3.fromRGB(210, 210, 210),
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextTruncate = Enum.TextTruncate.AtEnd,
-    Font = Enum.Font.Gotham,
-    TextSize = 11
-})
-
-local recStatus = make("TextLabel", recPage, {
-    Size = UDim2.new(1, -20, 0, 18),
-    AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 10, 1, -122),
-    BackgroundTransparency = 1,
-    Text = "Idle",
-    TextColor3 = Color3.fromRGB(150, 210, 170),
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextTruncate = Enum.TextTruncate.AtEnd,
-    Font = Enum.Font.GothamMedium,
-    TextSize = 11
-})
-
--- baris speed + loop
-local speedRow = make("Frame", recPage, {
-    Size = UDim2.new(1, -20, 0, 28),
-    AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 10, 1, -90),
-    BackgroundTransparency = 1
-})
-
-make("TextLabel", speedRow, {
-    Size = UDim2.fromOffset(45, 28),
-    BackgroundTransparency = 1,
-    Text = "Speed:",
-    TextColor3 = Color3.fromRGB(210, 210, 210),
-    TextXAlignment = Enum.TextXAlignment.Left,
-    Font = Enum.Font.Gotham,
-    TextSize = 11
-})
-
-local speedBox = make("TextBox", speedRow, {
-    Size = UDim2.fromOffset(60, 28),
-    Position = UDim2.fromOffset(48, 0),
-    BackgroundColor3 = Color3.fromRGB(45, 47, 57),
-    Text = "1x",
-    PlaceholderText = "1x",
-    TextColor3 = Color3.new(1, 1, 1),
-    ClearTextOnFocus = false,
-    Font = Enum.Font.Gotham,
-    TextSize = 12
-})
-make("UICorner", speedBox, {CornerRadius = UDim.new(0, 5)})
-
-local replayLoopBtn = make("TextButton", speedRow, {
-    Size = UDim2.new(1, -116, 1, 0),
-    Position = UDim2.fromOffset(116, 0),
-    BackgroundColor3 = Color3.fromRGB(70, 72, 85),
-    Text = "LOOP: OFF",
-    TextColor3 = Color3.new(1, 1, 1),
-    Font = Enum.Font.GothamBold,
-    TextSize = 11
-})
-make("UICorner", replayLoopBtn, {CornerRadius = UDim.new(0, 5)})
-
--- baris play + pause
-local playRow = make("Frame", recPage, {
-    Size = UDim2.new(1, -20, 0, 34),
-    AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 10, 1, -48),
-    BackgroundTransparency = 1
-})
-make("UIListLayout", playRow, {
-    FillDirection = Enum.FillDirection.Horizontal,
-    Padding = UDim.new(0, 6),
-    SortOrder = Enum.SortOrder.LayoutOrder
-})
-
-local playBtn = make("TextButton", playRow, {
-    Size = UDim2.new(2/3, -3, 1, 0),
-    LayoutOrder = 1,
-    BackgroundColor3 = Color3.fromRGB(45, 125, 90),
-    Text = "▶ PLAY  (P)",
-    TextColor3 = Color3.new(1, 1, 1),
-    Font = Enum.Font.GothamBold,
-    TextSize = 13
-})
-make("UICorner", playBtn, {CornerRadius = UDim.new(0, 6)})
-
-local pauseBtn = make("TextButton", playRow, {
-    Size = UDim2.new(1/3, -3, 1, 0),
-    LayoutOrder = 2,
-    BackgroundColor3 = Color3.fromRGB(70, 72, 85),
-    Text = "PAUSE",
-    TextColor3 = Color3.new(1, 1, 1),
-    Font = Enum.Font.GothamBold,
-    TextSize = 12
-})
-make("UICorner", pauseBtn, {CornerRadius = UDim.new(0, 6)})
-
--- baris aksi rekaman
-local recActionRow = make("Frame", recPage, {
-    Size = UDim2.new(1, -20, 0, 32),
-    AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 10, 1, -10),
-    BackgroundTransparency = 1
-})
-make("UIListLayout", recActionRow, {
-    FillDirection = Enum.FillDirection.Horizontal,
-    Padding = UDim.new(0, 5),
-    SortOrder = Enum.SortOrder.LayoutOrder
-})
-
-local function recActionButton(text, order, color, textSize)
-    return make("TextButton", recActionRow, {
-        Size = UDim2.new(1/3, -4, 1, 0),
-        LayoutOrder = order,
-        BackgroundColor3 = color,
-        Text = text,
-        TextColor3 = Color3.new(1, 1, 1),
-        Font = Enum.Font.GothamBold,
-        TextSize = textSize or 11
-    })
-end
-
-local recRenameBtn = recActionButton("RENAME", 1, Color3.fromRGB(65, 90, 130))
-local recDeleteBtn = recActionButton("DELETE", 2, Color3.fromRGB(145, 60, 60))
-local startModeBtn = recActionButton("MULAI: AWAL", 3, Color3.fromRGB(80, 80, 110), 10)
-
-local function setRecStatus(text) recStatus.Text = text end
-local function setRecInfo(text) recInfo.Text = text end
-
----------------------------------------------------------------------
--- RECORDER: LIST & TOMBOL
----------------------------------------------------------------------
-local function refreshRec()
+refreshRec = function()
     for _, child in ipairs(recList:GetChildren()) do
         if child:IsA("TextButton") then
             child:Destroy()
@@ -926,17 +1046,21 @@ local function refreshRec()
 
     for i, rec in ipairs(recordings) do
         local btn = make("TextButton", recList, {
-            Size = UDim2.new(1, -8, 0, 30),
+            Size = UDim2.new(1, -6, 0, 30),
             LayoutOrder = i,
-            BackgroundColor3 = (recSelected == i)
-                and Color3.fromRGB(65, 90, 130)
-                or Color3.fromRGB(52, 54, 65),
-            Text = "   " .. rec.name .. "  ·  " .. fmtDuration(rec.duration),
-            TextColor3 = Color3.new(1, 1, 1),
+            BackgroundColor3 = (recSelected == i) and T.selected or T.panel2,
+            Text = rec.name .. "  ·  " .. fmtDuration(rec.duration),
+            TextColor3 = T.text,
             TextXAlignment = Enum.TextXAlignment.Left,
             Font = Enum.Font.Gotham,
-            TextSize = 12
+            TextSize = 12,
+            AutoButtonColor = false
         })
+        corner(btn, 6)
+        make("UIPadding", btn, {PaddingLeft = UDim.new(0, 8)})
+        if recSelected == i then
+            stroke(btn, T.accent, 1, 0.3)
+        end
 
         btn.MouseButton1Click:Connect(function()
             recSelected = i
@@ -944,43 +1068,6 @@ local function refreshRec()
             refreshRec()
         end)
     end
-
-    recList.CanvasSize = UDim2.fromOffset(0, recLayout.AbsoluteContentSize.Y + 5)
-end
-
-local function updateRecButton()
-    if recording then
-        recBtn.Text = "■ STOP REC  (R)"
-        recBtn.BackgroundColor3 = Color3.fromRGB(200, 120, 40)
-    else
-        recBtn.Text = "● RECORD  (R)"
-        recBtn.BackgroundColor3 = Color3.fromRGB(150, 55, 55)
-    end
-end
-
-local function updatePlayButtons()
-    if playing then
-        playBtn.Text = "■ STOP  (P)"
-        playBtn.BackgroundColor3 = Color3.fromRGB(170, 60, 60)
-    else
-        playBtn.Text = "▶ PLAY  (P)"
-        playBtn.BackgroundColor3 = Color3.fromRGB(45, 125, 90)
-    end
-    pauseBtn.Text = paused and "RESUME" or "PAUSE"
-    pauseBtn.BackgroundColor3 = paused
-        and Color3.fromRGB(160, 120, 40)
-        or Color3.fromRGB(70, 72, 85)
-end
-
-local function updateReplayLoopButton()
-    replayLoopBtn.Text = replayLoop and "LOOP: ON" or "LOOP: OFF"
-    replayLoopBtn.BackgroundColor3 = replayLoop
-        and Color3.fromRGB(60, 130, 160)
-        or Color3.fromRGB(70, 72, 85)
-end
-
-local function updateStartModeButton()
-    startModeBtn.Text = (startMode == "start") and "MULAI: AWAL" or "MULAI: TERDEKAT"
 end
 
 ---------------------------------------------------------------------
@@ -1029,29 +1116,30 @@ local function stopRecording(message)
         table.insert(recordings, rec)
         recSelected = #recordings
         setRecInfo((message or "Tersimpan") .. ": " .. rec.name .. " (" .. fmtDuration(rec.duration) .. ")")
+        toast("Rekaman tersimpan: " .. rec.name, T.ok)
     else
         setRecInfo("Rekaman terlalu pendek, dibuang")
     end
 
     setRecStatus("Idle")
-    updateRecButton()
+    updateAllRows()
     refreshRec()
 end
 
 local function startRecording()
     if recording then return end
     if playing then
-        setRecInfo("Hentikan replay dulu")
+        toast("Hentikan replay dulu", T.warn)
         return
     end
     if routeRunning then
-        setRecInfo("Hentikan rute waypoint dulu")
+        toast("Hentikan rute waypoint dulu", T.warn)
         return
     end
 
     local hum = getHumanoid()
     if not getAliveRoot() or not hum then
-        setRecInfo("Karakter tidak ditemukan")
+        toast("Karakter tidak ditemukan", T.warn)
         return
     end
 
@@ -1067,7 +1155,7 @@ local function startRecording()
     end)
 
     sampleFrame(0)
-    updateRecButton()
+    updateAllRows()
     setRecInfo("Merekam pergerakan...")
 
     recConn = RunService.Heartbeat:Connect(function(dt)
@@ -1080,7 +1168,7 @@ local function startRecording()
         if recElapsed - recLastSample >= SAMPLE_INTERVAL then
             recLastSample = recElapsed
             sampleFrame(recElapsed)
-            setRecStatus(string.format("● Merekam  %s  ·  %d titik", fmtDuration(recElapsed), #currentFrames))
+            setRecStatus(string.format("● Merekam %s · %d titik", fmtDuration(recElapsed), #currentFrames))
         end
     end)
 end
@@ -1093,15 +1181,13 @@ local function toggleRecording()
     end
 end
 
-recBtn.MouseButton1Click:Connect(toggleRecording)
-
 ---------------------------------------------------------------------
 -- RECORDER: REPLAY HIBRID
 -- Humanoid:Move() + lompat mengikuti rekaman, lalu koreksi ke jalur:
---   * selisih kecil  -> Humanoid diarahkan (steer) kembali ke jalur
+--   * selisih kecil          -> Humanoid diarahkan (steer) kembali ke jalur
 --   * selisih > CORRECT_DIST -> karakter di-snap ke posisi rekaman
 ---------------------------------------------------------------------
-local PLAY_BIND = "WaypointManagerReplay"
+local PLAY_BIND = "ArchHubReplay"
 local playBound = false
 local savedHum, savedWS = nil, nil
 
@@ -1129,22 +1215,23 @@ local function stopPlayback(message)
     savedHum, savedWS = nil, nil
 
     setRecStatus(message or "Replay dihentikan")
-    updatePlayButtons()
+    updateAllRows()
 end
 
 local function startPlayback()
     if playing then return end
     if recording then
-        setRecInfo("Hentikan rekaman dulu")
+        toast("Hentikan rekaman dulu", T.warn)
         return
     end
     if routeRunning then
-        setRecInfo("Hentikan rute waypoint dulu")
+        toast("Hentikan rute waypoint dulu", T.warn)
         return
     end
 
     local rec = recSelected and recordings[recSelected]
     if not rec then
+        toast("Pilih rekaman dulu (tab Record)", T.warn)
         setRecInfo("Pilih rekaman dulu")
         return
     end
@@ -1153,7 +1240,7 @@ local function startPlayback()
     paused = false
     playToken += 1
     local token = playToken
-    updatePlayButtons()
+    updateAllRows()
 
     local frames = rec.frames
     local total = #frames
@@ -1246,7 +1333,7 @@ local function startPlayback()
         -- pause
         if paused then
             hum:Move(Vector3.zero, false)
-            setRecStatus(string.format("⏸ Pause  %s / %s", fmtDuration(elapsed), fmtDuration(duration)))
+            setRecStatus(string.format("⏸ Pause %s / %s", fmtDuration(elapsed), fmtDuration(duration)))
             return
         end
 
@@ -1311,7 +1398,7 @@ local function startPlayback()
             hum:Move(dir, false)
         end
 
-        setRecStatus(string.format("▶ %s / %s  ·  %gx", fmtDuration(elapsed), fmtDuration(duration), replaySpeed))
+        setRecStatus(string.format("▶ %s / %s · %gx", fmtDuration(elapsed), fmtDuration(duration), replaySpeed))
     end
 
     -- prioritas tepat setelah kontrol bawaan Roblox, supaya Move() kita tidak ditimpa
@@ -1327,24 +1414,6 @@ local function togglePlayback()
     end
 end
 
-playBtn.MouseButton1Click:Connect(togglePlayback)
-
-pauseBtn.MouseButton1Click:Connect(function()
-    if not playing then return end
-    paused = not paused
-    updatePlayButtons()
-end)
-
-replayLoopBtn.MouseButton1Click:Connect(function()
-    replayLoop = not replayLoop
-    updateReplayLoopButton()
-end)
-
-startModeBtn.MouseButton1Click:Connect(function()
-    startMode = (startMode == "start") and "nearest" or "start"
-    updateStartModeButton()
-end)
-
 speedBox.FocusLost:Connect(function()
     local text = string.lower((tostring(speedBox.Text):gsub("[%sx]", "")))
     local value = tonumber(text)
@@ -1357,38 +1426,19 @@ speedBox.FocusLost:Connect(function()
     speedBox.Text = string.format("%gx", replaySpeed)
 end)
 
----------------------------------------------------------------------
--- RECORDER: RENAME & DELETE
----------------------------------------------------------------------
 recRenameBtn.MouseButton1Click:Connect(function()
     if not recSelected or not recordings[recSelected] then
         setRecInfo("Pilih rekaman dulu")
         return
     end
-
     local rec = recordings[recSelected]
-    local box = make("TextBox", recPage, {
-        Size = UDim2.fromOffset(200, 35),
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.35),
-        BackgroundColor3 = Color3.fromRGB(65, 65, 75),
-        Text = rec.name,
-        TextColor3 = Color3.new(1, 1, 1),
-        ClearTextOnFocus = false,
-        Font = Enum.Font.Gotham,
-        TextSize = 13,
-        ZIndex = 5
-    })
-
-    box.FocusLost:Connect(function()
-        if box.Text ~= "" then
-            rec.name = box.Text
+    promptRename(pages.rec, rec.name, function(text)
+        if text ~= "" then
+            rec.name = text
             setRecInfo("Dipilih: " .. rec.name)
         end
-        box:Destroy()
         refreshRec()
     end)
-    box:CaptureFocus()
 end)
 
 recDeleteBtn.MouseButton1Click:Connect(function()
@@ -1408,8 +1458,6 @@ end)
 ---------------------------------------------------------------------
 -- WINDOW CONTROLS: MINIMIZE / MAXIMIZE / CLOSE
 ---------------------------------------------------------------------
-local tweenInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-
 local function applyMode(newMode)
     mode = newMode
 
@@ -1419,18 +1467,22 @@ local function applyMode(newMode)
         minBtn.Text = "▢"
     elseif mode == "max" then
         targetSize = MAX_SIZE
-        content.Visible = true
+        body.Visible = true
         minBtn.Text = "–"
     else
         targetSize = NORMAL_SIZE
-        content.Visible = true
+        body.Visible = true
         minBtn.Text = "–"
     end
 
-    local tween = TweenService:Create(main, tweenInfo, {Size = targetSize})
+    local tween = TweenService:Create(
+        main,
+        TweenInfo.new(animEnabled and 0.2 or 0, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+        {Size = targetSize}
+    )
     tween.Completed:Connect(function()
         if mode == "min" then
-            content.Visible = false -- layout disembunyikan, title bar tetap
+            body.Visible = false -- isi disembunyikan, header tetap
         else
             refresh()
             refreshRec()
@@ -1471,30 +1523,456 @@ closeBtn.MouseButton1Click:Connect(function()
     gui:Destroy()
 end)
 
--- shortcut keyboard:
---   B = minimize / restore, N = start/stop rute waypoint,
---   R = record / stop record, P = play / stop replay
+---------------------------------------------------------------------
+-- FITUR + HOTKEY KUSTOM
+---------------------------------------------------------------------
+local features = {}
+local featureById = {}
+local listening = nil            -- {def = ...} saat menunggu tombol hotkey baru
+local rowUpdaters = {}
+
+local function addFeature(def)
+    def.order = #features + 1
+    def.defaultKey = def.key
+    def.pinned = false
+    table.insert(features, def)
+    featureById[def.id] = def
+end
+
+-- Route
+addFeature({
+    id = "route", name = "Auto Route", page = "route", kind = "toggle",
+    key = Enum.KeyCode.N,
+    get = function() return routeRunning end,
+    run = toggleRoute
+})
+addFeature({
+    id = "routeLoop", name = "Loop Route", page = "route", kind = "toggle",
+    key = nil,
+    get = function() return loopEnabled end,
+    run = function() loopEnabled = not loopEnabled end
+})
+
+-- Record
+addFeature({
+    id = "record", name = "Record", page = "rec", kind = "toggle",
+    key = Enum.KeyCode.R,
+    get = function() return recording end,
+    run = toggleRecording
+})
+addFeature({
+    id = "replay", name = "Replay", page = "rec", kind = "toggle",
+    key = Enum.KeyCode.P,
+    get = function() return playing end,
+    run = togglePlayback
+})
+addFeature({
+    id = "pause", name = "Pause Replay", page = "rec", kind = "toggle",
+    key = nil,
+    get = function() return paused end,
+    run = function()
+        if not playing then
+            toast("Replay belum berjalan", T.warn)
+            return
+        end
+        paused = not paused
+    end
+})
+addFeature({
+    id = "replayLoop", name = "Loop Replay", page = "rec", kind = "toggle",
+    key = nil,
+    get = function() return replayLoop end,
+    run = function() replayLoop = not replayLoop end
+})
+addFeature({
+    id = "nearest", name = "Nearest Start", page = "rec", kind = "toggle",
+    key = nil,
+    get = function() return startMode == "nearest" end,
+    run = function() startMode = (startMode == "start") and "nearest" or "start" end
+})
+
+-- Settings
+addFeature({
+    id = "minimize", name = "Minimize Window", page = "settings", kind = "action",
+    key = Enum.KeyCode.B,
+    run = toggleMinimize
+})
+addFeature({
+    id = "teleportSel", name = "Teleport to Selected", page = "settings", kind = "action",
+    key = nil,
+    run = function()
+        if not selected or not waypoints[selected] then
+            toast("Pilih waypoint dulu", T.warn)
+            return
+        end
+        teleportTo(waypoints[selected])
+    end
+})
+addFeature({
+    id = "animations", name = "UI Animations", page = "settings", kind = "toggle",
+    key = nil,
+    get = function() return animEnabled end,
+    run = function()
+        animEnabled = not animEnabled
+        toast(animEnabled and "Animasi UI: ON" or "Animasi UI: OFF (hemat performa)", T.muted)
+    end
+})
+
+-- cari fitur lain yang sudah memakai tombol ini
+local function keyOwner(keyCode, exceptDef)
+    for _, def in ipairs(features) do
+        if def ~= exceptDef and def.key == keyCode then
+            return def
+        end
+    end
+    return nil
+end
+
+updateAllRows = function()
+    for i = #rowUpdaters, 1, -1 do
+        local r = rowUpdaters[i]
+        if not r.frame.Parent then
+            table.remove(rowUpdaters, i)
+        else
+            r.update()
+        end
+    end
+end
+
+-- baris fitur: [nama] [pin] [hotkey] [switch / RUN]
+local function buildFeatureRow(parent, def, layoutOrder)
+    local row = make("Frame", parent, {
+        Size = UDim2.new(1, -6, 0, 40),
+        LayoutOrder = layoutOrder,
+        BackgroundColor3 = T.panel
+    })
+    corner(row, 8)
+    stroke(row, T.line, 1, 0)
+
+    make("TextLabel", row, {
+        Size = UDim2.new(1, -168, 1, 0),
+        Position = UDim2.fromOffset(14, 0),
+        BackgroundTransparency = 1,
+        Text = def.name,
+        TextColor3 = T.text,
+        TextSize = 13,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    })
+
+    -- kontrol kanan: switch (toggle) atau tombol RUN (action)
+    local switch, knob, runBtn
+    if def.kind == "toggle" then
+        switch = make("TextButton", row, {
+            Size = UDim2.fromOffset(40, 20),
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -10, 0.5, 0),
+            BackgroundColor3 = T.off,
+            Text = "",
+            AutoButtonColor = false
+        })
+        corner(switch, 10)
+        knob = make("Frame", switch, {
+            Size = UDim2.fromOffset(16, 16),
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 2, 0.5, 0),
+            BackgroundColor3 = T.text,
+            BorderSizePixel = 0
+        })
+        corner(knob, 8)
+    else
+        runBtn = make("TextButton", row, {
+            Size = UDim2.fromOffset(40, 22),
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -10, 0.5, 0),
+            BackgroundColor3 = T.accent,
+            Text = "RUN",
+            TextColor3 = T.dark,
+            Font = Enum.Font.GothamBold,
+            TextSize = 10
+        })
+        corner(runBtn, 6)
+    end
+
+    local keyBox = make("TextButton", row, {
+        Size = UDim2.fromOffset(56, 24),
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -58, 0.5, 0),
+        BackgroundColor3 = T.panel2,
+        Text = "—",
+        TextColor3 = T.text,
+        Font = Enum.Font.Code,
+        TextSize = 10,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        AutoButtonColor = true
+    })
+    corner(keyBox, 6)
+    stroke(keyBox, T.line, 1, 0)
+
+    local pin = make("TextButton", row, {
+        Size = UDim2.fromOffset(24, 24),
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -120, 0.5, 0),
+        BackgroundTransparency = 1,
+        Text = "☆",
+        TextColor3 = T.muted,
+        Font = Enum.Font.GothamBold,
+        TextSize = 16
+    })
+
+    local function update()
+        if listening and listening.def == def then
+            keyBox.Text = "..."
+            keyBox.TextColor3 = T.accent
+        else
+            keyBox.Text = def.key and def.key.Name or "—"
+            keyBox.TextColor3 = def.key and T.text or T.muted
+        end
+
+        pin.Text = def.pinned and "★" or "☆"
+        pin.TextColor3 = def.pinned and T.accent or T.muted
+
+        if switch then
+            local on = def.get()
+            tw(switch, {BackgroundColor3 = on and T.accent or T.off})
+            tw(knob, {Position = on and UDim2.new(1, -18, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)})
+        end
+    end
+
+    local function trigger()
+        def.run()
+        updateAllRows()
+    end
+
+    if switch then
+        switch.MouseButton1Click:Connect(trigger)
+    else
+        runBtn.MouseButton1Click:Connect(trigger)
+    end
+
+    keyBox.MouseButton1Click:Connect(function()
+        local tb = UIS:GetFocusedTextBox()
+        if tb then tb:ReleaseFocus() end
+        listening = {def = def}
+        toast("Tekan tombol baru untuk \"" .. def.name .. "\"  (Esc batal, Backspace kosongkan)", T.accent)
+        updateAllRows()
+    end)
+
+    pin.MouseButton1Click:Connect(function()
+        def.pinned = not def.pinned
+        toast(def.name .. (def.pinned and " di-pin" or " dilepas dari pin"), T.muted)
+        updateAllRows()
+        rebuildPinned()
+    end)
+
+    table.insert(rowUpdaters, {frame = row, update = update})
+    update()
+    return row
+end
+
+rebuildPinned = function()
+    clearPage(pages.pinned)
+    sectionTitle(pages.pinned, "PINNED", 0)
+
+    local n = 0
+    for _, def in ipairs(features) do
+        if def.pinned then
+            n += 1
+            buildFeatureRow(pages.pinned, def, n)
+        end
+    end
+
+    if n == 0 then
+        noteLabel(pages.pinned, "Belum ada fitur yang di-pin. Klik ikon ☆ pada sebuah fitur untuk menambahkannya ke sini.", 1, T.muted, 40)
+    end
+end
+
+-- isi baris fitur ke tiap halaman
+local holders = {route = pages.route, rec = recRight, settings = pages.settings}
+for _, def in ipairs(features) do
+    buildFeatureRow(holders[def.page], def, def.order)
+end
+
+-- halaman settings: tombol & catatan tambahan
+sectionTitle(pages.settings, "SETTINGS", 0)
+
+local resetBtn = styledButton(pages.settings, "RESET HOTKEYS", T.panel2, T.accent, 34, 100)
+stroke(resetBtn, T.accent, 1, 0.4)
+resetBtn.Size = UDim2.new(1, -6, 0, 34)
+resetBtn.MouseButton1Click:Connect(function()
+    for _, def in ipairs(features) do
+        def.key = def.defaultKey
+    end
+    listening = nil
+    toast("Semua hotkey dikembalikan ke default", T.ok)
+    updateAllRows()
+end)
+
+noteLabel(pages.settings, "Klik kotak hotkey pada sebuah fitur, lalu tekan tombol baru. Esc = batal, Backspace = kosongkan. Hotkey tidak aktif saat kamu sedang mengetik di kolom teks.", 101, T.muted, 56)
+
+---------------------------------------------------------------------
+-- TAB SIDEBAR + PENCARIAN FITUR
+---------------------------------------------------------------------
+local tabs = {}
+local currentTab = "wp"
+
+local function makeTab(id, text, order)
+    local btn = make("TextButton", sidebar, {
+        Size = UDim2.new(1, 0, 0, 38),
+        LayoutOrder = order,
+        BackgroundColor3 = T.panel,
+        Text = "",
+        AutoButtonColor = false
+    })
+    corner(btn, 8)
+
+    local grad = make("UIGradient", btn, {
+        Color = ColorSequence.new(T.accentDeep, T.accent),
+        Rotation = 0,
+        Enabled = false
+    })
+
+    local bar = make("Frame", btn, {
+        Size = UDim2.new(0, 3, 0.6, 0),
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 4, 0.5, 0),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+        Visible = false
+    })
+    corner(bar, 2)
+
+    local label = make("TextLabel", btn, {
+        Size = UDim2.new(1, -24, 1, 0),
+        Position = UDim2.fromOffset(18, 0),
+        BackgroundTransparency = 1,
+        Text = text,
+        TextColor3 = T.muted,
+        TextSize = 13,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left
+    })
+
+    tabs[id] = {btn = btn, grad = grad, bar = bar, label = label}
+
+    btn.MouseButton1Click:Connect(function()
+        currentTab = id
+        if searchBox.Text ~= "" then
+            searchBox.Text = ""          -- memicu pencarian -> kembali ke tab ini
+        else
+            showTab(id)
+        end
+    end)
+end
+
+local function setTabActive(tab, active)
+    tab.grad.Enabled = active
+    tab.btn.BackgroundColor3 = active and Color3.new(1, 1, 1) or T.panel
+    tab.bar.Visible = active
+    tab.label.TextColor3 = active and Color3.new(1, 1, 1) or T.muted
+end
+
+makeTab("wp", "Waypoint", 1)
+makeTab("route", "Route", 2)
+makeTab("rec", "Record", 3)
+makeTab("pinned", "Pinned", 4)
+makeTab("settings", "Settings", 5)
+
+showTab = function(name)
+    for id, page in pairs(pages) do
+        page.Visible = (id == name)
+    end
+    for id, tab in pairs(tabs) do
+        setTabActive(tab, id == name)
+    end
+    if name == "pinned" then
+        rebuildPinned()
+    end
+end
+
+local function runSearch()
+    local q = string.lower(searchBox.Text)
+    if q == "" then
+        showTab(currentTab)
+        return
+    end
+
+    clearPage(pages.search)
+    sectionTitle(pages.search, "RESULTS", 0)
+
+    local n = 0
+    for _, def in ipairs(features) do
+        if string.find(string.lower(def.name), q, 1, true) then
+            n += 1
+            buildFeatureRow(pages.search, def, n)
+        end
+    end
+    if n == 0 then
+        noteLabel(pages.search, "Tidak ada fitur yang cocok.", 1, T.muted, 24)
+    end
+
+    for id, page in pairs(pages) do
+        page.Visible = (id == "search")
+    end
+end
+
+searchBox:GetPropertyChangedSignal("Text"):Connect(runSearch)
+
+---------------------------------------------------------------------
+-- INPUT: HOTKEY
+---------------------------------------------------------------------
+local function handleListen(input)
+    if not listening then return false end
+    if input.UserInputType ~= Enum.UserInputType.Keyboard then return false end
+    if UIS:GetFocusedTextBox() then return false end
+
+    local def = listening.def
+    listening = nil
+
+    local code = input.KeyCode
+    if code == Enum.KeyCode.Escape then
+        toast("Perubahan hotkey dibatalkan", T.muted)
+    elseif code == Enum.KeyCode.Backspace then
+        def.key = nil
+        toast(def.name .. ": hotkey dikosongkan", T.muted)
+    elseif code == Enum.KeyCode.Unknown then
+        toast("Tombol tidak dikenali", T.warn)
+    else
+        local other = keyOwner(code, def)
+        if other then
+            toast("Tombol " .. code.Name .. " sudah dipakai: " .. other.name, T.warn)
+        else
+            def.key = code
+            toast(def.name .. " → " .. code.Name, T.ok)
+        end
+    end
+
+    updateAllRows()
+    return true
+end
+
 table.insert(connections, UIS.InputBegan:Connect(function(input, gameProcessed)
+    if handleListen(input) then return end
     if gameProcessed then return end                 -- abaikan kalau input sudah dipakai game/chat
     if UIS:GetFocusedTextBox() then return end       -- abaikan saat sedang mengetik
-    local key = input.KeyCode
-    if key == Enum.KeyCode.B then
-        toggleMinimize()
-    elseif key == Enum.KeyCode.N then
-        toggleRoute()
-    elseif key == Enum.KeyCode.R then
-        toggleRecording()
-    elseif key == Enum.KeyCode.P then
-        togglePlayback()
+    if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+
+    for _, def in ipairs(features) do
+        if def.key and def.key == input.KeyCode then
+            def.run()
+            updateAllRows()
+            break
+        end
     end
 end))
 
 ---------------------------------------------------------------------
--- DRAG WINDOW (hanya lewat title bar)
+-- DRAG WINDOW (hanya lewat header)
 ---------------------------------------------------------------------
 local dragging, dragStart, startPos
 
-titleBar.InputBegan:Connect(function(input)
+header.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
     or input.UserInputType == Enum.UserInputType.Touch then
         dragging = true
@@ -1525,11 +2003,7 @@ end))
 -- INIT
 ---------------------------------------------------------------------
 showTab("wp")
-updateRouteButton()
-updateLoopButton()
-updateRecButton()
-updatePlayButtons()
-updateReplayLoopButton()
-updateStartModeButton()
+updateAllRows()
 refresh()
 refreshRec()
+toast("ArchHub siap · B minimize · N route · R record · P replay", T.accent)
