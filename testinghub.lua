@@ -5,7 +5,9 @@
 -- Tab Route    : auto route antar waypoint (delay per waypoint, loop)
 -- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame)
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
--- Tab Settings : minimize, teleport ke waypoint terpilih, animasi UI, reset hotkey
+-- Tab Settings : minimize, teleport ke waypoint terpilih, animasi UI, auto-save, reset hotkey
+-- PENYIMPANAN  : waypoint, rekaman, hotkey, dan pin disimpan otomatis ke file (writefile)
+--                dan dimuat lagi saat script dieksekusi. Tersedia juga Export/Import kode.
 --
 -- HOTKEY KUSTOM: klik kotak hotkey di baris fitur, lalu tekan tombol baru.
 --   Esc = batal, Backspace = kosongkan.
@@ -15,6 +17,7 @@ local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 
@@ -65,6 +68,7 @@ local lastClickIndex, lastClickTime = nil, 0
 local mode = "normal" -- "normal" | "max" | "min"
 local connections = {}
 local animEnabled = true
+local autosaveEnabled = true
 
 -- rute waypoint
 local routeRunning = false
@@ -85,7 +89,7 @@ local startMode = "start"     -- "start" | "nearest"
 local replaySpeed = 1
 
 -- forward declaration
-local toast, updateAllRows, showTab, refresh, refreshRec, rebuildPinned
+local toast, updateAllRows, showTab, refresh, refreshRec, rebuildPinned, scheduleSave, saveNow
 
 ---------------------------------------------------------------------
 -- HELPER UI
@@ -674,6 +678,32 @@ stroke(speedBox, T.line, 1, 0)
 local recStatusLbl = noteLabel(recRight, "Idle", 101, T.ok, 18)
 local recInfoLbl = noteLabel(recRight, "Belum ada rekaman", 102, T.muted, 30)
 
+sectionTitle(recRight, "STORAGE", 103)
+local storageStatus = noteLabel(recRight, "Storage: memeriksa...", 104, T.muted, 44)
+
+-- kolom tempel kode import
+local importRow = make("Frame", recRight, {
+    Size = UDim2.new(1, -6, 0, 34),
+    LayoutOrder = 113,
+    BackgroundColor3 = T.panel
+})
+corner(importRow, 8)
+stroke(importRow, T.line, 1, 0)
+local importBox = make("TextBox", importRow, {
+    Size = UDim2.new(1, -16, 1, 0),
+    Position = UDim2.fromOffset(8, 0),
+    BackgroundTransparency = 1,
+    PlaceholderText = "Tempel kode export (kosong = import.txt)",
+    PlaceholderColor3 = T.muted,
+    Text = "",
+    TextColor3 = T.text,
+    ClearTextOnFocus = false,
+    Font = Enum.Font.Code,
+    TextSize = 11,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    ClipsDescendants = true
+})
+
 local function setRecStatus(text) recStatusLbl.Text = text end
 local function setRecInfo(text) recInfoLbl.Text = text end
 
@@ -853,6 +883,7 @@ saveBtn.MouseButton1Click:Connect(function()
     setInfo("Saved: " .. waypoints[selected].name)
     toast("Posisi disimpan: " .. waypoints[selected].name, T.ok)
     refresh()
+    scheduleSave()
 end)
 
 filterBox:GetPropertyChangedSignal("Text"):Connect(function() refresh() end)
@@ -877,6 +908,7 @@ delayBox.FocusLost:Connect(function()
     if value then
         wp.delay = value
         setInfo(wp.name .. "\nDelay: " .. fmtDuration(value))
+        scheduleSave()
     else
         setInfo("Delay tidak valid (contoh: 5, 30s, 2m, 1m30s)")
     end
@@ -894,6 +926,7 @@ renameBtn.MouseButton1Click:Connect(function()
         if text ~= "" then
             wp.name = text
             setInfo("Selected: " .. wp.name .. "\nDelay: " .. fmtDuration(wp.delay))
+            scheduleSave()
         end
         refresh()
     end)
@@ -903,6 +936,7 @@ favBtn.MouseButton1Click:Connect(function()
     if not selected or not waypoints[selected] then return end
     waypoints[selected].favorite = not waypoints[selected].favorite
     refresh()
+    scheduleSave()
 end)
 
 deleteBtn.MouseButton1Click:Connect(function()
@@ -912,6 +946,7 @@ deleteBtn.MouseButton1Click:Connect(function()
     lastClickIndex = nil
     setInfo("Selected: none")
     refresh()
+    scheduleSave()
 end)
 
 ---------------------------------------------------------------------
@@ -1117,6 +1152,7 @@ local function stopRecording(message)
         recSelected = #recordings
         setRecInfo((message or "Tersimpan") .. ": " .. rec.name .. " (" .. fmtDuration(rec.duration) .. ")")
         toast("Rekaman tersimpan: " .. rec.name, T.ok)
+        scheduleSave()
     else
         setRecInfo("Rekaman terlalu pendek, dibuang")
     end
@@ -1424,6 +1460,7 @@ speedBox.FocusLost:Connect(function()
         setRecInfo(string.format("Speed tidak valid (%g - %g)", MIN_SPEED, MAX_SPEED))
     end
     speedBox.Text = string.format("%gx", replaySpeed)
+    scheduleSave()
 end)
 
 recRenameBtn.MouseButton1Click:Connect(function()
@@ -1436,6 +1473,7 @@ recRenameBtn.MouseButton1Click:Connect(function()
         if text ~= "" then
             rec.name = text
             setRecInfo("Dipilih: " .. rec.name)
+            scheduleSave()
         end
         refreshRec()
     end)
@@ -1453,6 +1491,7 @@ recDeleteBtn.MouseButton1Click:Connect(function()
     recSelected = nil
     setRecInfo("Rekaman dihapus")
     refreshRec()
+    scheduleSave()
 end)
 
 ---------------------------------------------------------------------
@@ -1517,6 +1556,7 @@ closeBtn.MouseButton1Click:Connect(function()
     routeToken += 1
     stopRecording("Tersimpan")
     stopPlayback("")
+    if saveNow then saveNow() end
     for _, c in ipairs(connections) do
         c:Disconnect()
     end
@@ -1615,6 +1655,7 @@ addFeature({
     run = function()
         animEnabled = not animEnabled
         toast(animEnabled and "Animasi UI: ON" or "Animasi UI: OFF (hemat performa)", T.muted)
+        scheduleSave()
     end
 })
 
@@ -1762,6 +1803,7 @@ local function buildFeatureRow(parent, def, layoutOrder)
     pin.MouseButton1Click:Connect(function()
         def.pinned = not def.pinned
         toast(def.name .. (def.pinned and " di-pin" or " dilepas dari pin"), T.muted)
+        scheduleSave()
         updateAllRows()
         rebuildPinned()
     end)
@@ -1788,10 +1830,474 @@ rebuildPinned = function()
     end
 end
 
+---------------------------------------------------------------------
+-- PENYIMPANAN (writefile / readfile) + EXPORT / IMPORT
+---------------------------------------------------------------------
+local FOLDER = "ArchHub"
+local EXPORT_PREFIX = "ARCHHUB1:"
+
+local canWrite = type(writefile) == "function" and type(readfile) == "function"
+local clipboardFn = (type(setclipboard) == "function" and setclipboard)
+    or (type(toclipboard) == "function" and toclipboard)
+    or nil
+
+-- folder khusus ArchHub (kalau executor mendukung makefolder)
+local useFolder = false
+if canWrite and type(makefolder) == "function" then
+    local okF = pcall(function()
+        if type(isfolder) ~= "function" or not isfolder(FOLDER) then
+            makefolder(FOLDER)
+        end
+    end)
+    useFolder = okF
+    if okF and type(isfolder) == "function" then
+        local okI, exists = pcall(isfolder, FOLDER)
+        useFolder = okI and exists == true
+    end
+end
+
+local pathPrefix = useFolder and (FOLDER .. "/") or "ArchHub_"
+local mapFile = pathPrefix .. "map_" .. tostring(game.PlaceId) .. ".json"     -- per map
+local settingsFile = pathPrefix .. "settings.json"                             -- global
+local importFile = pathPrefix .. "import.txt"
+
+local function fileExists(path)
+    if type(isfile) == "function" then
+        local ok, res = pcall(isfile, path)
+        return ok and res == true
+    end
+    return (pcall(readfile, path))
+end
+
+local function rnd(n, decimals)
+    local m = 10 ^ decimals
+    return math.floor(n * m + 0.5) / m
+end
+
+local function jsonDecode(text)
+    local ok, res = pcall(function()
+        return HttpService:JSONDecode(text)
+    end)
+    if ok then return res end
+    return nil
+end
+
+-- CFrame disimpan sebagai posisi + orientasi (6 angka) supaya kecil dan tetap valid
+local function encodeCF(cf)
+    local p = cf.Position
+    local rx, ry, rz = cf:ToOrientation()
+    return {rnd(p.X, 2), rnd(p.Y, 2), rnd(p.Z, 2), rnd(rx, 3), rnd(ry, 3), rnd(rz, 3)}
+end
+
+local function decodeCF(a)
+    return CFrame.new(a[1], a[2], a[3]) * CFrame.fromOrientation(a[4], a[5], a[6])
+end
+
+local function allNumbers(a, count)
+    if type(a) ~= "table" then return false end
+    for i = 1, count do
+        local v = a[i]
+        if type(v) ~= "number" or v ~= v then return false end
+    end
+    return true
+end
+
+local function encodeWaypoint(wp)
+    return {n = wp.name, c = encodeCF(wp.cframe), f = wp.favorite, d = wp.delay}
+end
+
+local function decodeWaypoint(obj)
+    if type(obj) ~= "table" or not allNumbers(obj.c, 6) then return nil end
+    return {
+        name = type(obj.n) == "string" and obj.n or "Waypoint",
+        cframe = decodeCF(obj.c),
+        favorite = obj.f == true,
+        delay = math.clamp(tonumber(obj.d) or DEFAULT_DELAY, MIN_DELAY, MAX_DELAY)
+    }
+end
+
+-- frame: {t, x, y, z, rx, ry, rz, moveX, moveZ, jump(0/1), walkSpeed}
+local function encodeFrame(f)
+    local p = f.cf.Position
+    local rx, ry, rz = f.cf:ToOrientation()
+    return {
+        rnd(f.t, 3), rnd(p.X, 2), rnd(p.Y, 2), rnd(p.Z, 2),
+        rnd(rx, 3), rnd(ry, 3), rnd(rz, 3),
+        rnd(f.move.X, 2), rnd(f.move.Z, 2),
+        f.jump and 1 or 0, rnd(f.ws, 1)
+    }
+end
+
+local function decodeFrame(a)
+    if not allNumbers(a, 11) then return nil end
+    return {
+        t = a[1],
+        cf = CFrame.new(a[2], a[3], a[4]) * CFrame.fromOrientation(a[5], a[6], a[7]),
+        move = Vector3.new(a[8], 0, a[9]),
+        jump = a[10] == 1,
+        ws = a[11]
+    }
+end
+
+local function encodeRecording(rec)
+    local frames = {}
+    for i, f in ipairs(rec.frames) do
+        frames[i] = encodeFrame(f)
+    end
+    return {n = rec.name, fr = frames}
+end
+
+local function decodeRecording(obj)
+    if type(obj) ~= "table" or type(obj.fr) ~= "table" then return nil end
+
+    local frames = {}
+    local lastT = -1
+    for _, a in ipairs(obj.fr) do
+        local frame = decodeFrame(a)
+        if frame and frame.t >= lastT then
+            lastT = frame.t
+            table.insert(frames, frame)
+        end
+    end
+    if #frames < 2 then return nil end
+
+    return {
+        name = type(obj.n) == "string" and obj.n or "Rekaman",
+        frames = frames,
+        duration = frames[#frames].t
+    }
+end
+
+-- backup file lama satu kali per sesi, sebelum ditimpa
+local backedUp = false
+local function backupOnce()
+    if backedUp then return end
+    backedUp = true
+    pcall(function()
+        if fileExists(mapFile) then
+            writefile(mapFile .. ".bak", readfile(mapFile))
+        end
+    end)
+end
+
+local saveWarned = false
+
+saveNow = function()
+    if not canWrite then return false end
+
+    local mapData = {
+        version = 1,
+        recCounter = recCounter,
+        waypoints = {},
+        recordings = {}
+    }
+    for i, wp in ipairs(waypoints) do
+        mapData.waypoints[i] = encodeWaypoint(wp)
+    end
+    for i, rec in ipairs(recordings) do
+        mapData.recordings[i] = encodeRecording(rec)
+    end
+
+    local settings = {
+        version = 1,
+        hotkeys = {},
+        pinned = {},
+        anim = animEnabled,
+        autosave = autosaveEnabled,
+        speed = replaySpeed,
+        routeLoop = loopEnabled,
+        replayLoop = replayLoop,
+        nearest = (startMode == "nearest")
+    }
+    for _, def in ipairs(features) do
+        settings.hotkeys[def.id] = def.key and def.key.Name or ""
+        if def.pinned then
+            settings.pinned[def.id] = true
+        end
+    end
+
+    backupOnce()
+
+    local ok, err = pcall(function()
+        writefile(mapFile, HttpService:JSONEncode(mapData))
+        writefile(settingsFile, HttpService:JSONEncode(settings))
+    end)
+
+    if not ok then
+        if not saveWarned then
+            saveWarned = true
+            toast("Gagal menyimpan: " .. tostring(err), T.danger)
+        end
+        return false
+    end
+    return true
+end
+
+-- auto-save: ditunda 1 detik supaya banyak perubahan beruntun hanya menulis satu kali
+local saveToken = 0
+scheduleSave = function()
+    if not autosaveEnabled or not canWrite then return end
+    saveToken += 1
+    local token = saveToken
+    task.delay(1, function()
+        if token == saveToken then
+            saveNow()
+        end
+    end)
+end
+
+-- return: true, jumlahWaypoint, jumlahRekaman | false, alasan
+local function loadMap()
+    if not canWrite then return false, "nofs" end
+    if not fileExists(mapFile) then return false, "none" end
+
+    local okR, raw = pcall(readfile, mapFile)
+    if not okR or type(raw) ~= "string" or raw == "" then return false, "read" end
+
+    local data = jsonDecode(raw)
+    if type(data) ~= "table" then return false, "corrupt" end
+
+    local newWaypoints, newRecordings = {}, {}
+
+    if type(data.waypoints) == "table" then
+        for _, obj in ipairs(data.waypoints) do
+            local wp = decodeWaypoint(obj)
+            if wp then table.insert(newWaypoints, wp) end
+        end
+    end
+    if type(data.recordings) == "table" then
+        for _, obj in ipairs(data.recordings) do
+            local rec = decodeRecording(obj)
+            if rec then table.insert(newRecordings, rec) end
+        end
+    end
+
+    waypoints = newWaypoints
+    recordings = newRecordings
+    recCounter = math.max(tonumber(data.recCounter) or 0, #newRecordings)
+    selected = nil
+    recSelected = nil
+
+    return true, #newWaypoints, #newRecordings
+end
+
+local function loadSettings()
+    if not canWrite or not fileExists(settingsFile) then return end
+
+    local okR, raw = pcall(readfile, settingsFile)
+    if not okR or type(raw) ~= "string" then return end
+    local data = jsonDecode(raw)
+    if type(data) ~= "table" then return end
+
+    if type(data.hotkeys) == "table" then
+        for _, def in ipairs(features) do
+            local v = data.hotkeys[def.id]
+            if type(v) == "string" then
+                if v == "" then
+                    def.key = nil
+                else
+                    local okK, code = pcall(function() return Enum.KeyCode[v] end)
+                    if okK and code then
+                        def.key = code
+                    end
+                end
+            end
+        end
+
+        -- hindari dua fitur memakai tombol yang sama
+        local seen = {}
+        for _, def in ipairs(features) do
+            if def.key then
+                if seen[def.key] then
+                    def.key = nil
+                else
+                    seen[def.key] = true
+                end
+            end
+        end
+    end
+
+    if type(data.pinned) == "table" then
+        for _, def in ipairs(features) do
+            def.pinned = data.pinned[def.id] == true
+        end
+    end
+
+    if type(data.anim) == "boolean" then animEnabled = data.anim end
+    if type(data.autosave) == "boolean" then autosaveEnabled = data.autosave end
+    if type(data.routeLoop) == "boolean" then loopEnabled = data.routeLoop end
+    if type(data.replayLoop) == "boolean" then replayLoop = data.replayLoop end
+    if type(data.nearest) == "boolean" then startMode = data.nearest and "nearest" or "start" end
+
+    local sp = tonumber(data.speed)
+    if sp and sp == sp then
+        replaySpeed = math.clamp(sp, MIN_SPEED, MAX_SPEED)
+        speedBox.Text = string.format("%gx", replaySpeed)
+    end
+end
+
+local function updateStorageStatus()
+    if canWrite then
+        storageStatus.Text = "Auto-save: " .. (autosaveEnabled and "ON" or "OFF") .. "\nFile: " .. mapFile
+        storageStatus.TextColor3 = T.ok
+    else
+        storageStatus.Text = "writefile/readfile tidak tersedia di executor ini. Gunakan Export/Import."
+        storageStatus.TextColor3 = T.warn
+    end
+end
+
+-- EXPORT: rekaman terpilih -> teks "ARCHHUB1:{...}" (clipboard dan/atau file)
+local function exportSelected()
+    local rec = recSelected and recordings[recSelected]
+    if not rec then
+        toast("Pilih rekaman dulu", T.warn)
+        return
+    end
+
+    local okE, code = pcall(function()
+        return EXPORT_PREFIX .. HttpService:JSONEncode(encodeRecording(rec))
+    end)
+    if not okE then
+        toast("Gagal membuat kode export", T.danger)
+        return
+    end
+
+    local copied = false
+    if clipboardFn then
+        copied = pcall(clipboardFn, code)
+    end
+
+    local savedPath = nil
+    if canWrite then
+        local safeName = (string.gsub(rec.name, "[^%w_%-]", "_"))
+        local exportPath = pathPrefix .. "export_" .. safeName .. ".txt"
+        if pcall(writefile, exportPath, code) then
+            savedPath = exportPath
+        end
+    end
+
+    if copied and savedPath then
+        toast("Export: disalin ke clipboard + file " .. savedPath, T.ok)
+    elseif copied then
+        toast("Export: kode disalin ke clipboard", T.ok)
+    elseif savedPath then
+        toast("Export: kode disimpan di file " .. savedPath, T.ok)
+    else
+        toast("Export gagal: clipboard dan writefile tidak tersedia", T.danger)
+    end
+end
+
+-- IMPORT: dari kolom tempel, atau dari file import.txt kalau kolom kosong
+local function importCode()
+    local raw = string.match(importBox.Text or "", "^%s*(.-)%s*$") or ""
+
+    if raw == "" then
+        if canWrite and fileExists(importFile) then
+            local okR, fileText = pcall(readfile, importFile)
+            if okR and type(fileText) == "string" then
+                raw = string.match(fileText, "^%s*(.-)%s*$") or ""
+            end
+        end
+        if raw == "" then
+            toast("Tempel kode di kolom, atau simpan kode ke " .. importFile, T.warn)
+            return
+        end
+    end
+
+    if string.sub(raw, 1, #EXPORT_PREFIX) ~= EXPORT_PREFIX then
+        toast("Kode tidak valid (harus diawali " .. EXPORT_PREFIX .. ")", T.warn)
+        return
+    end
+
+    local obj = jsonDecode(string.sub(raw, #EXPORT_PREFIX + 1))
+    local rec = decodeRecording(obj)
+    if not rec then
+        toast("Kode rusak atau tidak lengkap", T.danger)
+        return
+    end
+
+    rec.name = rec.name .. " (import)"
+    table.insert(recordings, rec)
+    recSelected = #recordings
+    importBox.Text = ""
+
+    refreshRec()
+    setRecInfo("Diimpor: " .. rec.name .. " (" .. fmtDuration(rec.duration) .. ")")
+    toast("Rekaman diimpor: " .. rec.name, T.ok)
+    scheduleSave()
+end
+
+addFeature({
+    id = "saveNow", name = "Save Now", page = "rec", kind = "action", rowOrder = 110,
+    key = nil,
+    run = function()
+        if not canWrite then
+            toast("writefile/readfile tidak tersedia di executor ini", T.warn)
+            return
+        end
+        if saveNow() then
+            toast(string.format("Disimpan: %d waypoint, %d rekaman", #waypoints, #recordings), T.ok)
+        else
+            toast("Gagal menyimpan (cek izin file executor)", T.danger)
+        end
+    end
+})
+
+addFeature({
+    id = "loadNow", name = "Load From File", page = "rec", kind = "action", rowOrder = 111,
+    key = nil,
+    run = function()
+        if routeRunning or recording or playing then
+            toast("Hentikan rute/rekaman/replay dulu", T.warn)
+            return
+        end
+        local ok, a, b = loadMap()
+        if ok then
+            refresh()
+            refreshRec()
+            setInfo("Selected: none")
+            setRecInfo(string.format("Dimuat: %d waypoint, %d rekaman", a, b))
+            toast(string.format("Dimuat: %d waypoint, %d rekaman", a, b), T.ok)
+        elseif a == "nofs" then
+            toast("writefile/readfile tidak tersedia di executor ini", T.warn)
+        elseif a == "none" then
+            toast("Belum ada file simpan untuk map ini", T.warn)
+        else
+            toast("File simpan rusak atau tidak terbaca", T.danger)
+        end
+    end
+})
+
+addFeature({
+    id = "exportRec", name = "Export Selected", page = "rec", kind = "action", rowOrder = 112,
+    key = nil,
+    run = exportSelected
+})
+
+addFeature({
+    id = "importRec", name = "Import Code", page = "rec", kind = "action", rowOrder = 114,
+    key = nil,
+    run = importCode
+})
+
+addFeature({
+    id = "autosave", name = "Auto-Save", page = "settings", kind = "toggle", rowOrder = 11,
+    key = nil,
+    get = function() return autosaveEnabled end,
+    run = function()
+        autosaveEnabled = not autosaveEnabled
+        updateStorageStatus()
+        if canWrite then
+            saveNow() -- simpan status toggle ini supaya tidak hilang
+        end
+        toast(autosaveEnabled and "Auto-save: ON" or "Auto-save: OFF (gunakan Save Now)", T.muted)
+    end
+})
+
 -- isi baris fitur ke tiap halaman
 local holders = {route = pages.route, rec = recRight, settings = pages.settings}
 for _, def in ipairs(features) do
-    buildFeatureRow(holders[def.page], def, def.order)
+    buildFeatureRow(holders[def.page], def, def.rowOrder or def.order)
 end
 
 -- halaman settings: tombol & catatan tambahan
@@ -1806,6 +2312,7 @@ resetBtn.MouseButton1Click:Connect(function()
     end
     listening = nil
     toast("Semua hotkey dikembalikan ke default", T.ok)
+    scheduleSave()
     updateAllRows()
 end)
 
@@ -1948,6 +2455,7 @@ local function handleListen(input)
         end
     end
 
+    scheduleSave()
     updateAllRows()
     return true
 end
@@ -2002,8 +2510,25 @@ end))
 ---------------------------------------------------------------------
 -- INIT
 ---------------------------------------------------------------------
+loadSettings()
+local loadedOk, loadedA, loadedB = loadMap()
+
+local initMsg = "ArchHub siap · B minimize · N route · R record · P replay"
+local initColor = T.accent
+if loadedOk then
+    initMsg = string.format("Dimuat: %d waypoint, %d rekaman · ArchHub siap", loadedA, loadedB)
+    initColor = T.ok
+elseif not canWrite then
+    initMsg = "writefile/readfile tidak tersedia · pakai Export/Import untuk rekaman"
+    initColor = T.warn
+elseif loadedA == "corrupt" or loadedA == "read" then
+    initMsg = "File simpan tidak terbaca, dilewati"
+    initColor = T.warn
+end
+
+updateStorageStatus()
 showTab("wp")
 updateAllRows()
 refresh()
 refreshRec()
-toast("ArchHub siap · B minimize · N route · R record · P replay", T.accent)
+toast(initMsg, initColor)
