@@ -3,7 +3,7 @@
 --
 -- Tab Waypoint : simpan / rename / favorite / delete / teleport (tombol atau klik 2x), delay per waypoint
 -- Tab Route    : auto route antar waypoint (delay per waypoint, loop)
--- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame)
+-- Tab Record   : Combined Recorder (pergerakan + keyboard/mouse) + replay hibrid
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
 -- Tab Settings : minimize, teleport ke waypoint terpilih, animasi UI, auto-save, reset hotkey
 -- PENYIMPANAN  : waypoint, rekaman, hotkey, dan pin disimpan otomatis ke file (writefile)
@@ -51,6 +51,7 @@ local MIN_DELAY = 0.5
 local MAX_DELAY = 86400
 
 local SAMPLE_INTERVAL = 0.1   -- rekam 10 titik per detik
+local MOUSE_MOVE_INTERVAL = 0.04 -- batasi frekuensi rekam gerak mouse
 local CORRECT_DIST = 4        -- stud; selisih > ini => snap ke jalur rekaman
 local STEER_GAIN = 0.25       -- kekuatan arahan Humanoid kembali ke jalur
 local LOOP_GAP = 2            -- jeda antar putaran replay (detik)
@@ -67,6 +68,7 @@ local lastClickIndex, lastClickTime = nil, 0
 
 local mode = "normal" -- "normal" | "max" | "min"
 local connections = {}
+local features = {} -- forward declaration untuk filter hotkey ArchHub dari rekaman operasi
 local animEnabled = true
 local autosaveEnabled = true
 
@@ -677,9 +679,10 @@ stroke(speedBox, T.line, 1, 0)
 
 local recStatusLbl = noteLabel(recRight, "Idle", 101, T.ok, 18)
 local recInfoLbl = noteLabel(recRight, "Belum ada rekaman", 102, T.muted, 30)
+noteLabel(recRight, "MODE: COMBINED · Keyboard + klik kiri/kanan + gerak kursor + scroll direkam bersama jalur gerak. Replay aksi memerlukan VirtualInputManager pada executor.", 103, T.accent, 42)
 
-sectionTitle(recRight, "STORAGE", 103)
-local storageStatus = noteLabel(recRight, "Storage: memeriksa...", 104, T.muted, 44)
+sectionTitle(recRight, "STORAGE", 104)
+local storageStatus = noteLabel(recRight, "Storage: memeriksa...", 105, T.muted, 44)
 
 -- kolom tempel kode import
 local importRow = make("Frame", recRight, {
@@ -1084,7 +1087,7 @@ refreshRec = function()
             Size = UDim2.new(1, -6, 0, 30),
             LayoutOrder = i,
             BackgroundColor3 = (recSelected == i) and T.selected or T.panel2,
-            Text = rec.name .. "  ·  " .. fmtDuration(rec.duration),
+            Text = rec.name .. "  ·  " .. fmtDuration(rec.duration) .. "  ·  " .. tostring(#(rec.operations or {})) .. " aksi",
             TextColor3 = T.text,
             TextXAlignment = Enum.TextXAlignment.Left,
             Font = Enum.Font.Gotham,
@@ -1109,8 +1112,78 @@ end
 -- RECORDER: MEREKAM
 ---------------------------------------------------------------------
 local currentFrames = nil
+local currentOperations = nil
 local recElapsed, recLastSample, recJumpFlag = 0, 0, false
 local recConn, recStateConn = nil, nil
+local lastMouseSample = 0
+
+local function pointerOverArchHub(x, y)
+    if not main or not main.Visible then return false end
+    local p, z = main.AbsolutePosition, main.AbsoluteSize
+    return x >= p.X and x <= p.X + z.X and y >= p.Y and y <= p.Y + z.Y
+end
+
+local function addOperation(op)
+    if not recording or not currentOperations then return end
+    op.t = math.max(0, recElapsed)
+    table.insert(currentOperations, op)
+end
+
+-- Tangkap input yang benar-benar diterima game; input UI ArchHub dan text box diabaikan.
+table.insert(connections, UIS.InputBegan:Connect(function(input, gameProcessed)
+    if not recording or gameProcessed or UIS:GetFocusedTextBox() then return end
+    local typ = input.UserInputType
+    if typ == Enum.UserInputType.Keyboard then
+        local isArchHubHotkey = false
+        for _, def in ipairs(features) do
+            if def.key and def.key == input.KeyCode then isArchHubHotkey = true break end
+        end
+        if not isArchHubHotkey and input.KeyCode ~= Enum.KeyCode.Unknown then
+            addOperation({k = "key", key = input.KeyCode.Name, down = true})
+        end
+    elseif typ == Enum.UserInputType.MouseButton1 or typ == Enum.UserInputType.MouseButton2 then
+        local pos = UIS:GetMouseLocation()
+        if not pointerOverArchHub(pos.X, pos.Y) then
+            addOperation({k = "button", button = (typ == Enum.UserInputType.MouseButton1) and 0 or 1, down = true, x = pos.X, y = pos.Y})
+        end
+    end
+end))
+
+table.insert(connections, UIS.InputEnded:Connect(function(input, gameProcessed)
+    if not recording or UIS:GetFocusedTextBox() then return end
+    local typ = input.UserInputType
+    if typ == Enum.UserInputType.Keyboard then
+        local isArchHubHotkey = false
+        for _, def in ipairs(features) do
+            if def.key and def.key == input.KeyCode then isArchHubHotkey = true break end
+        end
+        if not isArchHubHotkey and input.KeyCode ~= Enum.KeyCode.Unknown then
+            addOperation({k = "key", key = input.KeyCode.Name, down = false})
+        end
+    elseif typ == Enum.UserInputType.MouseButton1 or typ == Enum.UserInputType.MouseButton2 then
+        local pos = UIS:GetMouseLocation()
+        if not pointerOverArchHub(pos.X, pos.Y) then
+            addOperation({k = "button", button = (typ == Enum.UserInputType.MouseButton1) and 0 or 1, down = false, x = pos.X, y = pos.Y})
+        end
+    end
+end))
+
+table.insert(connections, UIS.InputChanged:Connect(function(input, gameProcessed)
+    if not recording then return end
+    local typ = input.UserInputType
+    if typ == Enum.UserInputType.MouseMovement then
+        local pos = input.Position
+        if not pointerOverArchHub(pos.X, pos.Y) and recElapsed - lastMouseSample >= MOUSE_MOVE_INTERVAL then
+            lastMouseSample = recElapsed
+            addOperation({k = "move", x = pos.X, y = pos.Y})
+        end
+    elseif typ == Enum.UserInputType.MouseWheel then
+        local pos = UIS:GetMouseLocation()
+        if not pointerOverArchHub(pos.X, pos.Y) then
+            addOperation({k = "scroll", x = pos.X, y = pos.Y, delta = input.Position.Z})
+        end
+    end
+end))
 
 local function sampleFrame(t)
     local root, hum = getAliveRoot(), getHumanoid()
@@ -1139,13 +1212,16 @@ local function stopRecording(message)
     end
 
     local frames = currentFrames
+    local operations = currentOperations or {}
     currentFrames = nil
+    currentOperations = nil
 
     if frames and #frames >= 2 then
         recCounter += 1
         local rec = {
             name = "Rekaman " .. recCounter,
             frames = frames,
+            operations = operations,
             duration = frames[#frames].t
         }
         table.insert(recordings, rec)
@@ -1181,7 +1257,9 @@ local function startRecording()
 
     recording = true
     currentFrames = {}
+    currentOperations = {}
     recElapsed, recLastSample, recJumpFlag = 0, 0, false
+    lastMouseSample = 0
 
     -- tandai lompatan lewat perubahan state Humanoid
     recStateConn = hum.StateChanged:Connect(function(_, newState)
@@ -1192,7 +1270,7 @@ local function startRecording()
 
     sampleFrame(0)
     updateAllRows()
-    setRecInfo("Merekam pergerakan...")
+    setRecInfo("Merekam pergerakan + operasi keyboard/mouse...")
 
     recConn = RunService.Heartbeat:Connect(function(dt)
         if not getAliveRoot() or not getHumanoid() then
@@ -1254,6 +1332,25 @@ local function stopPlayback(message)
     updateAllRows()
 end
 
+local function fireRecordedOperation(op)
+    local vimgr
+    pcall(function() vimgr = game:GetService("VirtualInputManager") end)
+    if not vimgr then return false end
+    local x, y = tonumber(op.x) or 0, tonumber(op.y) or 0
+    local ok = false
+    if op.k == "key" and type(op.key) == "string" then
+        local keyCode = Enum.KeyCode[op.key]
+        if keyCode then ok = pcall(function() vimgr:SendKeyEvent(op.down == true, keyCode, false, game) end) end
+    elseif op.k == "button" then
+        ok = pcall(function() vimgr:SendMouseButtonEvent(x, y, tonumber(op.button) or 0, op.down == true, game, 0) end)
+    elseif op.k == "move" then
+        ok = pcall(function() vimgr:SendMouseMoveEvent(x, y, game) end)
+    elseif op.k == "scroll" then
+        ok = pcall(function() vimgr:SendMouseWheelEvent(x, y, tonumber(op.delta) or 0, game) end)
+    end
+    return ok
+end
+
 local function startPlayback()
     if playing then return end
     if recording then
@@ -1282,6 +1379,8 @@ local function startPlayback()
     local total = #frames
     local duration = rec.duration
     local idx, elapsed = 1, 0
+    local operations = rec.operations or {}
+    local opIndex = 1
     local state = "run"          -- "run" | "wait" | "gap"
     local timer = 0
     local firstRun = true
@@ -1292,6 +1391,7 @@ local function startPlayback()
         if not root then return false end
 
         idx, elapsed = 1, 0
+        opIndex = 1
 
         if startMode == "nearest" and firstRun then
             local best, bestDist = 1, math.huge
@@ -1303,6 +1403,7 @@ local function startPlayback()
                 end
             end
             idx, elapsed = best, frames[best].t
+            while opIndex <= #operations and operations[opIndex].t < elapsed do opIndex += 1 end
         else
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
@@ -1381,6 +1482,10 @@ local function startPlayback()
 
         -- majukan waktu & pointer frame
         elapsed += dt * replaySpeed
+        while opIndex <= #operations and operations[opIndex].t <= elapsed do
+            fireRecordedOperation(operations[opIndex])
+            opIndex += 1
+        end
         local prev = idx
         while idx < total and frames[idx + 1].t <= elapsed do
             idx += 1
@@ -1566,7 +1671,7 @@ end)
 ---------------------------------------------------------------------
 -- FITUR + HOTKEY KUSTOM
 ---------------------------------------------------------------------
-local features = {}
+features = {}
 local featureById = {}
 local listening = nil            -- {def = ...} saat menunggu tombol hotkey baru
 local rowUpdaters = {}
@@ -1944,7 +2049,20 @@ local function encodeRecording(rec)
     for i, f in ipairs(rec.frames) do
         frames[i] = encodeFrame(f)
     end
-    return {n = rec.name, fr = frames}
+    local operations = {}
+    for i, op in ipairs(rec.operations or {}) do
+        local kind = op.k
+        if kind == "key" then
+            operations[i] = {rnd(op.t or 0, 3), 1, tostring(op.key or ""), op.down and 1 or 0}
+        elseif kind == "button" then
+            operations[i] = {rnd(op.t or 0, 3), 2, tonumber(op.button) or 0, op.down and 1 or 0, rnd(op.x or 0, 1), rnd(op.y or 0, 1)}
+        elseif kind == "move" then
+            operations[i] = {rnd(op.t or 0, 3), 3, rnd(op.x or 0, 1), rnd(op.y or 0, 1)}
+        elseif kind == "scroll" then
+            operations[i] = {rnd(op.t or 0, 3), 4, rnd(op.x or 0, 1), rnd(op.y or 0, 1), rnd(op.delta or 0, 1)}
+        end
+    end
+    return {n = rec.name, fr = frames, op = operations}
 end
 
 local function decodeRecording(obj)
@@ -1961,9 +2079,28 @@ local function decodeRecording(obj)
     end
     if #frames < 2 then return nil end
 
+    local operations = {}
+    if type(obj.op) == "table" then
+        for _, a in ipairs(obj.op) do
+            if type(a) == "table" and type(a[1]) == "number" and a[1] >= 0 then
+                if a[2] == 1 and type(a[3]) == "string" and #a[3] <= 40 then
+                    table.insert(operations, {t = a[1], k = "key", key = a[3], down = a[4] == 1})
+                elseif a[2] == 2 and type(a[3]) == "number" and type(a[5]) == "number" and type(a[6]) == "number" then
+                    table.insert(operations, {t = a[1], k = "button", button = math.clamp(a[3], 0, 1), down = a[4] == 1, x = a[5], y = a[6]})
+                elseif a[2] == 3 and type(a[3]) == "number" and type(a[4]) == "number" then
+                    table.insert(operations, {t = a[1], k = "move", x = a[3], y = a[4]})
+                elseif a[2] == 4 and type(a[3]) == "number" and type(a[4]) == "number" and type(a[5]) == "number" then
+                    table.insert(operations, {t = a[1], k = "scroll", x = a[3], y = a[4], delta = a[5]})
+                end
+            end
+        end
+    end
+    table.sort(operations, function(a, b) return a.t < b.t end)
+
     return {
         name = type(obj.n) == "string" and obj.n or "Rekaman",
         frames = frames,
+        operations = operations,
         duration = frames[#frames].t
     }
 end
@@ -1986,7 +2123,7 @@ saveNow = function()
     if not canWrite then return false end
 
     local mapData = {
-        version = 1,
+        version = 2,
         recCounter = recCounter,
         waypoints = {},
         recordings = {}
