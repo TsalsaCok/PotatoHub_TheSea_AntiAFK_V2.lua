@@ -3,7 +3,7 @@
 --
 -- Tab Waypoint : simpan / rename / favorite / delete / teleport (tombol atau klik 2x), delay per waypoint
 -- Tab Route    : auto route antar waypoint (delay per waypoint, loop)
--- Tab Record   : Combined Recorder (pergerakan + keyboard/mouse) + replay hibrid
+-- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame)
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
 -- Tab Settings : minimize, teleport ke waypoint terpilih, animasi UI, auto-save, reset hotkey
 -- PENYIMPANAN  : waypoint, rekaman, hotkey, dan pin disimpan otomatis ke file (writefile)
@@ -12,26 +12,12 @@
 -- HOTKEY KUSTOM: klik kotak hotkey di baris fitur, lalu tekan tombol baru.
 --   Esc = batal, Backspace = kosongkan.
 -- Default: B = minimize, N = auto route, R = record, P = replay.
---
--- PERBAIKAN OPERATION RECORD (presisi kursor):
---   1. Klik mouse pada UI (tas, menu) kini ikut terekam (sebelumnya "mouse down" dibuang
---      karena Roblox menandai klik pada UI sebagai gameProcessed).
---   2. Semua koordinat memakai satu sistem (GetMouseLocation), sama dengan VirtualInputManager.
---   3. Koordinat dinormalisasi dengan ukuran layar saat merekam, jadi tetap pas walau
---      ukuran layar/jendela berbeda saat replay.
---   4. Sebelum tiap klik, kursor dipindah dulu ke titik tepatnya lalu diberi jeda singkat,
---      supaya status hover/klik di Roblox sempat diproses.
---   5. Tombol gerak (WASD/Space/panah) tidak direkam sebagai operasi karena gerak karakter
---      sudah direkam lewat jalurnya (kalau tidak, gerakan jadi dobel).
---   6. Scroll memakai argumen boolean yang benar, dan semua tombol/klik yang tertahan
---      dilepas saat replay berhenti.
 
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
-local GuiService = game:GetService("GuiService")
 
 local player = Players.LocalPlayer
 
@@ -65,9 +51,6 @@ local MIN_DELAY = 0.5
 local MAX_DELAY = 86400
 
 local SAMPLE_INTERVAL = 0.1   -- rekam 10 titik per detik
-local MOUSE_MOVE_INTERVAL = 0.04 -- batasi frekuensi rekam gerak mouse
-local INPUT_MOVE_SETTLE = 0.05   -- jeda setelah memindah kursor sebelum menekan klik
-local INPUT_STEP_WAIT = 0.03     -- jeda antar event input yang diputar ulang
 local CORRECT_DIST = 4        -- stud; selisih > ini => snap ke jalur rekaman
 local STEER_GAIN = 0.25       -- kekuatan arahan Humanoid kembali ke jalur
 local LOOP_GAP = 2            -- jeda antar putaran replay (detik)
@@ -84,7 +67,6 @@ local lastClickIndex, lastClickTime = nil, 0
 
 local mode = "normal" -- "normal" | "max" | "min"
 local connections = {}
-local features = {} -- forward declaration untuk filter hotkey ArchHub dari rekaman operasi
 local animEnabled = true
 local autosaveEnabled = true
 
@@ -695,10 +677,9 @@ stroke(speedBox, T.line, 1, 0)
 
 local recStatusLbl = noteLabel(recRight, "Idle", 101, T.ok, 18)
 local recInfoLbl = noteLabel(recRight, "Belum ada rekaman", 102, T.muted, 30)
-noteLabel(recRight, "MODE: COMBINED · Keyboard + klik kiri/kanan + gerak kursor + scroll direkam bersama jalur gerak. Koordinat kursor dinormalisasi dengan ukuran layar. Replay aksi memerlukan VirtualInputManager pada executor.", 103, T.accent, 56)
 
-sectionTitle(recRight, "STORAGE", 104)
-local storageStatus = noteLabel(recRight, "Storage: memeriksa...", 105, T.muted, 44)
+sectionTitle(recRight, "STORAGE", 103)
+local storageStatus = noteLabel(recRight, "Storage: memeriksa...", 104, T.muted, 44)
 
 -- kolom tempel kode import
 local importRow = make("Frame", recRight, {
@@ -1103,7 +1084,7 @@ refreshRec = function()
             Size = UDim2.new(1, -6, 0, 30),
             LayoutOrder = i,
             BackgroundColor3 = (recSelected == i) and T.selected or T.panel2,
-            Text = rec.name .. "  ·  " .. fmtDuration(rec.duration) .. "  ·  " .. tostring(#(rec.operations or {})) .. " aksi",
+            Text = rec.name .. "  ·  " .. fmtDuration(rec.duration),
             TextColor3 = T.text,
             TextXAlignment = Enum.TextXAlignment.Left,
             Font = Enum.Font.Gotham,
@@ -1128,108 +1109,8 @@ end
 -- RECORDER: MEREKAM
 ---------------------------------------------------------------------
 local currentFrames = nil
-local currentOperations = nil
 local recElapsed, recLastSample, recJumpFlag = 0, 0, false
 local recConn, recStateConn = nil, nil
-local lastMouseSample = 0
-local recViewport = nil      -- ukuran layar saat merekam, untuk menormalkan koordinat kursor
-
--- Tombol gerak tidak direkam sebagai operasi: gerak karakter sudah direkam lewat jalurnya.
--- Kalau ikut direkam, gerakan jadi dobel saat replay.
-local SKIP_KEYS = {
-    [Enum.KeyCode.W] = true, [Enum.KeyCode.A] = true,
-    [Enum.KeyCode.S] = true, [Enum.KeyCode.D] = true,
-    [Enum.KeyCode.Space] = true,
-    [Enum.KeyCode.Up] = true, [Enum.KeyCode.Down] = true,
-    [Enum.KeyCode.Left] = true, [Enum.KeyCode.Right] = true,
-}
-
--- koordinat kursor di sini = koordinat layar penuh (sama dengan GetMouseLocation dan VirtualInputManager).
--- AbsolutePosition window ArchHub tidak termasuk GuiInset, jadi inset ditambahkan dulu.
-local function pointerOverArchHub(x, y)
-    if not main or not main.Visible then return false end
-    local inset = GuiService:GetGuiInset()
-    local p, z = main.AbsolutePosition + inset, main.AbsoluteSize
-    return x >= p.X and x <= p.X + z.X and y >= p.Y and y <= p.Y + z.Y
-end
-
-local function isArchHubKey(keyCode)
-    for _, def in ipairs(features) do
-        if def.key and def.key == keyCode then
-            return true
-        end
-    end
-    return false
-end
-
-local function addOperation(op)
-    if not recording or not currentOperations then return end
-    op.t = math.max(0, recElapsed)
-    table.insert(currentOperations, op)
-end
-
--- PENTING: handler ini sengaja TIDAK memfilter gameProcessed.
--- Klik pada UI (tombol tas, menu) ditandai gameProcessed = true oleh Roblox; kalau difilter,
--- "mouse down" pada UI tidak terekam dan replay hanya mengirim "mouse up" (klik tidak terjadi).
--- Ketikan di kolom teks (chat, kolom ArchHub) tetap diabaikan lewat GetFocusedTextBox.
-table.insert(connections, UIS.InputBegan:Connect(function(input)
-    if not recording or UIS:GetFocusedTextBox() then return end
-    local typ = input.UserInputType
-    if typ == Enum.UserInputType.Keyboard then
-        local code = input.KeyCode
-        if code == Enum.KeyCode.Unknown or SKIP_KEYS[code] or isArchHubKey(code) then return end
-        addOperation({k = "key", key = code.Name, down = true})
-    elseif typ == Enum.UserInputType.MouseButton1 or typ == Enum.UserInputType.MouseButton2 then
-        local pos = UIS:GetMouseLocation()
-        if not pointerOverArchHub(pos.X, pos.Y) then
-            addOperation({
-                k = "button",
-                button = (typ == Enum.UserInputType.MouseButton1) and 0 or 1,
-                down = true, x = pos.X, y = pos.Y
-            })
-        end
-    end
-end))
-
-table.insert(connections, UIS.InputEnded:Connect(function(input)
-    if not recording or UIS:GetFocusedTextBox() then return end
-    local typ = input.UserInputType
-    if typ == Enum.UserInputType.Keyboard then
-        local code = input.KeyCode
-        if code == Enum.KeyCode.Unknown or SKIP_KEYS[code] or isArchHubKey(code) then return end
-        addOperation({k = "key", key = code.Name, down = false})
-    elseif typ == Enum.UserInputType.MouseButton1 or typ == Enum.UserInputType.MouseButton2 then
-        local pos = UIS:GetMouseLocation()
-        if not pointerOverArchHub(pos.X, pos.Y) then
-            addOperation({
-                k = "button",
-                button = (typ == Enum.UserInputType.MouseButton1) and 0 or 1,
-                down = false, x = pos.X, y = pos.Y
-            })
-        end
-    end
-end))
-
--- Gerak kursor dan scroll memakai GetMouseLocation juga (bukan input.Position, yang tidak
--- menyertakan GuiInset dan membuat kursor replay bergeser ke atas sekitar tinggi topbar).
-table.insert(connections, UIS.InputChanged:Connect(function(input)
-    if not recording then return end
-    local typ = input.UserInputType
-    if typ == Enum.UserInputType.MouseMovement then
-        if recElapsed - lastMouseSample >= MOUSE_MOVE_INTERVAL then
-            local pos = UIS:GetMouseLocation()
-            if not pointerOverArchHub(pos.X, pos.Y) then
-                lastMouseSample = recElapsed
-                addOperation({k = "move", x = pos.X, y = pos.Y})
-            end
-        end
-    elseif typ == Enum.UserInputType.MouseWheel then
-        local pos = UIS:GetMouseLocation()
-        if not pointerOverArchHub(pos.X, pos.Y) then
-            addOperation({k = "scroll", x = pos.X, y = pos.Y, delta = input.Position.Z})
-        end
-    end
-end))
 
 local function sampleFrame(t)
     local root, hum = getAliveRoot(), getHumanoid()
@@ -1258,22 +1139,18 @@ local function stopRecording(message)
     end
 
     local frames = currentFrames
-    local operations = currentOperations or {}
     currentFrames = nil
-    currentOperations = nil
 
     if frames and #frames >= 2 then
         recCounter += 1
         local rec = {
             name = "Rekaman " .. recCounter,
             frames = frames,
-            operations = operations,
-            viewport = recViewport,
             duration = frames[#frames].t
         }
         table.insert(recordings, rec)
         recSelected = #recordings
-        setRecInfo((message or "Tersimpan") .. ": " .. rec.name .. " (" .. fmtDuration(rec.duration) .. ") · " .. #operations .. " aksi")
+        setRecInfo((message or "Tersimpan") .. ": " .. rec.name .. " (" .. fmtDuration(rec.duration) .. ")")
         toast("Rekaman tersimpan: " .. rec.name, T.ok)
         scheduleSave()
     else
@@ -1304,13 +1181,7 @@ local function startRecording()
 
     recording = true
     currentFrames = {}
-    currentOperations = {}
     recElapsed, recLastSample, recJumpFlag = 0, 0, false
-    lastMouseSample = 0
-
-    -- simpan ukuran layar saat merekam supaya koordinat kursor bisa dinormalkan saat replay
-    local cam = workspace.CurrentCamera
-    recViewport = cam and cam.ViewportSize or nil
 
     -- tandai lompatan lewat perubahan state Humanoid
     recStateConn = hum.StateChanged:Connect(function(_, newState)
@@ -1321,7 +1192,7 @@ local function startRecording()
 
     sampleFrame(0)
     updateAllRows()
-    setRecInfo("Merekam pergerakan + operasi keyboard/mouse...")
+    setRecInfo("Merekam pergerakan...")
 
     recConn = RunService.Heartbeat:Connect(function(dt)
         if not getAliveRoot() or not getHumanoid() then
@@ -1333,8 +1204,7 @@ local function startRecording()
         if recElapsed - recLastSample >= SAMPLE_INTERVAL then
             recLastSample = recElapsed
             sampleFrame(recElapsed)
-            setRecStatus(string.format("● Merekam %s · %d titik · %d aksi",
-                fmtDuration(recElapsed), #currentFrames, currentOperations and #currentOperations or 0))
+            setRecStatus(string.format("● Merekam %s · %d titik", fmtDuration(recElapsed), #currentFrames))
         end
     end)
 end
@@ -1345,103 +1215,6 @@ local function toggleRecording()
     else
         startRecording()
     end
-end
-
----------------------------------------------------------------------
--- REPLAY OPERASI KEYBOARD / MOUSE (VirtualInputManager)
--- Operasi tidak dikirim langsung dari render-step. Semuanya masuk antrian dan diproses
--- berurutan oleh satu thread, dengan jeda kecil supaya Roblox sempat memproses
--- perpindahan kursor sebelum klik (hover/aktivasi tombol butuh posisi kursor yang sudah diterima).
----------------------------------------------------------------------
-local vimgr = nil
-pcall(function()
-    vimgr = game:GetService("VirtualInputManager")
-end)
-
-local injectQueue = {}
-local injectBusy = false
-local injectGen = 0
-local heldKeys, heldButtons = {}, {}
-
--- koordinat rekaman -> koordinat layar sekarang
-local function scalePoint(rec, x, y)
-    local cam = workspace.CurrentCamera
-    local vp = rec and rec.viewport
-    if cam and vp and vp.X > 0 and vp.Y > 0 then
-        local cur = cam.ViewportSize
-        return x * cur.X / vp.X, y * cur.Y / vp.Y
-    end
-    return x, y
-end
-
-local function injectOperation(op, rec)
-    if not vimgr then return end
-    local x, y = scalePoint(rec, tonumber(op.x) or 0, tonumber(op.y) or 0)
-
-    if op.k == "key" and type(op.key) == "string" then
-        local okKey, keyCode = pcall(function() return Enum.KeyCode[op.key] end)
-        if not okKey or not keyCode then return end
-        pcall(function() vimgr:SendKeyEvent(op.down == true, keyCode, false, game) end)
-        heldKeys[keyCode] = (op.down == true) or nil
-
-    elseif op.k == "button" then
-        local btn = tonumber(op.button) or 0
-        -- pindahkan kursor ke titik tepat dulu, beri waktu diproses, baru tekan/lepas
-        pcall(function() vimgr:SendMouseMoveEvent(x, y, game) end)
-        task.wait(op.down and INPUT_MOVE_SETTLE or INPUT_STEP_WAIT)
-        pcall(function() vimgr:SendMouseButtonEvent(x, y, btn, op.down == true, game, 0) end)
-        heldButtons[btn] = op.down == true and {x = x, y = y} or nil
-        task.wait(INPUT_STEP_WAIT)
-
-    elseif op.k == "move" then
-        pcall(function() vimgr:SendMouseMoveEvent(x, y, game) end)
-
-    elseif op.k == "scroll" then
-        pcall(function() vimgr:SendMouseMoveEvent(x, y, game) end)
-        task.wait(INPUT_STEP_WAIT)
-        local delta = tonumber(op.delta) or 0
-        local ticks = math.max(1, math.floor(math.abs(delta) + 0.5))
-        for _ = 1, ticks do
-            -- argumen ke-3 harus boolean: true = scroll ke depan/atas
-            pcall(function() vimgr:SendMouseWheelEvent(x, y, delta > 0, game) end)
-            task.wait(INPUT_STEP_WAIT)
-        end
-    end
-end
-
-local function clearInjection()
-    injectGen += 1
-    table.clear(injectQueue)
-    injectBusy = false
-end
-
-local function releaseAllInputs()
-    if not vimgr then return end
-    for keyCode in pairs(heldKeys) do
-        pcall(function() vimgr:SendKeyEvent(false, keyCode, false, game) end)
-    end
-    for btn, pos in pairs(heldButtons) do
-        pcall(function() vimgr:SendMouseButtonEvent(pos.x, pos.y, btn, false, game, 0) end)
-    end
-    table.clear(heldKeys)
-    table.clear(heldButtons)
-end
-
-local function enqueueOperation(op, rec)
-    table.insert(injectQueue, {op = op, rec = rec})
-    if injectBusy then return end
-
-    injectBusy = true
-    local myGen = injectGen
-    task.spawn(function()
-        while injectGen == myGen and #injectQueue > 0 do
-            local item = table.remove(injectQueue, 1)
-            injectOperation(item.op, item.rec)
-        end
-        if injectGen == myGen then
-            injectBusy = false
-        end
-    end)
 end
 
 ---------------------------------------------------------------------
@@ -1467,10 +1240,6 @@ local function stopPlayback(message)
     paused = false
     playToken += 1
     unbindPlay()
-
-    -- hentikan antrian input dan lepas semua tombol/klik yang masih tertahan
-    clearInjection()
-    releaseAllInputs()
 
     local hum = getHumanoid()
     if hum then
@@ -1513,8 +1282,6 @@ local function startPlayback()
     local total = #frames
     local duration = rec.duration
     local idx, elapsed = 1, 0
-    local operations = rec.operations or {}
-    local opIndex = 1
     local state = "run"          -- "run" | "wait" | "gap"
     local timer = 0
     local firstRun = true
@@ -1524,12 +1291,7 @@ local function startPlayback()
         local root = getAliveRoot()
         if not root then return false end
 
-        -- bersihkan sisa input dari putaran sebelumnya
-        clearInjection()
-        releaseAllInputs()
-
         idx, elapsed = 1, 0
-        opIndex = 1
 
         if startMode == "nearest" and firstRun then
             local best, bestDist = 1, math.huge
@@ -1541,7 +1303,6 @@ local function startPlayback()
                 end
             end
             idx, elapsed = best, frames[best].t
-            while opIndex <= #operations and operations[opIndex].t < elapsed do opIndex += 1 end
         else
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
@@ -1618,13 +1379,8 @@ local function startPlayback()
             savedWS = hum.WalkSpeed
         end
 
-        -- majukan waktu & kirim operasi keyboard/mouse yang waktunya sudah tiba (lewat antrian)
+        -- majukan waktu & pointer frame
         elapsed += dt * replaySpeed
-        while opIndex <= #operations and operations[opIndex].t <= elapsed do
-            enqueueOperation(operations[opIndex], rec)
-            opIndex += 1
-        end
-
         local prev = idx
         while idx < total and frames[idx + 1].t <= elapsed do
             idx += 1
@@ -1810,7 +1566,7 @@ end)
 ---------------------------------------------------------------------
 -- FITUR + HOTKEY KUSTOM
 ---------------------------------------------------------------------
-features = {}
+local features = {}
 local featureById = {}
 local listening = nil            -- {def = ...} saat menunggu tombol hotkey baru
 local rowUpdaters = {}
@@ -2188,25 +1944,7 @@ local function encodeRecording(rec)
     for i, f in ipairs(rec.frames) do
         frames[i] = encodeFrame(f)
     end
-    local operations = {}
-    for i, op in ipairs(rec.operations or {}) do
-        local kind = op.k
-        if kind == "key" then
-            operations[i] = {rnd(op.t or 0, 3), 1, tostring(op.key or ""), op.down and 1 or 0}
-        elseif kind == "button" then
-            operations[i] = {rnd(op.t or 0, 3), 2, tonumber(op.button) or 0, op.down and 1 or 0, rnd(op.x or 0, 1), rnd(op.y or 0, 1)}
-        elseif kind == "move" then
-            operations[i] = {rnd(op.t or 0, 3), 3, rnd(op.x or 0, 1), rnd(op.y or 0, 1)}
-        elseif kind == "scroll" then
-            operations[i] = {rnd(op.t or 0, 3), 4, rnd(op.x or 0, 1), rnd(op.y or 0, 1), rnd(op.delta or 0, 1)}
-        end
-    end
-
-    local out = {n = rec.name, fr = frames, op = operations}
-    if rec.viewport then
-        out.vp = {rnd(rec.viewport.X, 0), rnd(rec.viewport.Y, 0)}
-    end
-    return out
+    return {n = rec.name, fr = frames}
 end
 
 local function decodeRecording(obj)
@@ -2223,35 +1961,9 @@ local function decodeRecording(obj)
     end
     if #frames < 2 then return nil end
 
-    local operations = {}
-    if type(obj.op) == "table" then
-        for _, a in ipairs(obj.op) do
-            if type(a) == "table" and type(a[1]) == "number" and a[1] >= 0 then
-                if a[2] == 1 and type(a[3]) == "string" and #a[3] <= 40 then
-                    table.insert(operations, {t = a[1], k = "key", key = a[3], down = a[4] == 1})
-                elseif a[2] == 2 and type(a[3]) == "number" and type(a[5]) == "number" and type(a[6]) == "number" then
-                    table.insert(operations, {t = a[1], k = "button", button = math.clamp(a[3], 0, 1), down = a[4] == 1, x = a[5], y = a[6]})
-                elseif a[2] == 3 and type(a[3]) == "number" and type(a[4]) == "number" then
-                    table.insert(operations, {t = a[1], k = "move", x = a[3], y = a[4]})
-                elseif a[2] == 4 and type(a[3]) == "number" and type(a[4]) == "number" and type(a[5]) == "number" then
-                    table.insert(operations, {t = a[1], k = "scroll", x = a[3], y = a[4], delta = a[5]})
-                end
-            end
-        end
-    end
-    table.sort(operations, function(a, b) return a.t < b.t end)
-
-    -- ukuran layar saat merekam (rekaman lama tidak punya; koordinatnya dipakai apa adanya)
-    local savedViewport = nil
-    if allNumbers(obj.vp, 2) and obj.vp[1] > 0 and obj.vp[2] > 0 then
-        savedViewport = Vector2.new(obj.vp[1], obj.vp[2])
-    end
-
     return {
         name = type(obj.n) == "string" and obj.n or "Rekaman",
         frames = frames,
-        operations = operations,
-        viewport = savedViewport,
         duration = frames[#frames].t
     }
 end
@@ -2274,7 +1986,7 @@ saveNow = function()
     if not canWrite then return false end
 
     local mapData = {
-        version = 3,
+        version = 1,
         recCounter = recCounter,
         waypoints = {},
         recordings = {}
@@ -2811,11 +2523,6 @@ elseif not canWrite then
     initColor = T.warn
 elseif loadedA == "corrupt" or loadedA == "read" then
     initMsg = "File simpan tidak terbaca, dilewati"
-    initColor = T.warn
-end
-
-if not vimgr then
-    initMsg = "VirtualInputManager tidak tersedia · replay keyboard/mouse tidak akan berjalan"
     initColor = T.warn
 end
 
