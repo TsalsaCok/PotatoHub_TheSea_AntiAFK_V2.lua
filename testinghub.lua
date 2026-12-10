@@ -3,8 +3,7 @@
 --
 -- Tab Waypoint : simpan / rename / favorite / delete / teleport (tombol atau klik 2x), delay per waypoint
 -- Tab Route    : auto route antar waypoint (delay per waypoint, loop)
--- Tab Record   : rekam pergerakan + aksi (tekan E pada ProximityPrompt, klik tombol UI/tas)
---                dan replay hibrid (Humanoid + koreksi CFrame)
+-- Tab Record   : Movement Recorder dan Operation Recorder terpisah + replay masing-masing
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
 -- Tab Settings : minimize, teleport ke waypoint terpilih, animasi UI, auto-save, reset hotkey
 -- PENYIMPANAN  : waypoint, rekaman, hotkey, dan pin disimpan otomatis ke file (writefile)
@@ -12,14 +11,13 @@
 --
 -- HOTKEY KUSTOM: klik kotak hotkey di baris fitur, lalu tekan tombol baru.
 --   Esc = batal, Backspace = kosongkan.
--- Default: B = minimize, N = auto route, R = record, P = replay.
+-- Default: B = minimize, N = auto route, R/P = Movement Record/Replay, O/L = Operation Record/Replay.
 
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
-local ProximityPromptService = game:GetService("ProximityPromptService")
 local GuiService = game:GetService("GuiService")
 
 local player = Players.LocalPlayer
@@ -54,6 +52,8 @@ local MIN_DELAY = 0.5
 local MAX_DELAY = 86400
 
 local SAMPLE_INTERVAL = 0.1   -- rekam 10 titik per detik
+local MOUSE_MOVE_INTERVAL = 0.02 -- rekam hingga 50 titik mouse per detik
+local CURSOR_CORRECTION_INTERVAL = 0 -- 0 = koreksi setiap RenderStep selama replay
 local CORRECT_DIST = 4        -- stud; selisih > ini => snap ke jalur rekaman
 local STEER_GAIN = 0.25       -- kekuatan arahan Humanoid kembali ke jalur
 local LOOP_GAP = 2            -- jeda antar putaran replay (detik)
@@ -70,11 +70,9 @@ local lastClickIndex, lastClickTime = nil, 0
 
 local mode = "normal" -- "normal" | "max" | "min"
 local connections = {}
+local features = {} -- forward declaration untuk filter hotkey ArchHub dari rekaman operasi
 local animEnabled = true
 local autosaveEnabled = true
-local actionsRecordEnabled = true   -- rekam aksi (E / klik UI)
-local actionsReplayEnabled = true   -- putar ulang aksi saat replay
-local stopOnActionFail = true       -- hentikan replay kalau satu aksi gagal
 
 -- rute waypoint
 local routeRunning = false
@@ -85,6 +83,13 @@ local loopEnabled = false
 -- recorder
 local recordings = {}
 local recSelected = nil
+local operationRecording = false
+local operationPlaying = false
+local operationPlayToken = 0
+local operationPlayBound = false
+local operationElapsed = 0
+local operationConn = nil
+local currentOperationOnly = nil
 local recCounter = 0
 local recording = false
 local playing = false
@@ -683,10 +688,10 @@ stroke(speedBox, T.line, 1, 0)
 
 local recStatusLbl = noteLabel(recRight, "Idle", 101, T.ok, 18)
 local recInfoLbl = noteLabel(recRight, "Belum ada rekaman", 102, T.muted, 30)
+noteLabel(recRight, "MODE: TERPISAH · [MOVE] hanya jalur karakter. [OP] hanya keyboard/mouse. Pilih rekaman lalu tekan Replay yang sesuai; Operation memerlukan VirtualInputManager.", 103, T.accent, 42)
 
-sectionTitle(recRight, "STORAGE", 103)
-local storageStatus = noteLabel(recRight, "Storage: memeriksa...", 104, T.muted, 44)
-local actionsStatus = noteLabel(recRight, "Aksi: memeriksa...", 23, T.muted, 44)
+sectionTitle(recRight, "STORAGE", 104)
+local storageStatus = noteLabel(recRight, "Storage: memeriksa...", 105, T.muted, 44)
 
 -- kolom tempel kode import
 local importRow = make("Frame", recRight, {
@@ -1091,8 +1096,7 @@ refreshRec = function()
             Size = UDim2.new(1, -6, 0, 30),
             LayoutOrder = i,
             BackgroundColor3 = (recSelected == i) and T.selected or T.panel2,
-            Text = rec.name .. "  ·  " .. fmtDuration(rec.duration)
-                .. ((rec.events and #rec.events > 0) and ("  ·  " .. #rec.events .. " aksi") or ""),
+            Text = (rec.type == "operation" and "[OP] " or (rec.type == "combined" and "[LEGACY COMBO] " or "[MOVE] ")) .. rec.name .. "  ·  " .. fmtDuration(rec.duration) .. (rec.type == "operation" and (" · " .. tostring(#(rec.operations or {})) .. " aksi") or ""),
             TextColor3 = T.text,
             TextXAlignment = Enum.TextXAlignment.Left,
             Font = Enum.Font.Gotham,
@@ -1117,380 +1121,115 @@ end
 -- RECORDER: MEREKAM
 ---------------------------------------------------------------------
 local currentFrames = nil
+local currentOperations = nil
 local recElapsed, recLastSample, recJumpFlag = 0, 0, false
 local recConn, recStateConn = nil, nil
+local lastMouseSample = 0
 
----------------------------------------------------------------------
--- AKSI: PROXIMITY PROMPT (E) + KLIK UI
--- Rekam : prompt yang kamu picu dan tombol UI yang kamu klik, lengkap dengan waktunya.
--- Replay: karakter berjalan ke titik rekaman, lalu prompt ditahan / tombol diklik lagi.
---         Jarak dan durasi tahan prompt TIDAK dilewati: kalau di luar jangkauan, aksi menunggu
---         sampai batas waktu lalu dianggap gagal.
----------------------------------------------------------------------
-local EVENT_TIMEOUT = 6        -- detik menunggu prompt/tombol siap sebelum dianggap gagal
-local ACTION_SETTLE = 0.3      -- jeda singkat setelah tiap aksi
-local PROMPT_NEAR_RADIUS = 15  -- radius pencarian prompt di sekitar posisi rekaman
-local PROMPT_MATCH_DIST = 8    -- prompt harus sedekat ini dari posisi rekaman
-
-local currentEvents = nil
-local promptConn, clickConn = nil, nil
-
--- metode klik UI: VirtualInputManager (meniru klik asli) atau firesignal (memanggil handler tombol)
-local vimService = nil
-pcall(function()
-    vimService = game:GetService("VirtualInputManager")
-end)
-local clickMethod = (vimService and "VirtualInputManager")
-    or (type(firesignal) == "function" and "firesignal")
-    or nil
-
-local function promptPosition(prompt)
-    local p = prompt.Parent
-    if not p then return nil end
-    if p:IsA("BasePart") then
-        return p.Position
-    elseif p:IsA("Attachment") then
-        return p.WorldPosition
-    elseif p:IsA("Model") then
-        return p:GetPivot().Position
-    end
-    return nil
+local function pointerOverArchHub(x, y)
+    if not main or not main.Visible then return false end
+    local p, z = main.AbsolutePosition, main.AbsoluteSize
+    return x >= p.X and x <= p.X + z.X and y >= p.Y and y <= p.Y + z.Y
 end
 
--- semua teks pada tombol (nama item biasanya ada di sini); maksimal 5 teks unik
-local function collectTexts(obj)
-    local result, seen = {}, {}
-    local function add(inst)
-        if (inst:IsA("TextLabel") or inst:IsA("TextButton"))
-        and inst.Text ~= "" and not seen[inst.Text] and #result < 5 then
-            seen[inst.Text] = true
-            table.insert(result, inst.Text)
+-- Koordinat mouse disimpan relatif terhadap viewport game (0..1), bukan
+-- pixel absolut. Ini menghindari offset titlebar/window dan perubahan ukuran.
+local function getViewportMetrics()
+    local cam = workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    local inset = Vector2.zero
+    pcall(function()
+        local topLeft = GuiService:GetGuiInset()
+        inset = topLeft
+    end)
+    return vp, inset
+end
+
+local function normalizeMousePosition(x, y)
+    local vp, inset = getViewportMetrics()
+    local nx = math.clamp((tonumber(x) or 0) - inset.X, 0, math.max(vp.X - 1, 1)) / math.max(vp.X, 1)
+    local ny = math.clamp((tonumber(y) or 0) - inset.Y, 0, math.max(vp.Y - 1, 1)) / math.max(vp.Y, 1)
+    return nx, ny
+end
+
+local function denormalizeMousePosition(op)
+    -- Rekaman lama tidak memiliki nx/ny; tetap diputar menggunakan pixel lama.
+    if type(op.nx) ~= "number" or type(op.ny) ~= "number" then
+        return tonumber(op.x) or 0, tonumber(op.y) or 0
+    end
+    local vp, inset = getViewportMetrics()
+    local x = inset.X + math.clamp(op.nx, 0, 1) * math.max(vp.X - 1, 1)
+    local y = inset.Y + math.clamp(op.ny, 0, 1) * math.max(vp.Y - 1, 1)
+    return math.floor(x + 0.5), math.floor(y + 0.5)
+end
+
+local function addOperation(op)
+    if not operationRecording or not currentOperationOnly then return end
+    op.t = math.max(0, operationElapsed)
+    table.insert(currentOperationOnly, op)
+end
+
+local function addMouseOperation(op, x, y)
+    op.x, op.y = x, y -- simpan raw untuk kompatibilitas/diagnostik
+    op.nx, op.ny = normalizeMousePosition(x, y)
+    addOperation(op)
+end
+
+-- Tangkap input yang benar-benar diterima game; input UI ArchHub dan text box diabaikan.
+table.insert(connections, UIS.InputBegan:Connect(function(input, gameProcessed)
+    if not operationRecording or gameProcessed or UIS:GetFocusedTextBox() then return end
+    local typ = input.UserInputType
+    if typ == Enum.UserInputType.Keyboard then
+        local isArchHubHotkey = false
+        for _, def in ipairs(features) do
+            if def.key and def.key == input.KeyCode then isArchHubHotkey = true break end
+        end
+        if not isArchHubHotkey and input.KeyCode ~= Enum.KeyCode.Unknown then
+            addOperation({k = "key", key = input.KeyCode.Name, down = true})
+        end
+    elseif typ == Enum.UserInputType.MouseButton1 or typ == Enum.UserInputType.MouseButton2 then
+        local pos = UIS:GetMouseLocation()
+        if not pointerOverArchHub(pos.X, pos.Y) then
+            addMouseOperation({k = "button", button = (typ == Enum.UserInputType.MouseButton1) and 0 or 1, down = true}, pos.X, pos.Y)
         end
     end
-    add(obj)
-    for _, d in ipairs(obj:GetDescendants()) do
-        add(d)
-    end
-    return result
-end
+end))
 
-local function collectImage(obj)
-    if obj:IsA("ImageButton") and obj.Image ~= "" then
-        return obj.Image
-    end
-    for _, d in ipairs(obj:GetDescendants()) do
-        if (d:IsA("ImageLabel") or d:IsA("ImageButton")) and d.Image ~= "" then
-            return d.Image
+table.insert(connections, UIS.InputEnded:Connect(function(input, gameProcessed)
+    if not operationRecording or UIS:GetFocusedTextBox() then return end
+    local typ = input.UserInputType
+    if typ == Enum.UserInputType.Keyboard then
+        local isArchHubHotkey = false
+        for _, def in ipairs(features) do
+            if def.key and def.key == input.KeyCode then isArchHubHotkey = true break end
+        end
+        if not isArchHubHotkey and input.KeyCode ~= Enum.KeyCode.Unknown then
+            addOperation({k = "key", key = input.KeyCode.Name, down = false})
+        end
+    elseif typ == Enum.UserInputType.MouseButton1 or typ == Enum.UserInputType.MouseButton2 then
+        local pos = UIS:GetMouseLocation()
+        if not pointerOverArchHub(pos.X, pos.Y) then
+            addMouseOperation({k = "button", button = (typ == Enum.UserInputType.MouseButton1) and 0 or 1, down = false}, pos.X, pos.Y)
         end
     end
-    return ""
-end
+end))
 
-local function isGuiVisible(obj)
-    local cur = obj
-    while cur do
-        if cur:IsA("GuiObject") and not cur.Visible then return false end
-        if cur:IsA("ScreenGui") then return cur.Enabled end
-        cur = cur.Parent
-    end
-    return true
-end
-
--- tombol yang ada di bawah kursor/jari (window ArchHub sendiri diabaikan)
-local function pickClickTarget(x, y)
-    local pg = player:FindFirstChildOfClass("PlayerGui")
-    if not pg then return nil end
-
-    for _, obj in ipairs(pg:GetGuiObjectsAtPosition(x, y)) do
-        if obj:IsDescendantOf(gui) then return nil end
-        if obj:IsA("GuiButton") then return obj end
-        local parentBtn = obj:FindFirstAncestorWhichIsA("GuiButton")
-        if parentBtn then return parentBtn end
-        if obj.Active then return nil end
-    end
-    return nil
-end
-
--- jalur dari PlayerGui ke tombol; tiap langkah menyimpan nama + urutan di antara saudara bernama sama
-local function buildGuiPath(target)
-    local pg = player:FindFirstChildOfClass("PlayerGui")
-    local path = {}
-    local cur = target
-    while cur and cur ~= pg and cur.Parent do
-        local idx, n = 1, 0
-        for _, sib in ipairs(cur.Parent:GetChildren()) do
-            if sib.Name == cur.Name then
-                n += 1
-                if sib == cur then idx = n end
-            end
+table.insert(connections, UIS.InputChanged:Connect(function(input, gameProcessed)
+    if not operationRecording then return end
+    local typ = input.UserInputType
+    if typ == Enum.UserInputType.MouseMovement then
+        local pos = UIS:GetMouseLocation()
+        if not pointerOverArchHub(pos.X, pos.Y) and operationElapsed - lastMouseSample >= MOUSE_MOVE_INTERVAL then
+            lastMouseSample = operationElapsed
+            addMouseOperation({k = "move"}, pos.X, pos.Y)
         end
-        table.insert(path, 1, {n = cur.Name, i = idx})
-        cur = cur.Parent
-    end
-    return path
-end
-
-local function addPromptEvent(prompt)
-    if not currentEvents then return end
-    table.insert(currentEvents, {
-        k = "p",
-        t = recElapsed,
-        n = prompt.Name,
-        a = prompt.ActionText,
-        o = prompt.ObjectText,
-        pos = promptPosition(prompt),
-        hold = prompt.HoldDuration
-    })
-end
-
-local function addClickEvent(x, y)
-    if not currentEvents then return end
-    local target = pickClickTarget(x, y)
-    if not target then return end
-    table.insert(currentEvents, {
-        k = "c",
-        t = recElapsed,
-        p = buildGuiPath(target),
-        tx = collectTexts(target),
-        im = collectImage(target),
-        nm = target.Name
-    })
-end
-
--- cari prompt yang cocok dengan rekaman (nama, teks aksi, teks objek, dan posisi)
-local function findPrompt(ev, fullScan)
-    local best, bestDist = nil, math.huge
-
-    local function consider(inst)
-        if inst:IsA("ProximityPrompt") and inst.Name == ev.n
-        and inst.ActionText == ev.a and inst.ObjectText == ev.o then
-            local pos = promptPosition(inst)
-            local d = (pos and ev.pos) and (pos - ev.pos).Magnitude or 1e6
-            if d < bestDist then
-                best, bestDist = inst, d
-            end
+    elseif typ == Enum.UserInputType.MouseWheel then
+        local pos = UIS:GetMouseLocation()
+        if not pointerOverArchHub(pos.X, pos.Y) then
+            addMouseOperation({k = "scroll", delta = input.Position.Z}, pos.X, pos.Y)
         end
     end
-
-    if ev.pos then
-        local okP, parts = pcall(function()
-            return workspace:GetPartBoundsInRadius(ev.pos, PROMPT_NEAR_RADIUS)
-        end)
-        if okP then
-            for _, part in ipairs(parts) do
-                for _, child in ipairs(part:GetChildren()) do
-                    consider(child)
-                    if child:IsA("Attachment") then
-                        for _, g in ipairs(child:GetChildren()) do
-                            consider(g)
-                        end
-                    end
-                end
-                local model = part:FindFirstAncestorOfClass("Model")
-                if model then
-                    for _, child in ipairs(model:GetChildren()) do
-                        consider(child)
-                    end
-                end
-            end
-        end
-    end
-
-    -- pencarian penuh lebih berat, jadi hanya dilakukan sesekali
-    if (not best or bestDist > PROMPT_MATCH_DIST) and (fullScan or not ev.pos) then
-        for _, d in ipairs(workspace:GetDescendants()) do
-            consider(d)
-        end
-    end
-
-    if best and (not ev.pos or bestDist <= PROMPT_MATCH_DIST) then
-        return best
-    end
-    return nil
-end
-
-local function inPromptRange(prompt, root)
-    local pos = promptPosition(prompt)
-    if not pos then return false end
-    return (root.Position - pos).Magnitude <= prompt.MaxActivationDistance + 1
-end
-
-local function matchesSig(obj, ev)
-    if ev.tx and #ev.tx > 0 then
-        local texts = collectTexts(obj)
-        for _, a in ipairs(ev.tx) do
-            for _, b in ipairs(texts) do
-                if a == b then return true end
-            end
-        end
-        return false
-    end
-    if ev.im and ev.im ~= "" then
-        return collectImage(obj) == ev.im
-    end
-    return true
-end
-
--- cari tombol: lewat jalur persis dulu, lalu cadangan berdasarkan nama + teks/gambar
-local function resolveGui(ev)
-    local pg = player:FindFirstChildOfClass("PlayerGui")
-    if not pg then return nil end
-
-    local cur = pg
-    for _, step in ipairs(ev.p) do
-        local found, n = nil, 0
-        for _, child in ipairs(cur:GetChildren()) do
-            if child.Name == step.n then
-                n += 1
-                if n == step.i then
-                    found = child
-                    break
-                end
-            end
-        end
-        if not found then
-            cur = nil
-            break
-        end
-        cur = found
-    end
-
-    if cur and cur ~= pg and cur:IsA("GuiButton") and isGuiVisible(cur) and matchesSig(cur, ev) then
-        return cur
-    end
-
-    -- cadangan hanya kalau ada teks/gambar pembeda (supaya tidak salah pilih tombol sejenis)
-    local hasSig = (ev.tx and #ev.tx > 0) or (ev.im and ev.im ~= "")
-    if not hasSig then return nil end
-
-    for _, d in ipairs(pg:GetDescendants()) do
-        if d:IsA("GuiButton") and d.Name == ev.nm and not d:IsDescendantOf(gui)
-        and isGuiVisible(d) and matchesSig(d, ev) then
-            return d
-        end
-    end
-    return nil
-end
-
-local function clickGui(btn)
-    local center = btn.AbsolutePosition + btn.AbsoluteSize / 2
-    local sg = btn:FindFirstAncestorWhichIsA("ScreenGui")
-    local inset = (sg and sg.IgnoreGuiInset) and Vector2.zero or GuiService:GetGuiInset()
-    local x, y = center.X + inset.X, center.Y + inset.Y
-
-    if vimService then
-        local ok = pcall(function()
-            vimService:SendMouseButtonEvent(x, y, 0, true, game, 0)
-            task.wait(0.06)
-            vimService:SendMouseButtonEvent(x, y, 0, false, game, 0)
-        end)
-        if ok then return true end
-    end
-
-    if type(firesignal) == "function" then
-        local signals = {btn.MouseButton1Click, btn.Activated}
-        local chosen = signals[1]
-        if type(getconnections) == "function" then
-            for _, sig in ipairs(signals) do
-                local okC, conns = pcall(getconnections, sig)
-                if okC and type(conns) == "table" and #conns > 0 then
-                    chosen = sig
-                    break
-                end
-            end
-        end
-        return (pcall(firesignal, chosen))
-    end
-
-    return false
-end
-
-local function performPrompt(ev, valid, report)
-    local label = (ev.a ~= "" and ev.a) or ev.n
-    local deadline = os.clock() + EVENT_TIMEOUT
-    local lastFull = 0
-    local prompt = nil
-
-    while valid() and os.clock() < deadline do
-        local root = getAliveRoot()
-        if root then
-            local full = (os.clock() - lastFull) > 2
-            if full then lastFull = os.clock() end
-            local p = findPrompt(ev, full)
-            if p and p.Enabled and inPromptRange(p, root) then
-                prompt = p
-                break
-            end
-        end
-        report("Menunggu prompt: " .. label)
-        task.wait(0.25)
-    end
-
-    if not valid() then return false, "dibatalkan" end
-    if not prompt then
-        return false, "prompt \"" .. label .. "\" tidak ditemukan atau di luar jangkauan"
-    end
-
-    report("E: " .. label)
-    if not pcall(function() prompt:InputHoldBegin() end) then
-        return false, "InputHoldBegin gagal"
-    end
-
-    local hold = prompt.HoldDuration
-    if hold > 0 then
-        local untilTime = os.clock() + hold + 0.1
-        while valid() and os.clock() < untilTime do
-            task.wait(0.05)
-        end
-    else
-        task.wait(0.05)
-    end
-    pcall(function() prompt:InputHoldEnd() end)
-
-    task.wait(ACTION_SETTLE)
-    if not valid() then return false, "dibatalkan" end
-    return true
-end
-
-local function performClick(ev, valid, report)
-    if not clickMethod then
-        return false, "klik UI tidak didukung executor ini"
-    end
-
-    local label = (ev.tx and ev.tx[1]) or ev.nm or "tombol"
-    local deadline = os.clock() + EVENT_TIMEOUT
-    local btn = nil
-
-    while valid() and os.clock() < deadline do
-        btn = resolveGui(ev)
-        if btn then break end
-        report("Menunggu tombol: " .. tostring(label))
-        task.wait(0.25)
-    end
-
-    if not valid() then return false, "dibatalkan" end
-    if not btn then
-        return false, "tombol \"" .. tostring(label) .. "\" tidak ditemukan"
-    end
-
-    report("Klik: " .. tostring(label))
-    if not clickGui(btn) then
-        return false, "klik gagal"
-    end
-
-    task.wait(ACTION_SETTLE)
-    if not valid() then return false, "dibatalkan" end
-    return true
-end
-
-local function performEvent(ev, valid, report)
-    if ev.k == "p" then
-        return performPrompt(ev, valid, report)
-    elseif ev.k == "c" then
-        return performClick(ev, valid, report)
-    end
-    return false, "jenis aksi tidak dikenal"
-end
+end))
 
 local function sampleFrame(t)
     local root, hum = getAliveRoot(), getHumanoid()
@@ -1512,8 +1251,6 @@ local function stopRecording(message)
 
     if recConn then recConn:Disconnect() recConn = nil end
     if recStateConn then recStateConn:Disconnect() recStateConn = nil end
-    if promptConn then promptConn:Disconnect() promptConn = nil end
-    if clickConn then clickConn:Disconnect() clickConn = nil end
 
     -- sampel terakhir supaya ujung rekaman tepat
     if recElapsed - recLastSample > 0.02 then
@@ -1522,21 +1259,20 @@ local function stopRecording(message)
 
     local frames = currentFrames
     currentFrames = nil
-    local events = currentEvents or {}
-    currentEvents = nil
+    currentOperations = nil
 
     if frames and #frames >= 2 then
         recCounter += 1
         local rec = {
             name = "Rekaman " .. recCounter,
+            type = "movement",
             frames = frames,
-            events = events,
+            operations = {},
             duration = frames[#frames].t
         }
         table.insert(recordings, rec)
         recSelected = #recordings
-        setRecInfo((message or "Tersimpan") .. ": " .. rec.name .. " (" .. fmtDuration(rec.duration) .. ")"
-            .. (#events > 0 and (" · " .. #events .. " aksi") or ""))
+        setRecInfo((message or "Tersimpan") .. ": " .. rec.name .. " (" .. fmtDuration(rec.duration) .. ")")
         toast("Rekaman tersimpan: " .. rec.name, T.ok)
         scheduleSave()
     else
@@ -1550,6 +1286,10 @@ end
 
 local function startRecording()
     if recording then return end
+    if operationRecording or operationPlaying then
+        toast("Hentikan Operation Recorder/replay dulu", T.warn)
+        return
+    end
     if playing then
         toast("Hentikan replay dulu", T.warn)
         return
@@ -1567,7 +1307,9 @@ local function startRecording()
 
     recording = true
     currentFrames = {}
+    currentOperations = nil
     recElapsed, recLastSample, recJumpFlag = 0, 0, false
+    lastMouseSample = 0
 
     -- tandai lompatan lewat perubahan state Humanoid
     recStateConn = hum.StateChanged:Connect(function(_, newState)
@@ -1576,25 +1318,9 @@ local function startRecording()
         end
     end)
 
-    -- rekam aksi: tekan E (ProximityPrompt) dan klik tombol UI
-    currentEvents = {}
-    if actionsRecordEnabled then
-        promptConn = ProximityPromptService.PromptTriggered:Connect(function(prompt, who)
-            if who == player then
-                addPromptEvent(prompt)
-            end
-        end)
-        clickConn = UIS.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
-                addClickEvent(input.Position.X, input.Position.Y)
-            end
-        end)
-    end
-
     sampleFrame(0)
     updateAllRows()
-    setRecInfo(actionsRecordEnabled and "Merekam pergerakan + aksi (E / klik UI)..." or "Merekam pergerakan...")
+    setRecInfo("Merekam Movement saja...")
 
     recConn = RunService.Heartbeat:Connect(function(dt)
         if not getAliveRoot() or not getHumanoid() then
@@ -1606,8 +1332,7 @@ local function startRecording()
         if recElapsed - recLastSample >= SAMPLE_INTERVAL then
             recLastSample = recElapsed
             sampleFrame(recElapsed)
-            setRecStatus(string.format("● Merekam %s · %d titik · %d aksi",
-                fmtDuration(recElapsed), #currentFrames, currentEvents and #currentEvents or 0))
+            setRecStatus(string.format("● Merekam %s · %d titik", fmtDuration(recElapsed), #currentFrames))
         end
     end)
 end
@@ -1618,6 +1343,173 @@ local function toggleRecording()
     else
         startRecording()
     end
+end
+
+
+---------------------------------------------------------------------
+-- OPERATION RECORDER: TERPISAH DARI MOVEMENT
+---------------------------------------------------------------------
+local fireRecordedOperation
+
+local function stopOperationRecording(message)
+    if not operationRecording then return end
+    operationRecording = false
+    if operationConn then operationConn:Disconnect() operationConn = nil end
+
+    local ops = currentOperationOnly or {}
+    currentOperationOnly = nil
+    local duration = operationElapsed
+    if #ops > 0 then
+        recCounter += 1
+        local rec = {
+            type = "operation",
+            name = "Operation " .. recCounter,
+            frames = {},
+            operations = ops,
+            duration = duration
+        }
+        table.insert(recordings, rec)
+        recSelected = #recordings
+        setRecInfo((message or "Operation tersimpan") .. ": " .. rec.name .. " (" .. fmtDuration(duration) .. ")")
+        toast("Operation tersimpan: " .. rec.name, T.ok)
+        scheduleSave()
+    else
+        setRecInfo("Operation kosong, tidak disimpan")
+    end
+    setRecStatus("Idle")
+    updateAllRows()
+    refreshRec()
+end
+
+local function startOperationRecording()
+    if operationRecording then return end
+    if recording or playing or operationPlaying then
+        toast("Hentikan recorder/replay lain dulu", T.warn)
+        return
+    end
+    if routeRunning then
+        toast("Hentikan rute waypoint dulu", T.warn)
+        return
+    end
+    operationRecording = true
+    currentOperationOnly = {}
+    operationElapsed = 0
+    lastMouseSample = 0
+    operationConn = RunService.Heartbeat:Connect(function(dt)
+        if not operationRecording then return end
+        operationElapsed += dt
+        setRecStatus(string.format("● Operation %s · %d aksi", fmtDuration(operationElapsed), #currentOperationOnly))
+    end)
+    setRecInfo("Merekam Operation saja: keyboard + mouse")
+    setRecStatus("● Operation Recording")
+    updateAllRows()
+end
+
+local function toggleOperationRecording()
+    if operationRecording then
+        stopOperationRecording("Operation tersimpan")
+    else
+        startOperationRecording()
+    end
+end
+
+local function stopOperationPlayback(message)
+    if not operationPlaying then return end
+    operationPlaying = false
+    operationPlayToken += 1
+    if operationPlayBound then
+        operationPlayBound = false
+        RunService:UnbindFromRenderStep("ArchHubOperationReplay")
+    end
+    setRecStatus(message or "Operation replay dihentikan")
+    updateAllRows()
+end
+
+local function startOperationPlayback(rec)
+    if operationPlaying or playing or recording or operationRecording then
+        toast("Hentikan aktivitas recorder/replay lain dulu", T.warn)
+        return
+    end
+    if routeRunning then
+        toast("Hentikan rute waypoint dulu", T.warn)
+        return
+    end
+    local ops = rec.operations or {}
+    if #ops == 0 then
+        toast("Rekaman Operation kosong", T.warn)
+        return
+    end
+    local vimgr
+    pcall(function() vimgr = game:GetService("VirtualInputManager") end)
+    if not vimgr then
+        toast("VirtualInputManager tidak tersedia", T.danger)
+        return
+    end
+
+    operationPlaying = true
+    operationPlayToken += 1
+    local token = operationPlayToken
+    local elapsed, opIndex, cursorIndex = 0, 1, 1
+    local cursorMoves = {}
+    for _, op in ipairs(ops) do
+        if op.k == "move" then table.insert(cursorMoves, op) end
+    end
+
+    local function step(dt)
+        if not operationPlaying or token ~= operationPlayToken then return end
+        if paused then return end
+        elapsed += dt * replaySpeed
+
+        while opIndex <= #ops and ops[opIndex].t <= elapsed do
+            local op = ops[opIndex]
+            if op.k ~= "move" then fireRecordedOperation(op) end
+            opIndex += 1
+        end
+
+        if #cursorMoves > 0 then
+            while cursorIndex < #cursorMoves and cursorMoves[cursorIndex + 1].t <= elapsed do
+                cursorIndex += 1
+            end
+            local a, b = cursorMoves[cursorIndex], cursorMoves[cursorIndex + 1]
+            if a then
+                local target = a
+                if b and type(a.nx) == "number" and type(b.nx) == "number" then
+                    local span = b.t - a.t
+                    local alpha = span > 0 and math.clamp((elapsed - a.t) / span, 0, 1) or 0
+                    target = {nx = a.nx + (b.nx - a.nx) * alpha, ny = a.ny + (b.ny - a.ny) * alpha}
+                end
+                local x, y = denormalizeMousePosition(target)
+                pcall(function() vimgr:SendMouseMoveEvent(x, y, game) end)
+            end
+        end
+
+        setRecStatus(string.format("▶ Operation %s / %s · %gx", fmtDuration(elapsed), fmtDuration(rec.duration), replaySpeed))
+        if elapsed >= rec.duration and opIndex > #ops then
+            if replayLoop then
+                elapsed, opIndex, cursorIndex = 0, 1, 1
+            else
+                stopOperationPlayback("Operation replay selesai")
+            end
+        end
+    end
+
+    setRecInfo("Operation Replay: " .. rec.name)
+    updateAllRows()
+    operationPlayBound = true
+    RunService:BindToRenderStep("ArchHubOperationReplay", Enum.RenderPriority.Input.Value + 1, step)
+end
+
+local function toggleOperationPlayback()
+    if operationPlaying then
+        stopOperationPlayback("Operation replay dihentikan")
+        return
+    end
+    local rec = recSelected and recordings[recSelected]
+    if not rec or rec.type ~= "operation" then
+        toast("Pilih rekaman [OP] terlebih dahulu", T.warn)
+        return
+    end
+    startOperationPlayback(rec)
 end
 
 ---------------------------------------------------------------------
@@ -1657,10 +1549,34 @@ local function stopPlayback(message)
     updateAllRows()
 end
 
+fireRecordedOperation = function(op)
+    local vimgr
+    pcall(function() vimgr = game:GetService("VirtualInputManager") end)
+    if not vimgr then return false end
+    local x, y = denormalizeMousePosition(op)
+    local ok = false
+    if op.k == "key" and type(op.key) == "string" then
+        local keyCode = Enum.KeyCode[op.key]
+        if keyCode then ok = pcall(function() vimgr:SendKeyEvent(op.down == true, keyCode, false, game) end) end
+    elseif op.k == "button" then
+        ok = pcall(function() vimgr:SendMouseButtonEvent(x, y, tonumber(op.button) or 0, op.down == true, game, 0) end)
+    elseif op.k == "move" then
+        ok = pcall(function() vimgr:SendMouseMoveEvent(x, y, game) end)
+    elseif op.k == "scroll" then
+        ok = pcall(function() vimgr:SendMouseWheelEvent(x, y, tonumber(op.delta) or 0, game) end)
+    end
+    return ok
+end
+
 local function startPlayback()
+    local selectedRec = recSelected and recordings[recSelected]
+    if selectedRec and selectedRec.type == "operation" then
+        toast("Pilih rekaman [MOVE] untuk Movement Replay. Gunakan Operation Replay untuk [OP].", T.warn)
+        return
+    end
     if playing then return end
-    if recording then
-        toast("Hentikan rekaman dulu", T.warn)
+    if recording or operationRecording or operationPlaying then
+        toast("Hentikan rekaman/replay Operation dulu", T.warn)
         return
     end
     if routeRunning then
@@ -1685,18 +1601,17 @@ local function startPlayback()
     local total = #frames
     local duration = rec.duration
     local idx, elapsed = 1, 0
+    local operations = rec.operations or {}
+    local opIndex = 1
+    local cursorMoves = {}
+    for _, operation in ipairs(operations) do
+        if operation.k == "move" then table.insert(cursorMoves, operation) end
+    end
+    local cursorIndex = 1
+    local lastCursorCorrection = 0
     local state = "run"          -- "run" | "wait" | "gap"
     local timer = 0
     local firstRun = true
-
-    -- aksi (E / klik UI) yang ikut diputar ulang
-    local events = (actionsReplayEnabled and rec.events) or {}
-    local evIdx = 1
-    local evDone = true
-    local runId = 0
-    local function alive()
-        return playing and playToken == token
-    end
 
     -- siapkan awal putaran: teleport ke titik awal, atau mulai dari titik terdekat
     local function beginRun()
@@ -1704,6 +1619,9 @@ local function startPlayback()
         if not root then return false end
 
         idx, elapsed = 1, 0
+        opIndex = 1
+        cursorIndex = 1
+        lastCursorCorrection = 0
 
         if startMode == "nearest" and firstRun then
             local best, bestDist = 1, math.huge
@@ -1715,19 +1633,13 @@ local function startPlayback()
                 end
             end
             idx, elapsed = best, frames[best].t
+            while opIndex <= #operations and operations[opIndex].t < elapsed do opIndex += 1 end
+            while cursorIndex < #cursorMoves and cursorMoves[cursorIndex + 1].t <= elapsed do cursorIndex += 1 end
         else
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
             root.CFrame = frames[1].cf
         end
-
-        -- aksi yang waktunya sudah lewat dari titik mulai dilewati
-        runId += 1
-        evIdx = 1
-        while events[evIdx] and events[evIdx].t < elapsed do
-            evIdx += 1
-        end
-        evDone = true
 
         firstRun = false
         return true
@@ -1793,45 +1705,49 @@ local function startPlayback()
             return
         end
 
-        -- sedang menjalankan aksi (E / klik UI): karakter diam di posisi rekaman
-        if state == "event" then
-            local target = frames[idx].cf
-            local err = target.Position - root.Position
-            if err.Magnitude > CORRECT_DIST then
-                root.AssemblyLinearVelocity = Vector3.zero
-                root.CFrame = target
-                hum:Move(Vector3.zero, false)
-            else
-                local flat = Vector3.new(err.X, 0, err.Z)
-                if flat.Magnitude > 1.5 then
-                    hum:Move(flat.Unit, false)
-                else
-                    hum:Move(Vector3.zero, false)
-                end
-            end
-            if evDone then
-                state = "run"
-            end
-            return
-        end
-
         -- simpan WalkSpeed asli supaya bisa dikembalikan
         if savedHum ~= hum then
             savedHum = hum
             savedWS = hum.WalkSpeed
         end
 
-        -- majukan waktu (berhenti tepat di waktu aksi berikutnya, kalau ada)
-        local nextElapsed = elapsed + dt * replaySpeed
-        local pendingEvent = events[evIdx]
-        local hitEvent = false
-        if pendingEvent and nextElapsed >= pendingEvent.t then
-            nextElapsed = math.max(elapsed, pendingEvent.t)
-            hitEvent = true
+        -- majukan waktu & pointer frame
+        elapsed += dt * replaySpeed
+        while opIndex <= #operations and operations[opIndex].t <= elapsed do
+            local operation = operations[opIndex]
+            if operation.k ~= "move" then
+                fireRecordedOperation(operation)
+            end
+            opIndex += 1
         end
-        elapsed = nextElapsed
 
-        -- majukan pointer frame
+        -- Cursor correction: interpolasi antar titik mouse dan kirim ulang setiap
+        -- RenderStep. Gerakan mouse manual pengguna akan dikoreksi kembali ke jalur.
+        if #cursorMoves > 0 then
+            while cursorIndex < #cursorMoves and cursorMoves[cursorIndex + 1].t <= elapsed do
+                cursorIndex += 1
+            end
+            local currentMove = cursorMoves[cursorIndex]
+            local nextMove = cursorMoves[cursorIndex + 1]
+            if currentMove then
+                local cursorOp = currentMove
+                if nextMove and type(currentMove.nx) == "number" and type(nextMove.nx) == "number" then
+                    local spanMove = nextMove.t - currentMove.t
+                    local blend = spanMove > 0 and math.clamp((elapsed - currentMove.t) / spanMove, 0, 1) or 0
+                    cursorOp = {nx = currentMove.nx + (nextMove.nx - currentMove.nx) * blend,
+                                ny = currentMove.ny + (nextMove.ny - currentMove.ny) * blend}
+                end
+                local nowClock = os.clock()
+                if CURSOR_CORRECTION_INTERVAL <= 0 or nowClock - lastCursorCorrection >= CURSOR_CORRECTION_INTERVAL then
+                    local cx, cy = denormalizeMousePosition(cursorOp)
+                    local vimgr
+                    pcall(function() vimgr = game:GetService("VirtualInputManager") end)
+                    if vimgr then pcall(function() vimgr:SendMouseMoveEvent(cx, cy, game) end) end
+                    lastCursorCorrection = nowClock
+                end
+            end
+        end
+
         local prev = idx
         while idx < total and frames[idx + 1].t <= elapsed do
             idx += 1
@@ -1842,42 +1758,6 @@ local function startPlayback()
             if frames[k].jump then
                 hum.Jump = true
             end
-        end
-
-        -- jalankan aksi, lalu lanjutkan replay setelah selesai
-        if hitEvent then
-            hum:Move(Vector3.zero, false)
-            state = "event"
-            evDone = false
-
-            local ev = pendingEvent
-            local evNumber = evIdx
-            local myRun = runId
-
-            local function valid()
-                return alive() and runId == myRun
-            end
-
-            task.spawn(function()
-                local ok, reason = performEvent(ev, valid, function(text)
-                    if valid() then
-                        setRecStatus(string.format("⚡ Aksi %d/%d · %s", evNumber, #events, text))
-                    end
-                end)
-                if not valid() then return end
-
-                if not ok then
-                    if stopOnActionFail then
-                        stopPlayback("Aksi gagal: " .. tostring(reason))
-                        return
-                    end
-                    toast("Aksi dilewati: " .. tostring(reason), T.warn)
-                end
-
-                evIdx = evNumber + 1
-                evDone = true
-            end)
-            return
         end
 
         -- selesai satu putaran
@@ -1971,9 +1851,8 @@ recDeleteBtn.MouseButton1Click:Connect(function()
         setRecInfo("Pilih rekaman dulu")
         return
     end
-    if playing then
-        stopPlayback("Replay dihentikan")
-    end
+    if playing then stopPlayback("Replay dihentikan") end
+    if operationPlaying then stopOperationPlayback("Operation replay dihentikan") end
     table.remove(recordings, recSelected)
     recSelected = nil
     setRecInfo("Rekaman dihapus")
@@ -2042,6 +1921,8 @@ closeBtn.MouseButton1Click:Connect(function()
     routeRunning = false
     routeToken += 1
     stopRecording("Tersimpan")
+    stopOperationRecording("Tersimpan")
+    stopOperationPlayback("")
     stopPlayback("")
     if saveNow then saveNow() end
     for _, c in ipairs(connections) do
@@ -2053,7 +1934,7 @@ end)
 ---------------------------------------------------------------------
 -- FITUR + HOTKEY KUSTOM
 ---------------------------------------------------------------------
-local features = {}
+features = {}
 local featureById = {}
 local listening = nil            -- {def = ...} saat menunggu tombol hotkey baru
 local rowUpdaters = {}
@@ -2088,6 +1969,18 @@ addFeature({
     run = toggleRecording
 })
 addFeature({
+    id = "operationRecord", name = "Operation Record", page = "rec", kind = "toggle",
+    key = Enum.KeyCode.O,
+    get = function() return operationRecording end,
+    run = toggleOperationRecording
+})
+addFeature({
+    id = "operationReplay", name = "Operation Replay", page = "rec", kind = "toggle",
+    key = Enum.KeyCode.L,
+    get = function() return operationPlaying end,
+    run = toggleOperationPlayback
+})
+addFeature({
     id = "replay", name = "Replay", page = "rec", kind = "toggle",
     key = Enum.KeyCode.P,
     get = function() return playing end,
@@ -2098,7 +1991,7 @@ addFeature({
     key = nil,
     get = function() return paused end,
     run = function()
-        if not playing then
+        if not playing and not operationPlaying then
             toast("Replay belum berjalan", T.warn)
             return
         end
@@ -2116,34 +2009,6 @@ addFeature({
     key = nil,
     get = function() return startMode == "nearest" end,
     run = function() startMode = (startMode == "start") and "nearest" or "start" end
-})
-
-addFeature({
-    id = "recActions", name = "Record Actions", page = "rec", kind = "toggle", rowOrder = 20,
-    key = nil,
-    get = function() return actionsRecordEnabled end,
-    run = function()
-        actionsRecordEnabled = not actionsRecordEnabled
-        scheduleSave()
-    end
-})
-addFeature({
-    id = "replayActions", name = "Replay Actions", page = "rec", kind = "toggle", rowOrder = 21,
-    key = nil,
-    get = function() return actionsReplayEnabled end,
-    run = function()
-        actionsReplayEnabled = not actionsReplayEnabled
-        scheduleSave()
-    end
-})
-addFeature({
-    id = "stopOnFail", name = "Stop If Action Fails", page = "rec", kind = "toggle", rowOrder = 22,
-    key = nil,
-    get = function() return stopOnActionFail end,
-    run = function()
-        stopOnActionFail = not stopOnActionFail
-        scheduleSave()
-    end
 })
 
 -- Settings
@@ -2454,101 +2319,72 @@ local function decodeFrame(a)
     }
 end
 
-local function encodeEvent(ev)
-    if ev.k == "p" then
-        local out = {k = "p", t = rnd(ev.t, 3), n = ev.n, a = ev.a, o = ev.o, h = rnd(ev.hold or 0, 2)}
-        if ev.pos then
-            out.x, out.y, out.z = rnd(ev.pos.X, 2), rnd(ev.pos.Y, 2), rnd(ev.pos.Z, 2)
-        end
-        return out
-    end
-    return {k = "c", t = rnd(ev.t, 3), p = ev.p, tx = ev.tx, im = ev.im, nm = ev.nm}
-end
-
-local function decodeEvent(obj)
-    if type(obj) ~= "table" or type(obj.t) ~= "number" or obj.t ~= obj.t then return nil end
-
-    if obj.k == "p" then
-        if type(obj.n) ~= "string" then return nil end
-        local ev = {
-            k = "p",
-            t = obj.t,
-            n = obj.n,
-            a = type(obj.a) == "string" and obj.a or "",
-            o = type(obj.o) == "string" and obj.o or "",
-            hold = tonumber(obj.h) or 0
-        }
-        if type(obj.x) == "number" and type(obj.y) == "number" and type(obj.z) == "number" then
-            ev.pos = Vector3.new(obj.x, obj.y, obj.z)
-        end
-        return ev
-    elseif obj.k == "c" then
-        if type(obj.p) ~= "table" or #obj.p == 0 then return nil end
-        local path = {}
-        for _, step in ipairs(obj.p) do
-            if type(step) ~= "table" or type(step.n) ~= "string" or type(step.i) ~= "number" then
-                return nil
-            end
-            table.insert(path, {n = step.n, i = step.i})
-        end
-        local texts = {}
-        if type(obj.tx) == "table" then
-            for _, s in ipairs(obj.tx) do
-                if type(s) == "string" then table.insert(texts, s) end
-            end
-        end
-        return {
-            k = "c",
-            t = obj.t,
-            p = path,
-            tx = texts,
-            im = type(obj.im) == "string" and obj.im or "",
-            nm = type(obj.nm) == "string" and obj.nm or ""
-        }
-    end
-    return nil
-end
-
 local function encodeRecording(rec)
     local frames = {}
-    for i, f in ipairs(rec.frames) do
+    for i, f in ipairs(rec.frames or {}) do
         frames[i] = encodeFrame(f)
     end
-    local evs = {}
-    for i, ev in ipairs(rec.events or {}) do
-        evs[i] = encodeEvent(ev)
+    local operations = {}
+    for i, op in ipairs(rec.operations or {}) do
+        local kind = op.k
+        if kind == "key" then
+            operations[i] = {rnd(op.t or 0, 3), 1, tostring(op.key or ""), op.down and 1 or 0}
+        elseif kind == "button" then
+            operations[i] = {rnd(op.t or 0, 3), 2, tonumber(op.button) or 0, op.down and 1 or 0, rnd(op.x or 0, 1), rnd(op.y or 0, 1), op.nx and rnd(op.nx, 5) or nil, op.ny and rnd(op.ny, 5) or nil}
+        elseif kind == "move" then
+            operations[i] = {rnd(op.t or 0, 3), 3, rnd(op.x or 0, 1), rnd(op.y or 0, 1), op.nx and rnd(op.nx, 5) or nil, op.ny and rnd(op.ny, 5) or nil}
+        elseif kind == "scroll" then
+            operations[i] = {rnd(op.t or 0, 3), 4, rnd(op.x or 0, 1), rnd(op.y or 0, 1), rnd(op.delta or 0, 1), op.nx and rnd(op.nx, 5) or nil, op.ny and rnd(op.ny, 5) or nil}
+        end
     end
-    return {n = rec.name, fr = frames, ev = evs}
+    return {n = rec.name, ty = rec.type or "movement", fr = frames, op = operations}
 end
 
 local function decodeRecording(obj)
-    if type(obj) ~= "table" or type(obj.fr) ~= "table" then return nil end
+    if type(obj) ~= "table" then return nil end
 
     local frames = {}
     local lastT = -1
-    for _, a in ipairs(obj.fr) do
+    for _, a in ipairs(type(obj.fr) == "table" and obj.fr or {}) do
         local frame = decodeFrame(a)
         if frame and frame.t >= lastT then
             lastT = frame.t
             table.insert(frames, frame)
         end
     end
-    if #frames < 2 then return nil end
+    local rawOps = type(obj.op) == "table" and obj.op or {}
+    if #frames < 2 and #rawOps == 0 then return nil end
 
-    local events = {}
-    if type(obj.ev) == "table" then
-        for _, e in ipairs(obj.ev) do
-            local ev = decodeEvent(e)
-            if ev then table.insert(events, ev) end
+    local operations = {}
+    if type(obj.op) == "table" then
+        for _, a in ipairs(obj.op) do
+            if type(a) == "table" and type(a[1]) == "number" and a[1] >= 0 then
+                if a[2] == 1 and type(a[3]) == "string" and #a[3] <= 40 then
+                    table.insert(operations, {t = a[1], k = "key", key = a[3], down = a[4] == 1})
+                elseif a[2] == 2 and type(a[3]) == "number" and type(a[5]) == "number" and type(a[6]) == "number" then
+                    table.insert(operations, {t = a[1], k = "button", button = math.clamp(a[3], 0, 1), down = a[4] == 1, x = a[5], y = a[6], nx = type(a[7]) == "number" and a[7] or nil, ny = type(a[8]) == "number" and a[8] or nil})
+                elseif a[2] == 3 and type(a[3]) == "number" and type(a[4]) == "number" then
+                    table.insert(operations, {t = a[1], k = "move", x = a[3], y = a[4], nx = type(a[5]) == "number" and a[5] or nil, ny = type(a[6]) == "number" and a[6] or nil})
+                elseif a[2] == 4 and type(a[3]) == "number" and type(a[4]) == "number" and type(a[5]) == "number" then
+                    table.insert(operations, {t = a[1], k = "scroll", x = a[3], y = a[4], delta = a[5], nx = type(a[6]) == "number" and a[6] or nil, ny = type(a[7]) == "number" and a[7] or nil})
+                end
+            end
         end
-        table.sort(events, function(x, y) return x.t < y.t end)
     end
+    table.sort(operations, function(a, b) return a.t < b.t end)
 
+    local maxOpT = 0
+    for _, op in ipairs(operations) do maxOpT = math.max(maxOpT, op.t or 0) end
+    local recType = obj.ty
+    if recType ~= "operation" and recType ~= "movement" then
+        recType = (#frames >= 2) and ((#operations > 0) and "combined" or "movement") or "operation"
+    end
     return {
+        type = recType,
         name = type(obj.n) == "string" and obj.n or "Rekaman",
         frames = frames,
-        events = events,
-        duration = frames[#frames].t
+        operations = operations,
+        duration = (#frames >= 2) and math.max(frames[#frames].t, maxOpT) or maxOpT
     }
 end
 
@@ -2570,7 +2406,7 @@ saveNow = function()
     if not canWrite then return false end
 
     local mapData = {
-        version = 1,
+        version = 3,
         recCounter = recCounter,
         waypoints = {},
         recordings = {}
@@ -2591,10 +2427,7 @@ saveNow = function()
         speed = replaySpeed,
         routeLoop = loopEnabled,
         replayLoop = replayLoop,
-        nearest = (startMode == "nearest"),
-        recActions = actionsRecordEnabled,
-        replayActions = actionsReplayEnabled,
-        stopOnFail = stopOnActionFail
+        nearest = (startMode == "nearest")
     }
     for _, def in ipairs(features) do
         settings.hotkeys[def.id] = def.key and def.key.Name or ""
@@ -2715,9 +2548,6 @@ local function loadSettings()
     if type(data.routeLoop) == "boolean" then loopEnabled = data.routeLoop end
     if type(data.replayLoop) == "boolean" then replayLoop = data.replayLoop end
     if type(data.nearest) == "boolean" then startMode = data.nearest and "nearest" or "start" end
-    if type(data.recActions) == "boolean" then actionsRecordEnabled = data.recActions end
-    if type(data.replayActions) == "boolean" then actionsReplayEnabled = data.replayActions end
-    if type(data.stopOnFail) == "boolean" then stopOnActionFail = data.stopOnFail end
 
     local sp = tonumber(data.speed)
     if sp and sp == sp then
@@ -2837,7 +2667,7 @@ addFeature({
     id = "loadNow", name = "Load From File", page = "rec", kind = "action", rowOrder = 111,
     key = nil,
     run = function()
-        if routeRunning or recording or playing then
+        if routeRunning or recording or playing or operationRecording or operationPlaying then
             toast("Hentikan rute/rekaman/replay dulu", T.warn)
             return
         end
@@ -3117,9 +2947,6 @@ elseif loadedA == "corrupt" or loadedA == "read" then
 end
 
 updateStorageStatus()
-actionsStatus.Text = "Aksi: E = ProximityPrompt (jarak & durasi tahan dihormati)\nKlik UI: "
-    .. (clickMethod or "tidak tersedia di executor ini")
-actionsStatus.TextColor3 = clickMethod and T.ok or T.warn
 showTab("wp")
 updateAllRows()
 refresh()
