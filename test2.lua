@@ -4,12 +4,13 @@
 -- Tab Waypoint : simpan / rename / favorite / delete / teleport (tombol atau klik 2x), delay per waypoint
 -- Tab Route    : auto route antar waypoint (delay per waypoint, loop)
 -- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame)
+-- Tab Operation: rekam dan replay interaksi kursor UI, klik mouse, dan keyboard (session-only)
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
--- Tab Settings : minimize, teleport ke waypoint terpilih, animasi UI, reset hotkey
+-- Tab Settings : pengaturan hotkey terpusat, minimize, teleport, animasi UI
 -- PENYIMPANAN  : session-only. Semua waypoint, rekaman, hotkey, dan pin direset saat execute baru.
 --
--- HOTKEY KUSTOM: klik kotak hotkey di baris fitur, lalu tekan tombol baru.
---   Esc = batal, Backspace = kosongkan.
+-- HOTKEY KUSTOM: atur seluruh hotkey dari halaman Settings.
+--   Esc = batal, Backspace = kosongkan saat mengatur hotkey di Settings.
 -- Default: B = minimize, N = auto route, R = record, P = replay.
 
 local Players = game:GetService("Players")
@@ -95,8 +96,30 @@ local replayLoop = false
 local startMode = "start"     -- "start" | "nearest"
 local replaySpeed = 1
 
+-- Operation Recorder (input UI game; tidak merekam GUI ArchHub sendiri)
+local operationRecords = {}
+local operationSelected = nil
+local operationCounter = 0
+local operationRecording = false
+local operationPaused = false
+local operationPlaying = false
+local operationLoop = false
+local operationSpeed = 1
+local operationEvents = nil
+local operationStart = 0
+local operationLastMove = nil
+local operationPauseStarted = nil
+local operationToken = 0
+local operationRuntimeEnv = (type(getgenv) == "function" and getgenv()) or _G
+operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN = (operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN or 0) + 1
+local operationRuntimeId = operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN
+local operationCaptureConnections = {}
+local features -- forward declaration: input-capture callbacks refer to the feature registry
+local operationVirtualInput = nil
+pcall(function() operationVirtualInput = game:GetService("VirtualInputManager") end)
+
 -- forward declaration
-local toast, updateAllRows, showTab, refresh, refreshRec, rebuildPinned
+local toast, updateAllRows, showTab, refresh, refreshRec, rebuildPinned, refreshHotkeyRows
 
 ---------------------------------------------------------------------
 -- HELPER UI
@@ -461,6 +484,7 @@ pages.rec = make("Frame", pageHost, {
 })
 pages.pinned = newScroll(pageHost)
 pages.settings = newScroll(pageHost)
+pages.operation = newScroll(pageHost)
 pages.search = newScroll(pageHost)
 
 ---------------------------------------------------------------------
@@ -1479,6 +1503,389 @@ recDeleteBtn.MouseButton1Click:Connect(function()
 end)
 
 ---------------------------------------------------------------------
+-- OPERATION RECORDER: UI + INPUT CAPTURE + PLAYBACK
+---------------------------------------------------------------------
+local opStatus = noteLabel(pages.operation, "Status: IDLE", 1, T.ok, 20)
+local opTimer = noteLabel(pages.operation, "00:00.00 · 0 actions", 2, T.text, 30)
+noteLabel(pages.operation, "Merekam kursor UI game, klik kiri/kanan, dan tombol keyboard. GUI ArchHub dan kolom teks dikecualikan.", 3, T.muted, 42)
+
+local opControlRow = make("Frame", pages.operation, {
+    Size = UDim2.new(1, -6, 0, 34), LayoutOrder = 4,
+    BackgroundTransparency = 1
+})
+make("UIListLayout", opControlRow, {
+    FillDirection = Enum.FillDirection.Horizontal,
+    Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder
+})
+local function operationButton(text, order, color, textColor)
+    local b = make("TextButton", opControlRow, {
+        Size = UDim2.new(0.25, -4, 1, 0), LayoutOrder = order,
+        BackgroundColor3 = color, Text = text, TextColor3 = textColor or T.text,
+        Font = Enum.Font.GothamBold, TextSize = 10, AutoButtonColor = true
+    })
+    corner(b, 7)
+    return b
+end
+local opRecordBtn = operationButton("● REC", 1, T.danger)
+local opPauseBtn = operationButton("Ⅱ PAUSE", 2, T.panel2)
+local opStopBtn = operationButton("■ STOP", 3, T.panel)
+local opPlayBtn = operationButton("▶ PLAY", 4, T.running)
+
+local opSettingsRow = make("Frame", pages.operation, {
+    Size = UDim2.new(1, -6, 0, 38), LayoutOrder = 5,
+    BackgroundColor3 = T.panel
+})
+corner(opSettingsRow, 8)
+stroke(opSettingsRow, T.line, 1, 0)
+make("TextLabel", opSettingsRow, {
+    Size = UDim2.new(0.42, 0, 1, 0), Position = UDim2.fromOffset(10, 0),
+    BackgroundTransparency = 1, Text = "Speed / Loop",
+    TextColor3 = T.text, TextSize = 12, Font = Enum.Font.Gotham,
+    TextXAlignment = Enum.TextXAlignment.Left
+})
+local opSpeedBox = make("TextBox", opSettingsRow, {
+    Size = UDim2.fromOffset(56, 24), AnchorPoint = Vector2.new(1, 0.5),
+    Position = UDim2.new(0.67, 0, 0.5, 0), BackgroundColor3 = T.panel2,
+    Text = "1x", TextColor3 = T.text, ClearTextOnFocus = false,
+    Font = Enum.Font.Code, TextSize = 12
+})
+corner(opSpeedBox, 6)
+stroke(opSpeedBox, T.line, 1, 0)
+local opLoopBtn = make("TextButton", opSettingsRow, {
+    Size = UDim2.fromOffset(64, 24), AnchorPoint = Vector2.new(1, 0.5),
+    Position = UDim2.new(1, -8, 0.5, 0), BackgroundColor3 = T.off,
+    Text = "LOOP OFF", TextColor3 = T.muted, Font = Enum.Font.Code,
+    TextSize = 10, AutoButtonColor = true
+})
+corner(opLoopBtn, 6)
+
+local opInfo = noteLabel(pages.operation, "Belum ada operation tersimpan.", 6, T.muted, 22)
+sectionTitle(pages.operation, "SAVED OPERATIONS", 7)
+local opList = make("ScrollingFrame", pages.operation, {
+    Size = UDim2.new(1, -6, 0, 150), LayoutOrder = 8,
+    BackgroundColor3 = T.panel, BorderSizePixel = 0,
+    ScrollBarThickness = 3, ScrollBarImageColor3 = T.accent,
+    CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y
+})
+corner(opList, 8)
+stroke(opList, T.line, 1, 0)
+make("UIListLayout", opList, {
+    Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder
+})
+make("UIPadding", opList, {
+    PaddingTop = UDim.new(0, 5), PaddingLeft = UDim.new(0, 5),
+    PaddingRight = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5)
+})
+
+local function operationStatus(text, color)
+    opStatus.Text = "Status: " .. text
+    opStatus.TextColor3 = color or T.muted
+end
+
+local function operationRefreshList()
+    for _, child in ipairs(opList:GetChildren()) do
+        if child:IsA("TextButton") then child:Destroy() end
+    end
+    for i, rec in ipairs(operationRecords) do
+        local b = make("TextButton", opList, {
+            Size = UDim2.new(1, -4, 0, 28), LayoutOrder = i,
+            BackgroundColor3 = operationSelected == i and T.selected or T.panel2,
+            Text = string.format("%s  ·  %s  ·  %d events", rec.name, fmtDuration(rec.duration), #rec.events),
+            TextColor3 = T.text, TextXAlignment = Enum.TextXAlignment.Left,
+            Font = Enum.Font.Gotham, TextSize = 11, AutoButtonColor = true
+        })
+        corner(b, 6)
+        make("UIPadding", b, {PaddingLeft = UDim.new(0, 8)})
+        b.MouseButton1Click:Connect(function()
+            operationSelected = i
+            opInfo.Text = "Selected: " .. rec.name
+            operationRefreshList()
+        end)
+    end
+    if #operationRecords == 0 then
+        opInfo.Text = "Belum ada operation tersimpan."
+    end
+end
+
+local function isOverArchHub(x, y)
+    local ok, objects = pcall(function() return playerGui:GetGuiObjectsAtPosition(x, y) end)
+    if not ok or type(objects) ~= "table" then return false end
+    for _, obj in ipairs(objects) do
+        if obj == gui or obj:IsDescendantOf(gui) then return true end
+    end
+    return false
+end
+
+local function operationAddEvent(event)
+    if not operationRecording or operationPaused or not operationEvents then return end
+    event.t = math.max(0, os.clock() - operationStart)
+    table.insert(operationEvents, event)
+    opTimer.Text = string.format("%s · %d actions", fmtDuration(event.t), #operationEvents)
+end
+
+local function operationMousePosition()
+    local p = UIS:GetMouseLocation()
+    local cam = workspace.CurrentCamera
+    local size = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    return math.clamp(p.X / math.max(size.X, 1), 0, 1), math.clamp(p.Y / math.max(size.Y, 1), 0, 1), p.X, p.Y
+end
+
+local function operationStartRecording()
+    if operationRecording or operationPlaying then return end
+    operationEvents = {}
+    operationStart = os.clock()
+    operationLastMove = nil
+    operationPauseStarted = nil
+    operationPaused = false
+    operationRecording = true
+    operationStatus("RECORDING", T.danger)
+    opTimer.Text = "00:00.00 · 0 actions"
+    toast("Operation Recorder mulai merekam", T.danger)
+end
+
+local function operationStopRecording()
+    if not operationRecording then return end
+    operationRecording = false
+    operationPaused = false
+    operationPauseStarted = nil
+    local events = operationEvents or {}
+    operationEvents = nil
+    if #events > 0 then
+        operationCounter += 1
+        local duration = events[#events].t
+        table.insert(operationRecords, {
+            name = string.format("Operation_%03d", operationCounter),
+            duration = duration, events = events
+        })
+        operationSelected = #operationRecords
+        opInfo.Text = string.format("Saved for this session: Operation_%03d · %s · %d events", operationCounter, fmtDuration(duration), #events)
+        operationRefreshList()
+        toast("Operation disimpan untuk sesi ini", T.ok)
+    else
+        opInfo.Text = "Tidak ada input yang terekam."
+    end
+    operationStatus("IDLE", T.ok)
+end
+
+local function operationSetPaused(value)
+    if not operationRecording and not operationPlaying then return end
+    if value and not operationPaused then
+        operationPauseStarted = os.clock()
+    elseif not value and operationPaused and operationRecording and operationPauseStarted then
+        -- Hilangkan durasi pause dari timeline agar jeda manual tidak ikut diputar ulang.
+        operationStart += os.clock() - operationPauseStarted
+        operationPauseStarted = nil
+    else
+        operationPauseStarted = nil
+    end
+    operationPaused = value
+    operationStatus(operationPaused and "PAUSED" or (operationRecording and "RECORDING" or "PLAYING"), operationPaused and T.warn or T.accent)
+end
+
+local function operationReleaseInputs(vim, heldKeys, heldMouse)
+    if not vim then return end
+    for keyName in pairs(heldKeys) do
+        pcall(function() vim:SendKeyEvent(false, Enum.KeyCode[keyName], false, game) end)
+    end
+    for button, position in pairs(heldMouse) do
+        local x, y = position.x, position.y
+        pcall(function() vim:SendMouseButtonEvent(x, y, button, false, game, 0) end)
+    end
+end
+
+local function operationSendEvent(vim, event, heldKeys, heldMouse)
+    local cam = workspace.CurrentCamera
+    local size = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    local x, y = event.x and event.x * size.X or 0, event.y and event.y * size.Y or 0
+    if event.kind == "move" then
+        if isOverArchHub(x, y) then return end
+        vim:SendMouseMoveEvent(x, y, game)
+    elseif event.kind == "mouse" then
+        if isOverArchHub(x, y) then return end
+        local button = event.button == "right" and 1 or 0
+        vim:SendMouseMoveEvent(x, y, game)
+        vim:SendMouseButtonEvent(x, y, button, event.down, game, 0)
+        if event.down then heldMouse[button] = {x = x, y = y} else heldMouse[button] = nil end
+    elseif event.kind == "key" then
+        if UIS:GetFocusedTextBox() then return end
+        local keyCode = Enum.KeyCode[event.key]
+        if not keyCode then return end
+        vim:SendKeyEvent(event.down, keyCode, false, game)
+        if event.down then heldKeys[event.key] = true else heldKeys[event.key] = nil end
+    end
+end
+
+local function operationStopPlayback(message)
+    if not operationPlaying then return end
+    operationPlaying = false
+    operationPaused = false
+    operationToken += 1
+    operationStatus(message or "IDLE", T.ok)
+end
+
+local function operationStartPlayback()
+    if operationRecording or operationPlaying then return end
+    local rec = operationSelected and operationRecords[operationSelected]
+    if not rec then
+        toast("Pilih operation terlebih dahulu", T.warn)
+        return
+    end
+    local vim = operationVirtualInput
+    if not vim then
+        pcall(function() vim = game:GetService("VirtualInputManager") end)
+    end
+    if not vim then
+        toast("VirtualInputManager tidak tersedia; playback tidak didukung", T.danger)
+        return
+    end
+    local okMethods = pcall(function()
+        assert(type(vim.SendMouseMoveEvent) == "function")
+        assert(type(vim.SendMouseButtonEvent) == "function")
+        assert(type(vim.SendKeyEvent) == "function")
+    end)
+    if not okMethods then
+        toast("API playback input tidak tersedia di executor ini", T.danger)
+        return
+    end
+
+    operationPlaying = true
+    operationPaused = false
+    operationToken += 1
+    local token = operationToken
+    local heldKeys, heldMouse = {}, {}
+    operationStatus("PLAYING", T.accent)
+    toast("Operation playback dimulai", T.ok)
+
+    task.spawn(function()
+        local previousTime = 0
+        repeat
+            for _, event in ipairs(rec.events) do
+                if not operationPlaying or operationToken ~= token or operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN ~= operationRuntimeId then break end
+                local waitLeft = math.max(0, (event.t - previousTime) / operationSpeed)
+                while waitLeft > 0 and operationPlaying and operationToken == token and operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN == operationRuntimeId do
+                    local dt = RunService.Heartbeat:Wait()
+                    if not operationPaused then waitLeft -= dt end
+                end
+                while operationPaused and operationPlaying and operationToken == token and operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN == operationRuntimeId do
+                    RunService.Heartbeat:Wait()
+                end
+                if not operationPlaying or operationToken ~= token then break end
+                local okSend, err = pcall(operationSendEvent, vim, event, heldKeys, heldMouse)
+                opTimer.Text = string.format("%s · %d actions", fmtDuration(event.t), #rec.events)
+                if not okSend then
+                    operationStopPlayback("Playback error")
+                    toast("Playback gagal: " .. tostring(err), T.danger)
+                    break
+                end
+                previousTime = event.t
+            end
+            if operationLoop and operationPlaying and operationToken == token then
+                previousTime = 0
+            else
+                break
+            end
+        until not operationPlaying or operationToken ~= token or operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN ~= operationRuntimeId
+        operationReleaseInputs(vim, heldKeys, heldMouse)
+        if operationPlaying and operationToken == token then
+            operationStopPlayback("Playback selesai")
+            toast("Operation playback selesai", T.ok)
+        end
+    end)
+end
+
+-- Capture pointer/click/keyboard events only while the player interacts with game UI.
+table.insert(connections, UIS.InputChanged:Connect(function(input)
+    if not operationRecording or operationPaused then return end
+    if input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
+    local nx, ny, px, py = operationMousePosition()
+    if isOverArchHub(px, py) then return end
+    local now = os.clock()
+    local last = operationLastMove
+    if not last or now - last.time >= 0.025 or math.abs(px - last.x) + math.abs(py - last.y) >= 3 then
+        operationLastMove = {time = now, x = px, y = py}
+        operationAddEvent({kind = "move", x = nx, y = ny})
+    end
+end))
+
+table.insert(connections, UIS.InputBegan:Connect(function(input)
+    if not operationRecording or operationPaused then return end
+    if UIS:GetFocusedTextBox() then return end
+    local nx, ny, px, py = operationMousePosition()
+    if isOverArchHub(px, py) then return end
+    local kind = input.UserInputType
+    if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.MouseButton2 then
+        operationAddEvent({kind = "mouse", button = kind == Enum.UserInputType.MouseButton2 and "right" or "left", down = true, x = nx, y = ny})
+    elseif kind == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
+        for _, def in ipairs(features) do
+            if def.key == input.KeyCode then return end
+        end
+        operationAddEvent({kind = "key", key = input.KeyCode.Name, down = true})
+    end
+end))
+
+table.insert(connections, UIS.InputEnded:Connect(function(input)
+    if not operationRecording or operationPaused then return end
+    if UIS:GetFocusedTextBox() then return end
+    local nx, ny, px, py = operationMousePosition()
+    if isOverArchHub(px, py) then return end
+    local kind = input.UserInputType
+    if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.MouseButton2 then
+        operationAddEvent({kind = "mouse", button = kind == Enum.UserInputType.MouseButton2 and "right" or "left", down = false, x = nx, y = ny})
+    elseif kind == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
+        for _, def in ipairs(features) do
+            if def.key == input.KeyCode then return end
+        end
+        operationAddEvent({kind = "key", key = input.KeyCode.Name, down = false})
+    end
+end))
+
+opRecordBtn.MouseButton1Click:Connect(operationStartRecording)
+opPauseBtn.MouseButton1Click:Connect(function()
+    if not operationRecording and not operationPlaying then return end
+    operationSetPaused(not operationPaused)
+end)
+opStopBtn.MouseButton1Click:Connect(function()
+    if operationRecording then operationStopRecording() end
+    if operationPlaying then operationStopPlayback("Playback dihentikan") end
+end)
+opPlayBtn.MouseButton1Click:Connect(operationStartPlayback)
+opLoopBtn.MouseButton1Click:Connect(function()
+    operationLoop = not operationLoop
+    opLoopBtn.Text = operationLoop and "LOOP ON" or "LOOP OFF"
+    opLoopBtn.BackgroundColor3 = operationLoop and T.running or T.off
+    opLoopBtn.TextColor3 = operationLoop and T.ok or T.muted
+end)
+opSpeedBox.FocusLost:Connect(function()
+    local value = tonumber((opSpeedBox.Text:gsub("[xX%s]", "")))
+    if value and value > 0 then
+        operationSpeed = math.clamp(value, 0.25, 4)
+    end
+    opSpeedBox.Text = string.format("%gx", operationSpeed)
+end)
+
+local opRenameBtn = styledButton(pages.operation, "RENAME SELECTED", T.panel2, T.text, 30, 9)
+local opDeleteBtn = styledButton(pages.operation, "DELETE SELECTED", T.panel, T.danger, 30, 10)
+stroke(opDeleteBtn, T.danger, 1, 0.5)
+opRenameBtn.MouseButton1Click:Connect(function()
+    local rec = operationSelected and operationRecords[operationSelected]
+    if not rec then toast("Pilih operation dulu", T.warn) return end
+    promptRename(pages.operation, rec.name, function(name)
+        if name ~= "" then rec.name = name end
+        operationRefreshList()
+    end)
+end)
+opDeleteBtn.MouseButton1Click:Connect(function()
+    if operationPlaying then operationStopPlayback("Playback dihentikan") end
+    if not operationSelected or not operationRecords[operationSelected] then
+        toast("Pilih operation dulu", T.warn) return
+    end
+    table.remove(operationRecords, operationSelected)
+    operationSelected = nil
+    operationRefreshList()
+    toast("Operation dihapus dari sesi", T.muted)
+end)
+
+---------------------------------------------------------------------
 -- WINDOW CONTROLS: MINIMIZE / MAXIMIZE / CLOSE
 ---------------------------------------------------------------------
 local function applyMode(newMode)
@@ -1540,6 +1947,9 @@ closeBtn.MouseButton1Click:Connect(function()
     routeToken += 1
     stopRecording("Selesai (sesi ini)")
     stopPlayback("")
+    if operationRecording then operationStopRecording() end
+    if operationPlaying then operationStopPlayback("Playback dihentikan") end
+    operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN = operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN + 1
     for _, c in ipairs(connections) do
         c:Disconnect()
     end
@@ -1549,7 +1959,7 @@ end)
 ---------------------------------------------------------------------
 -- FITUR + HOTKEY KUSTOM
 ---------------------------------------------------------------------
-local features = {}
+features = {}
 local featureById = {}
 local listening = nil            -- {def = ...} saat menunggu tombol hotkey baru
 local rowUpdaters = {}
@@ -1614,6 +2024,29 @@ addFeature({
     run = function() startMode = (startMode == "start") and "nearest" or "start" end
 })
 
+-- Operation Recorder hotkeys (opsional; default tanpa hotkey)
+addFeature({
+    id = "operationRecord", name = "Operation Record", page = "operationHotkey", kind = "action",
+    key = nil, run = operationStartRecording
+})
+addFeature({
+    id = "operationPlayback", name = "Operation Playback", page = "operationHotkey", kind = "action",
+    key = nil, run = operationStartPlayback
+})
+addFeature({
+    id = "operationPause", name = "Operation Pause/Resume", page = "operationHotkey", kind = "action",
+    key = nil, run = function()
+        if operationRecording or operationPlaying then operationSetPaused(not operationPaused) end
+    end
+})
+addFeature({
+    id = "operationStop", name = "Operation Stop", page = "operationHotkey", kind = "action",
+    key = nil, run = function()
+        if operationRecording then operationStopRecording() end
+        if operationPlaying then operationStopPlayback("Playback dihentikan") end
+    end
+})
+
 -- Settings
 addFeature({
     id = "minimize", name = "Minimize Window", page = "settings", kind = "action",
@@ -1652,6 +2085,7 @@ local function keyOwner(keyCode, exceptDef)
 end
 
 updateAllRows = function()
+    if refreshHotkeyRows then refreshHotkeyRows() end
     for i = #rowUpdaters, 1, -1 do
         local r = rowUpdaters[i]
         if not r.frame.Parent then
@@ -1662,7 +2096,7 @@ updateAllRows = function()
     end
 end
 
--- baris fitur: [nama] [pin] [hotkey] [switch / RUN]
+-- baris fitur: [nama] [pin] [switch / RUN]; hotkey dikelola terpusat di Settings
 local function buildFeatureRow(parent, def, layoutOrder)
     local row = make("Frame", parent, {
         Size = UDim2.new(1, -6, 0, 40),
@@ -1673,7 +2107,7 @@ local function buildFeatureRow(parent, def, layoutOrder)
     stroke(row, T.line, 1, 0)
 
     make("TextLabel", row, {
-        Size = UDim2.new(1, -168, 1, 0),
+        Size = UDim2.new(1, -92, 1, 0),
         Position = UDim2.fromOffset(14, 0),
         BackgroundTransparency = 1,
         Text = def.name,
@@ -1718,25 +2152,11 @@ local function buildFeatureRow(parent, def, layoutOrder)
         corner(runBtn, 6)
     end
 
-    local keyBox = make("TextButton", row, {
-        Size = UDim2.fromOffset(56, 24),
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -58, 0.5, 0),
-        BackgroundColor3 = T.panel2,
-        Text = "—",
-        TextColor3 = T.text,
-        Font = Enum.Font.Code,
-        TextSize = 10,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        AutoButtonColor = true
-    })
-    corner(keyBox, 6)
-    stroke(keyBox, T.line, 1, 0)
 
     local pin = make("TextButton", row, {
         Size = UDim2.fromOffset(24, 24),
         AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -120, 0.5, 0),
+        Position = UDim2.new(1, -58, 0.5, 0),
         BackgroundTransparency = 1,
         Text = "☆",
         TextColor3 = T.muted,
@@ -1745,14 +2165,6 @@ local function buildFeatureRow(parent, def, layoutOrder)
     })
 
     local function update()
-        if listening and listening.def == def then
-            keyBox.Text = "..."
-            keyBox.TextColor3 = T.accent
-        else
-            keyBox.Text = def.key and def.key.Name or "—"
-            keyBox.TextColor3 = def.key and T.text or T.muted
-        end
-
         pin.Text = def.pinned and "★" or "☆"
         pin.TextColor3 = def.pinned and T.accent or T.muted
 
@@ -1773,14 +2185,6 @@ local function buildFeatureRow(parent, def, layoutOrder)
     else
         runBtn.MouseButton1Click:Connect(trigger)
     end
-
-    keyBox.MouseButton1Click:Connect(function()
-        local tb = UIS:GetFocusedTextBox()
-        if tb then tb:ReleaseFocus() end
-        listening = {def = def}
-        toast("Tekan tombol baru untuk \"" .. def.name .. "\"  (Esc batal, Backspace kosongkan)", T.accent)
-        updateAllRows()
-    end)
 
     pin.MouseButton1Click:Connect(function()
         def.pinned = not def.pinned
@@ -1821,7 +2225,9 @@ end
 -- isi baris fitur ke tiap halaman
 local holders = {route = pages.route, rec = recRight, settings = pages.settings}
 for _, def in ipairs(features) do
-    buildFeatureRow(holders[def.page], def, def.rowOrder or def.order)
+    if holders[def.page] then
+        buildFeatureRow(holders[def.page], def, def.rowOrder or def.order)
+    end
 end
 
 -- halaman settings: tombol & catatan tambahan
@@ -1839,7 +2245,53 @@ resetBtn.MouseButton1Click:Connect(function()
     updateAllRows()
 end)
 
-noteLabel(pages.settings, "Session-only: waypoint, rekaman, pin, dan hotkey kembali ke default setiap kali script di-execute ulang. Atur hotkey dari halaman Settings.", 101, T.muted, 56)
+sectionTitle(pages.settings, "HOTKEY CONFIGURATION", 102)
+local hotkeyRows = {}
+refreshHotkeyRows = function()
+    for _, updater in ipairs(hotkeyRows) do updater() end
+end
+for i, def in ipairs(features) do
+    local row = make("Frame", pages.settings, {
+        Size = UDim2.new(1, -6, 0, 34), LayoutOrder = 102 + i,
+        BackgroundColor3 = T.panel
+    })
+    corner(row, 7)
+    stroke(row, T.line, 1, 0)
+    make("TextLabel", row, {
+        Size = UDim2.new(1, -94, 1, 0), Position = UDim2.fromOffset(10, 0),
+        BackgroundTransparency = 1, Text = def.name, TextColor3 = T.text,
+        TextSize = 11, Font = Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    })
+    local keyButton = make("TextButton", row, {
+        Size = UDim2.fromOffset(72, 24), AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -6, 0.5, 0), BackgroundColor3 = T.panel2,
+        Text = "—", TextColor3 = T.text, Font = Enum.Font.Code,
+        TextSize = 10, AutoButtonColor = true
+    })
+    corner(keyButton, 6)
+    stroke(keyButton, T.line, 1, 0)
+    local function updateKey()
+        if listening and listening.def == def then
+            keyButton.Text = "PRESS KEY"
+            keyButton.TextColor3 = T.accent
+        else
+            keyButton.Text = def.key and def.key.Name or "—"
+            keyButton.TextColor3 = def.key and T.text or T.muted
+        end
+    end
+    keyButton.MouseButton1Click:Connect(function()
+        local focused = UIS:GetFocusedTextBox()
+        if focused then focused:ReleaseFocus() end
+        listening = {def = def}
+        toast("Tekan tombol untuk " .. def.name .. " · Esc batal · Backspace kosong", T.accent)
+        refreshHotkeyRows()
+    end)
+    table.insert(hotkeyRows, updateKey)
+    updateKey()
+end
+
+noteLabel(pages.settings, "Session-only: waypoint, rekaman, pin, dan hotkey kembali ke default setiap kali script di-execute ulang. Semua hotkey diatur dari sini.", 999, T.muted, 42)
 
 ---------------------------------------------------------------------
 -- TAB SIDEBAR + PENCARIAN FITUR
@@ -1906,8 +2358,9 @@ end
 makeTab("wp", "Waypoint", 1)
 makeTab("route", "Route", 2)
 makeTab("rec", "Record", 3)
-makeTab("pinned", "Pinned", 4)
-makeTab("settings", "Settings", 5)
+makeTab("operation", "Operation", 4)
+makeTab("pinned", "Pinned", 5)
+makeTab("settings", "Settings", 6)
 
 showTab = function(name)
     for id, page in pairs(pages) do
@@ -1979,6 +2432,7 @@ local function handleListen(input)
     end
 
     updateAllRows()
+    if refreshHotkeyRows then refreshHotkeyRows() end
     return true
 end
 
@@ -2032,10 +2486,11 @@ end))
 ---------------------------------------------------------------------
 -- INIT
 ---------------------------------------------------------------------
-local initMsg = "ArchHub siap · Session-only · B minimize · N route · R record · P replay"
+local initMsg = "ArchHub siap · Session-only · hotkey di Settings · Operation Recorder tersedia"
 local initColor = T.accent
 showTab("wp")
 updateAllRows()
 refresh()
 refreshRec()
+operationRefreshList()
 toast(initMsg, initColor)
