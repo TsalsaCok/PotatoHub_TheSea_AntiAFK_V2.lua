@@ -2675,7 +2675,7 @@ for i, def in ipairs(features) do
     updateKey()
 end
 
-noteLabel(pages.settings, "Waypoint, pin, dan hotkey bersifat session-only. Rekaman Record dan Operation tersimpan permanen di file executor (jika readfile/writefile tersedia). Semua hotkey diatur dari sini.", 999, T.muted, 48)
+noteLabel(pages.settings, "Pin dan hotkey bersifat session-only. Waypoint tersimpan per game. Rekaman Record dan Operation tersimpan permanen di file executor (jika readfile/writefile tersedia). Semua hotkey diatur dari sini.", 999, T.muted, 48)
 
 ---------------------------------------------------------------------
 -- TAB SIDEBAR + PENCARIAN FITUR
@@ -2866,6 +2866,79 @@ table.insert(connections, UIS.InputEnded:Connect(function(input)
         dragging = false
     end
 end))
+
+---------------------------------------------------------------------
+-- PERSISTENT WAYPOINT STORAGE
+-- Satu file per game (PlaceId), jadi waypoint antar game tidak tercampur.
+---------------------------------------------------------------------
+do
+    local HttpService = game:GetService("HttpService")
+    local FILE = "ArchHub_waypoints_" .. tostring(game.PlaceId) .. ".json"
+    local unpackValues = table.unpack or unpack
+
+    local function encode()
+        local data = {}
+        for i, wp in ipairs(waypoints) do
+            data[i] = {
+                name = wp.name,
+                cf = {wp.cframe:GetComponents()},
+                favorite = wp.favorite == true,
+                delay = wp.delay
+            }
+        end
+        return HttpService:JSONEncode(data)
+    end
+
+    local function load()
+        local readOk, raw = pcall(readfile, FILE)
+        if not readOk or type(raw) ~= "string" or raw == "" then
+            return true -- belum ada file
+        end
+
+        local ok = pcall(function()
+            for _, saved in ipairs(HttpService:JSONDecode(raw)) do
+                table.insert(waypoints, {
+                    name = tostring(saved.name),
+                    cframe = CFrame.new(unpackValues(saved.cf)),
+                    favorite = saved.favorite == true,
+                    delay = math.clamp(tonumber(saved.delay) or DEFAULT_DELAY, MIN_DELAY, MAX_DELAY)
+                })
+            end
+        end)
+        return ok
+    end
+
+    if type(readfile) ~= "function" or type(writefile) ~= "function" then
+        task.defer(toast, "Executor tanpa readfile/writefile; waypoint tidak disimpan", T.warn)
+    elseif not load() then
+        -- jangan timpa file yang gagal dibaca
+        task.defer(toast, "File waypoint rusak; penyimpanan dimatikan: " .. FILE, T.danger)
+    else
+        local lastSaved = encode()
+        local warned = false
+
+        local function saveIfChanged()
+            local ok, current = pcall(encode)
+            if not ok or current == lastSaved then return end
+            if pcall(writefile, FILE, current) then
+                lastSaved = current
+                warned = false
+            elseif not warned then
+                warned = true
+                toast("Gagal menyimpan waypoint", T.warn)
+            end
+        end
+
+        -- cek perubahan tiap 1 detik: tambah, hapus, rename, favorite, delay
+        task.spawn(function()
+            while gui.Parent do
+                saveIfChanged()
+                task.wait(1)
+            end
+            saveIfChanged() -- simpan terakhir saat GUI ditutup
+        end)
+    end
+end
 
 ---------------------------------------------------------------------
 -- INIT
