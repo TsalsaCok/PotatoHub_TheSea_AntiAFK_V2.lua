@@ -25,22 +25,22 @@ local player = Players.LocalPlayer
 -- TEMA (Cyber Blueprint)
 ---------------------------------------------------------------------
 local T = {
-    bg         = Color3.fromHex("#0B1220"),
-    bg2        = Color3.fromHex("#0E1A30"),
-    panel      = Color3.fromHex("#111B2E"),
-    panel2     = Color3.fromHex("#16233B"),
-    line       = Color3.fromHex("#1E3350"),
-    accent     = Color3.fromHex("#1FB6FF"),
-    accentDeep = Color3.fromHex("#1478D4"),
-    text       = Color3.fromHex("#E6F1FF"),
-    muted      = Color3.fromHex("#8FA6C4"),
-    dark       = Color3.fromHex("#06101F"),
-    danger     = Color3.fromHex("#FF5C6C"),
-    ok         = Color3.fromHex("#3DDC97"),
-    warn       = Color3.fromHex("#F5B94A"),
-    off        = Color3.fromHex("#22304A"),
-    selected   = Color3.fromHex("#1B4468"),
-    running    = Color3.fromHex("#12483A"),
+    bg         = Color3.fromRGB(11, 18, 32),
+    bg2        = Color3.fromRGB(14, 26, 48),
+    panel      = Color3.fromRGB(17, 27, 46),
+    panel2     = Color3.fromRGB(22, 35, 59),
+    line       = Color3.fromRGB(30, 51, 80),
+    accent     = Color3.fromRGB(31, 182, 255),
+    accentDeep = Color3.fromRGB(20, 120, 212),
+    text       = Color3.fromRGB(230, 241, 255),
+    muted      = Color3.fromRGB(143, 166, 196),
+    dark       = Color3.fromRGB(6, 16, 31),
+    danger     = Color3.fromRGB(255, 92, 108),
+    ok         = Color3.fromRGB(61, 220, 151),
+    warn       = Color3.fromRGB(245, 185, 74),
+    off        = Color3.fromRGB(34, 48, 74),
+    selected   = Color3.fromRGB(27, 68, 104),
+    running    = Color3.fromRGB(18, 72, 58),
 }
 
 ---------------------------------------------------------------------
