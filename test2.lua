@@ -1,14 +1,14 @@
 -- ARCHHUB  ·  Cyber Blueprint
 -- LOCAL ONLY. Session-only; no server manipulation.
 --
--- Tab Waypoint : persistent save / rename / favorite / delete / reorder drag-drop / teleport
+-- Tab Waypoint : simpan / rename / favorite / delete / teleport (tombol atau klik 2x), delay per waypoint
 -- Tab Route    : auto route antar waypoint (delay per waypoint, loop)
 -- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame)
 -- Tab Operation: rekam dan replay interaksi kursor UI, klik mouse, dan keyboard (session-only)
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
 -- Tab Settings : pengaturan hotkey terpusat, minimize, teleport, animasi UI, Anti AFK
--- PENYIMPANAN  : Waypoint + Record + Operation disimpan ke file executor (jika didukung).
---                 Waypoint juga disimpan otomatis; hotkey dan pin tetap session-only.
+-- PENYIMPANAN  : rekaman Record + Operation disimpan ke file executor (jika didukung).
+--                 Waypoint, hotkey, dan pin tetap session-only.
 --
 -- HOTKEY KUSTOM: atur seluruh hotkey dari halaman Settings.
 --   Esc = batal, Backspace = kosongkan saat mengatur hotkey di Settings.
@@ -63,8 +63,6 @@ local HEADER_H = 46
 ---------------------------------------------------------------------
 local waypoints = {}
 local selected = nil
-local waypointDrag = nil
-local waypointRenderedRows = {}
 local lastClickIndex, lastClickTime = nil, 0
 
 local mode = "normal" -- "normal" | "max" | "min"
@@ -730,135 +728,6 @@ local function setInfo(text)
 end
 
 ---------------------------------------------------------------------
--- PERSISTENT WAYPOINT STORAGE
--- File terpisah agar data Record/Operation yang sudah ada tetap aman.
----------------------------------------------------------------------
-local WaypointStorage = {}
-do
-    local HttpService = game:GetService("HttpService")
-    local folderFile = "ArchHub/waypoints_v1.json"
-    local flatFile = "ArchHub_waypoints_v1.json"
-    local storageFile = flatFile
-    local unpackValues = table.unpack or unpack
-
-    local function available()
-        return type(readfile) == "function" and type(writefile) == "function"
-    end
-
-    local function exists(path)
-        if type(isfile) == "function" then
-            local ok, result = pcall(isfile, path)
-            if ok and result == true then return true end
-        end
-        local readOk, contents = pcall(readfile, path)
-        return readOk and type(contents) == "string"
-    end
-
-    local function choosePath()
-        if type(makefolder) == "function" then
-            local ok = pcall(function()
-                local hasFolder = false
-                if type(isfolder) == "function" then
-                    local checkOk, result = pcall(isfolder, "ArchHub")
-                    hasFolder = checkOk and result == true
-                end
-                if not hasFolder then makefolder("ArchHub") end
-                storageFile = folderFile
-            end)
-            if not ok then storageFile = flatFile end
-        end
-        return storageFile
-    end
-
-    function WaypointStorage.save()
-        if not available() then return false end
-        local payload = {version=1, waypoints={}}
-        for i, wp in ipairs(waypoints) do
-            if type(wp) == "table" and typeof(wp.cframe) == "CFrame" then
-                payload.waypoints[i] = {
-                    name=tostring(wp.name or ("Waypoint " .. i)),
-                    cframe={wp.cframe:GetComponents()},
-                    favorite=wp.favorite == true,
-                    delay=math.max(MIN_DELAY, math.min(MAX_DELAY, tonumber(wp.delay) or DEFAULT_DELAY))
-                }
-            end
-        end
-        local ok, encoded = pcall(function() return HttpService:JSONEncode(payload) end)
-        if not ok then return false end
-        local path = choosePath()
-        -- Executor tertentu mengembalikan nil saat writefile berhasil.
-        -- Gagal hanya jika pcall error atau hasilnya false secara eksplisit.
-        local callOk, writeResult = pcall(writefile, path, encoded)
-        local writeOk = callOk and writeResult ~= false
-
-        if not writeOk and path == folderFile then
-            storageFile = flatFile
-            local fallbackCallOk, fallbackResult = pcall(writefile, flatFile, encoded)
-            writeOk = fallbackCallOk and fallbackResult ~= false
-        end
-
-        return writeOk
-    end
-
-    function WaypointStorage.load()
-        if not available() then return 0 end
-        local path = exists(folderFile) and folderFile or flatFile
-        if not exists(path) then return 0 end
-        storageFile = path
-        local readOk, raw = pcall(readfile, path)
-        if not readOk or type(raw) ~= "string" then return 0 end
-        local decodeOk, payload = pcall(function() return HttpService:JSONDecode(raw) end)
-        if not decodeOk or type(payload) ~= "table" or payload.version ~= 1 or type(payload.waypoints) ~= "table" then
-            return 0
-        end
-        local restored = {}
-        for _, saved in ipairs(payload.waypoints) do
-            if type(saved) == "table" and type(saved.cframe) == "table" and #saved.cframe == 12 then
-                local ok, cf = pcall(function() return CFrame.new(unpackValues(saved.cframe)) end)
-                if ok then
-                    table.insert(restored, {
-                        name=tostring(saved.name or ("Waypoint " .. (#restored + 1))),
-                        cframe=cf,
-                        favorite=saved.favorite == true,
-                        delay=math.max(MIN_DELAY, math.min(MAX_DELAY, tonumber(saved.delay) or DEFAULT_DELAY))
-                    })
-                end
-            end
-        end
-        waypoints = restored
-        selected = #waypoints > 0 and 1 or nil
-        return #waypoints
-    end
-end
-
----------------------------------------------------------------------
--- WAYPOINT AUTO-SAVE (DEBOUNCE)
--- Perubahan yang berdekatan digabung menjadi satu penulisan file.
----------------------------------------------------------------------
-local waypointSaveToken = 0
-local WAYPOINT_SAVE_DELAY = 1
-
-local function scheduleWaypointSave()
-    waypointSaveToken += 1
-    local token = waypointSaveToken
-
-    task.delay(WAYPOINT_SAVE_DELAY, function()
-        -- Abaikan callback lama jika ada perubahan waypoint yang lebih baru.
-        if token ~= waypointSaveToken then
-            return
-        end
-
-        local callOk, saveResult = pcall(function()
-            return WaypointStorage.save()
-        end)
-
-        if not callOk or saveResult ~= true then
-            warn("[ArchHub] Waypoint auto-save gagal:", saveResult)
-        end
-    end)
-end
-
----------------------------------------------------------------------
 -- PAGE ROUTE: UI (baris fitur ditambahkan nanti)
 ---------------------------------------------------------------------
 sectionTitle(pages.route, "AUTO ROUTE", 0)
@@ -1188,7 +1057,6 @@ local function syncDelayBox()
 end
 
 refresh = function()
-    waypointRenderedRows = {}
     for _, child in ipairs(list:GetChildren()) do
         if child:IsA("TextButton") then
             child:Destroy()
@@ -1204,6 +1072,12 @@ refresh = function()
         end
     end
 
+    table.sort(filtered, function(a, b)
+        if a.data.favorite ~= b.data.favorite then
+            return a.data.favorite
+        end
+        return a.index < b.index
+    end)
 
     for order, item in ipairs(filtered) do
         local wp = item.data
@@ -1228,13 +1102,7 @@ refresh = function()
             AutoButtonColor = false
         })
         corner(btn, 6)
-        waypointRenderedRows[btn] = index
         make("UIPadding", btn, {PaddingLeft = UDim.new(0, 8)})
-        btn.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                waypointDrag = {source=index, startY=input.Position.Y, currentY=input.Position.Y, moved=false}
-            end
-        end)
         if selected == index then
             stroke(btn, T.accent, 1, 0.3)
         end
@@ -1262,46 +1130,6 @@ refresh = function()
     syncDelayBox()
 end
 
--- Geser baris waypoint untuk mengubah urutan route; urutan ikut tersimpan.
-table.insert(connections, UIS.InputChanged:Connect(function(input)
-    if waypointDrag and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-        waypointDrag.currentY = input.Position.Y
-        if math.abs(waypointDrag.currentY - waypointDrag.startY) > 8 then
-            waypointDrag.moved = true
-        end
-    end
-end))
-table.insert(connections, UIS.InputEnded:Connect(function(input)
-    if not waypointDrag then return end
-    if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
-    local drag = waypointDrag
-    waypointDrag = nil
-    if not drag.moved or filterBox.Text ~= "" then return end
-    local source = drag.source
-    if not waypoints[source] then return end
-    local target = source
-    for _, child in ipairs(list:GetChildren()) do
-        local rowIndex = waypointRenderedRows[child]
-        if rowIndex then
-            local center = child.AbsolutePosition.Y + child.AbsoluteSize.Y / 2
-            if drag.currentY < center then
-                target = rowIndex
-                break
-            end
-            target = rowIndex
-        end
-    end
-    if target ~= source and target >= 1 and target <= #waypoints then
-        local movedWp = table.remove(waypoints, source)
-        table.insert(waypoints, target, movedWp)
-        selected = target
-        lastClickIndex, lastClickTime = nil, 0
-        scheduleWaypointSave()
-        setInfo("Urutan waypoint diperbarui: " .. movedWp.name)
-        refresh()
-    end
-end))
-
 saveBtn.MouseButton1Click:Connect(function()
     local root = getRoot()
     if not root then
@@ -1319,7 +1147,6 @@ saveBtn.MouseButton1Click:Connect(function()
 
     selected = #waypoints
     setInfo("Saved: " .. waypoints[selected].name)
-    scheduleWaypointSave()
     toast("Posisi disimpan: " .. waypoints[selected].name, T.ok)
     refresh()
 end)
@@ -1345,7 +1172,6 @@ delayBox.FocusLost:Connect(function()
     local value = parseDuration(delayBox.Text)
     if value then
         wp.delay = value
-        scheduleWaypointSave()
         setInfo(wp.name .. "\nDelay: " .. fmtDuration(value))
     else
         setInfo("Delay tidak valid (contoh: 5, 30s, 2m, 1m30s)")
@@ -1363,7 +1189,6 @@ renameBtn.MouseButton1Click:Connect(function()
     promptRename(pages.wp, wp.name, function(text)
         if text ~= "" then
             wp.name = text
-            scheduleWaypointSave()
             setInfo("Selected: " .. wp.name .. "\nDelay: " .. fmtDuration(wp.delay))
         end
         refresh()
@@ -1373,14 +1198,12 @@ end)
 favBtn.MouseButton1Click:Connect(function()
     if not selected or not waypoints[selected] then return end
     waypoints[selected].favorite = not waypoints[selected].favorite
-    scheduleWaypointSave()
     refresh()
 end)
 
 deleteBtn.MouseButton1Click:Connect(function()
     if not selected or not waypoints[selected] then return end
     table.remove(waypoints, selected)
-    scheduleWaypointSave()
     selected = nil
     lastClickIndex = nil
     setInfo("Selected: none")
@@ -2852,7 +2675,7 @@ for i, def in ipairs(features) do
     updateKey()
 end
 
-noteLabel(pages.settings, "Waypoint, Record, dan Operation tersimpan otomatis di file executor (jika readfile/writefile tersedia). Pin dan hotkey tetap session-only. Semua hotkey diatur dari sini.", 999, T.muted, 48)
+noteLabel(pages.settings, "Waypoint, pin, dan hotkey bersifat session-only. Rekaman Record dan Operation tersimpan permanen di file executor (jika readfile/writefile tersedia). Semua hotkey diatur dari sini.", 999, T.muted, 48)
 
 ---------------------------------------------------------------------
 -- TAB SIDEBAR + PENCARIAN FITUR
@@ -3047,8 +2870,7 @@ end))
 ---------------------------------------------------------------------
 -- INIT
 ---------------------------------------------------------------------
-local loadedWaypointCount = WaypointStorage.load()
-local initMsg = string.format("ArchHub siap · %d waypoint dimuat · hotkey di Settings", loadedWaypointCount)
+local initMsg = "ArchHub siap · Rekaman persistent storage · hotkey di Settings"
 local initColor = T.accent
 showTab("wp")
 updateAllRows()
