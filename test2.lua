@@ -980,170 +980,159 @@ end)
 
 
 ---------------------------------------------------------------------
--- PERSISTENT WAYPOINT STORAGE
--- File lokal executor, dipisahkan per PlaceId agar waypoint tiap map
--- tidak bercampur. Tidak mengirim data ke server.
+-- PENYIMPANAN WAYPOINT (pola auto-save dari script referensi)
 ---------------------------------------------------------------------
-local WaypointStorage = {}
-do
-    local HttpService = game:GetService("HttpService")
-    local FOLDER = "ArchHub"
-    local canWrite = type(writefile) == "function" and type(readfile) == "function"
+local HttpService = game:GetService("HttpService")
+local FOLDER = "ArchHub"
+local canWrite = type(writefile) == "function" and type(readfile) == "function"
 
-    -- Mengikuti pola penyimpanan pada script referensi:
-    -- folder ArchHub bila tersedia, fallback ke file datar bila tidak.
-    local useFolder = false
-    if canWrite and type(makefolder) == "function" then
-        local okFolder = pcall(function()
-            if type(isfolder) ~= "function" or not isfolder(FOLDER) then
-                makefolder(FOLDER)
-            end
-        end)
-        useFolder = okFolder
-        if okFolder and type(isfolder) == "function" then
-            local okCheck, exists = pcall(isfolder, FOLDER)
-            useFolder = okCheck and exists == true
+local useFolder = false
+if canWrite and type(makefolder) == "function" then
+    local okF = pcall(function()
+        if type(isfolder) ~= "function" or not isfolder(FOLDER) then
+            makefolder(FOLDER)
+        end
+    end)
+    useFolder = okF
+    if okF and type(isfolder) == "function" then
+        local okI, exists = pcall(isfolder, FOLDER)
+        useFolder = okI and exists == true
+    end
+end
+
+local pathPrefix = useFolder and (FOLDER .. "/") or "ArchHub_"
+local mapFile = pathPrefix .. "map_" .. tostring(game.PlaceId) .. ".json"
+
+local function fileExists(path)
+    if type(isfile) == "function" then
+        local ok, res = pcall(isfile, path)
+        return ok and res == true
+    end
+    return pcall(readfile, path)
+end
+
+local function rnd(n, decimals)
+    local m = 10 ^ decimals
+    return math.floor(n * m + 0.5) / m
+end
+
+local function jsonDecode(text)
+    local ok, res = pcall(function()
+        return HttpService:JSONDecode(text)
+    end)
+    if ok then return res end
+    return nil
+end
+
+-- Format waypoint mengikuti referensi: {n, c, f, d}.
+local function encodeWaypoint(wp)
+    local p = wp.cframe.Position
+    local rx, ry, rz = wp.cframe:ToOrientation()
+    return {
+        n = wp.name,
+        c = {rnd(p.X, 2), rnd(p.Y, 2), rnd(p.Z, 2),
+             rnd(rx, 3), rnd(ry, 3), rnd(rz, 3)},
+        f = wp.favorite,
+        d = wp.delay
+    }
+end
+
+local function allNumbers(a, count)
+    if type(a) ~= "table" then return false end
+    for i = 1, count do
+        local v = a[i]
+        if type(v) ~= "number" or v ~= v then return false end
+    end
+    return true
+end
+
+local function decodeWaypoint(obj)
+    if type(obj) ~= "table" or not allNumbers(obj.c, 6) then return nil end
+    return {
+        name = type(obj.n) == "string" and obj.n or "Waypoint",
+        cframe = CFrame.new(obj.c[1], obj.c[2], obj.c[3])
+            * CFrame.fromOrientation(obj.c[4], obj.c[5], obj.c[6]),
+        favorite = obj.f == true,
+        delay = math.clamp(tonumber(obj.d) or DEFAULT_DELAY, MIN_DELAY, MAX_DELAY)
+    }
+end
+
+local backedUp = false
+local function backupOnce()
+    if backedUp then return end
+    backedUp = true
+    pcall(function()
+        if fileExists(mapFile) then
+            writefile(mapFile .. ".bak", readfile(mapFile))
+        end
+    end)
+end
+
+local saveWarned = false
+local saveToken = 0
+
+local function saveNow()
+    if not canWrite then return false end
+
+    local mapData = {
+        version = 1,
+        waypoints = {}
+    }
+    for i, wp in ipairs(waypoints) do
+        mapData.waypoints[i] = encodeWaypoint(wp)
+    end
+
+    backupOnce()
+    local ok, err = pcall(function()
+        writefile(mapFile, HttpService:JSONEncode(mapData))
+    end)
+
+    if not ok then
+        if not saveWarned then
+            saveWarned = true
+            toast("Gagal menyimpan waypoint: " .. tostring(err), T.danger)
+        end
+        return false
+    end
+    return true
+end
+
+-- Auto-save: debounce 1 detik, sama dengan script referensi.
+local function scheduleSave()
+    if not canWrite then return end
+    saveToken += 1
+    local token = saveToken
+    task.delay(1, function()
+        if token == saveToken then
+            saveNow()
+        end
+    end)
+end
+
+local function loadWaypoints()
+    if not canWrite then return false, "nofs" end
+    if not fileExists(mapFile) then return false, "none" end
+
+    local okR, raw = pcall(readfile, mapFile)
+    if not okR or type(raw) ~= "string" or raw == "" then
+        return false, "read"
+    end
+
+    local data = jsonDecode(raw)
+    if type(data) ~= "table" then return false, "corrupt" end
+
+    local newWaypoints = {}
+    if type(data.waypoints) == "table" then
+        for _, obj in ipairs(data.waypoints) do
+            local wp = decodeWaypoint(obj)
+            if wp then table.insert(newWaypoints, wp) end
         end
     end
 
-    local pathPrefix = useFolder and (FOLDER .. "/") or "ArchHub_"
-    local mapFile = pathPrefix .. "map_" .. tostring(game.PlaceId) .. ".json"
-    local saveToken = 0
-    local backedUp = false
-    local saveWarned = false
-
-    local function fileExists(path)
-        if type(isfile) == "function" then
-            local ok, result = pcall(isfile, path)
-            if ok and result == true then return true end
-        end
-        return pcall(readfile, path)
-    end
-
-    local function roundNumber(value, decimals)
-        local factor = 10 ^ decimals
-        return math.floor(value * factor + 0.5) / factor
-    end
-
-    local function encodeWaypoint(wp)
-        local position = wp.cframe.Position
-        local rx, ry, rz = wp.cframe:ToOrientation()
-        return {
-            n = tostring(wp.name or "Waypoint"),
-            c = {
-                roundNumber(position.X, 2), roundNumber(position.Y, 2), roundNumber(position.Z, 2),
-                roundNumber(rx, 3), roundNumber(ry, 3), roundNumber(rz, 3)
-            },
-            f = wp.favorite == true,
-            d = tonumber(wp.delay) or DEFAULT_DELAY
-        }
-    end
-
-    local function validNumbers(values, count)
-        if type(values) ~= "table" then return false end
-        for i = 1, count do
-            local value = tonumber(values[i])
-            if not value or value ~= value or value == math.huge or value == -math.huge then
-                return false
-            end
-        end
-        return true
-    end
-
-    local function decodeWaypoint(data)
-        if type(data) ~= "table" or not validNumbers(data.c, 6) then return nil end
-        local ok, cf = pcall(function()
-            return CFrame.new(tonumber(data.c[1]), tonumber(data.c[2]), tonumber(data.c[3]))
-                * CFrame.fromOrientation(tonumber(data.c[4]), tonumber(data.c[5]), tonumber(data.c[6]))
-        end)
-        if not ok then return nil end
-
-        local delay = tonumber(data.d) or DEFAULT_DELAY
-        if delay ~= delay or delay == math.huge or delay == -math.huge then delay = DEFAULT_DELAY end
-        return {
-            name = type(data.n) == "string" and data.n or "Waypoint",
-            cframe = cf,
-            favorite = data.f == true,
-            delay = math.clamp(delay, MIN_DELAY, MAX_DELAY)
-        }
-    end
-
-    local function backupOnce()
-        if backedUp then return end
-        backedUp = true
-        pcall(function()
-            if fileExists(mapFile) then
-                writefile(mapFile .. ".bak", readfile(mapFile))
-            end
-        end)
-    end
-
-    function WaypointStorage.save()
-        if not canWrite then return false, "nofs" end
-        local mapData = {version = 1, waypoints = {}}
-        for i, wp in ipairs(waypoints) do
-            mapData.waypoints[i] = encodeWaypoint(wp)
-        end
-
-        local okEncode, encoded = pcall(function()
-            return HttpService:JSONEncode(mapData)
-        end)
-        if not okEncode then return false, "encode" end
-
-        backupOnce()
-        local okWrite, writeError = pcall(function()
-            writefile(mapFile, encoded)
-        end)
-        if not okWrite then
-            if not saveWarned then
-                saveWarned = true
-                warn("[ArchHub] Gagal menyimpan waypoint: " .. tostring(writeError))
-            end
-            return false, tostring(writeError)
-        end
-        return true, mapFile
-    end
-
-    -- Sama seperti referensi: debounce 1 detik, lalu simpan sekali.
-    function WaypointStorage.scheduleSave()
-        if not canWrite then return end
-        saveToken += 1
-        local token = saveToken
-        task.delay(1, function()
-            if token == saveToken then
-                WaypointStorage.save()
-            end
-        end)
-    end
-
-    function WaypointStorage.load()
-        if not canWrite then return false, "nofs" end
-        if not fileExists(mapFile) then return false, "none" end
-
-        local okRead, raw = pcall(readfile, mapFile)
-        if not okRead or type(raw) ~= "string" or raw == "" then return false, "read" end
-        local okDecode, data = pcall(function()
-            return HttpService:JSONDecode(raw)
-        end)
-        if not okDecode or type(data) ~= "table" or data.version ~= 1
-            or type(data.waypoints) ~= "table" then
-            return false, "corrupt"
-        end
-
-        local loaded = {}
-        for _, saved in ipairs(data.waypoints) do
-            local wp = decodeWaypoint(saved)
-            if wp then table.insert(loaded, wp) end
-        end
-        waypoints = loaded
-        selected = nil
-        lastClickIndex = nil
-        return true, #loaded
-    end
-
-    function WaypointStorage.getPath()
-        return mapFile
-    end
+    waypoints = newWaypoints
+    selected = nil
+    lastClickIndex = nil
+    return true, #newWaypoints
 end
 
 ---------------------------------------------------------------------
@@ -1322,7 +1311,7 @@ saveBtn.MouseButton1Click:Connect(function()
     setInfo("Saved: " .. waypoints[selected].name)
     toast("Posisi disimpan: " .. waypoints[selected].name, T.ok)
     refresh()
-    WaypointStorage.scheduleSave()
+    scheduleSave()
 end)
 
 filterBox:GetPropertyChangedSignal("Text"):Connect(function() refresh() end)
@@ -1347,7 +1336,7 @@ delayBox.FocusLost:Connect(function()
     if value then
         wp.delay = value
         setInfo(wp.name .. "\nDelay: " .. fmtDuration(value))
-        WaypointStorage.scheduleSave()
+        scheduleSave()
     else
         setInfo("Delay tidak valid (contoh: 5, 30s, 2m, 1m30s)")
     end
@@ -1365,7 +1354,7 @@ renameBtn.MouseButton1Click:Connect(function()
         if text ~= "" then
             wp.name = text
             setInfo("Selected: " .. wp.name .. "\nDelay: " .. fmtDuration(wp.delay))
-            WaypointStorage.scheduleSave()
+            scheduleSave()
         end
         refresh()
     end)
@@ -1375,7 +1364,7 @@ favBtn.MouseButton1Click:Connect(function()
     if not selected or not waypoints[selected] then return end
     waypoints[selected].favorite = not waypoints[selected].favorite
     refresh()
-    WaypointStorage.scheduleSave()
+    scheduleSave()
 end)
 
 deleteBtn.MouseButton1Click:Connect(function()
@@ -1385,7 +1374,7 @@ deleteBtn.MouseButton1Click:Connect(function()
     lastClickIndex = nil
     setInfo("Selected: none")
     refresh()
-    WaypointStorage.scheduleSave()
+    scheduleSave()
 end)
 
 ---------------------------------------------------------------------
@@ -2476,7 +2465,7 @@ closeBtn.MouseButton1Click:Connect(function()
     stopPlayback("")
     if operationRecording then operationStopRecording() end
     if operationPlaying then operationStopPlayback("Playback dihentikan") end
-    WaypointStorage.save()
+    saveNow()
     operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN = operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN + 1
     for _, c in ipairs(connections) do
         c:Disconnect()
@@ -3052,7 +3041,7 @@ end))
 local initMsg = "ArchHub siap · Rekaman persistent storage · hotkey di Settings"
 local initColor = T.accent
 showTab("wp")
-local waypointLoaded, waypointCount = WaypointStorage.load()
+local waypointLoaded, waypointCount = loadWaypoints()
 if waypointLoaded then
     setInfo(string.format("Dimuat: %d waypoint dari file map ini", waypointCount))
 elseif waypointCount then
