@@ -309,11 +309,11 @@ make("UIGradient", main, {
     Rotation = 90
 })
 
--- Floating emblem: ikon ArchHub bergaya cyber, menggantikan header saat minimize.
+-- ArchHub insignia: emblem lingkaran dengan simpul waypoint dan jalur koneksi.
 local miniIcon = make("TextButton", gui, {
     Name = "ArchHubMiniIcon",
-    Size = UDim2.fromOffset(62, 62),
-    Position = UDim2.new(0.5, -31, 0, 14),
+    Size = UDim2.fromOffset(64, 64),
+    Position = UDim2.new(0.5, -32, 0, 0),
     BackgroundColor3 = T.dark,
     BackgroundTransparency = 0,
     Text = "",
@@ -323,68 +323,109 @@ local miniIcon = make("TextButton", gui, {
     ClipsDescendants = false
 })
 corner(miniIcon, 1)
-stroke(miniIcon, T.accent, 2, 0.04)
+stroke(miniIcon, T.accent, 2, 0.02)
 make("UIGradient", miniIcon, {
     Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromHex("#173B5C")),
-        ColorSequenceKeypoint.new(0.55, Color3.fromHex("#0D2038")),
-        ColorSequenceKeypoint.new(1, Color3.fromHex("#080F1D"))
+        ColorSequenceKeypoint.new(0, Color3.fromHex("#1A4264")),
+        ColorSequenceKeypoint.new(0.52, Color3.fromHex("#0D2038")),
+        ColorSequenceKeypoint.new(1, Color3.fromHex("#050C18"))
     }),
     Rotation = 135
 })
 
--- Cincin dalam memberi kedalaman tanpa membuat ikon terlalu ramai.
 do
-local miniInner = make("Frame", miniIcon, {
-    Name = "InnerRing",
-    Size = UDim2.fromOffset(48, 48),
-    Position = UDim2.fromOffset(7, 7),
-    BackgroundColor3 = T.bg2,
-    BorderSizePixel = 0,
-    ZIndex = 101
-})
-corner(miniInner, 1)
-stroke(miniInner, Color3.fromHex("#28658B"), 1, 0.28)
-make("UIGradient", miniInner, {
-    Color = ColorSequence.new(Color3.fromHex("#142D49"), Color3.fromHex("#091525")),
-    Rotation = 45
-})
+    -- Bezel konsentris agar siluet lingkaran tetap tegas di ukuran kecil.
+    local bezel = make("Frame", miniIcon, {
+        Name = "Bezel",
+        Size = UDim2.fromOffset(54, 54),
+        Position = UDim2.fromOffset(5, 5),
+        BackgroundColor3 = Color3.fromHex("#102943"),
+        BorderSizePixel = 0,
+        ZIndex = 101
+    })
+    corner(bezel, 1)
+    stroke(bezel, Color3.fromHex("#347DA6"), 1, 0.18)
 
--- Huruf A dibuat sebagai monogram, dengan aksen garis neon.
-make("TextLabel", miniIcon, {
-    Name = "Monogram",
-    BackgroundTransparency = 1,
-    Size = UDim2.fromOffset(42, 42),
-    Position = UDim2.fromOffset(10, 8),
-    Text = "A",
-    TextColor3 = T.text,
-    TextSize = 29,
-    Font = Enum.Font.GothamBlack,
-    ZIndex = 102
-})
-local miniAccent = make("Frame", miniIcon, {
-    Name = "NeonAccent",
-    Size = UDim2.fromOffset(17, 3),
-    Position = UDim2.fromOffset(22, 43),
-    BackgroundColor3 = T.accent,
-    BorderSizePixel = 0,
-    ZIndex = 103
-})
-corner(miniAccent, 1)
-make("UIGradient", miniAccent, {
-    Color = ColorSequence.new(Color3.fromHex("#67E3FF"), T.accentDeep),
-    Rotation = 0
-})
-local miniStatus = make("Frame", miniIcon, {
-    Name = "StatusLight",
-    Size = UDim2.fromOffset(8, 8),
-    Position = UDim2.fromOffset(45, 8),
-    BackgroundColor3 = T.ok,
-    BorderSizePixel = 0,
-    ZIndex = 104
-})
-corner(miniStatus, 1)
-stroke(miniStatus, T.dark, 1, 0)
+    local core = make("Frame", miniIcon, {
+        Name = "Core",
+        Size = UDim2.fromOffset(44, 44),
+        Position = UDim2.fromOffset(10, 10),
+        BackgroundColor3 = Color3.fromHex("#09182A"),
+        BorderSizePixel = 0,
+        ZIndex = 102
+    })
+    corner(core, 1)
+    stroke(core, Color3.fromHex("#1C5278"), 1, 0.12)
+
+    -- Simbol hub: tiga waypoint mengitari pusat, dihubungkan jalur bercahaya.
+    local routeA = make("Frame", miniIcon, {
+        Name = "RouteSegmentA",
+        Size = UDim2.fromOffset(15, 2),
+        Position = UDim2.fromOffset(19, 21),
+        Rotation = -34,
+        BackgroundColor3 = Color3.fromHex("#49CFFF"),
+        BorderSizePixel = 0,
+        ZIndex = 103
+    })
+    corner(routeA, 1)
+    local routeB = make("Frame", miniIcon, {
+        Name = "RouteSegmentB",
+        Size = UDim2.fromOffset(15, 2),
+        Position = UDim2.fromOffset(29, 29),
+        Rotation = 48,
+        BackgroundColor3 = Color3.fromHex("#49CFFF"),
+        BorderSizePixel = 0,
+        ZIndex = 103
+    })
+    corner(routeB, 1)
+
+    local hub = make("Frame", miniIcon, {
+        Name = "HubNode",
+        Size = UDim2.fromOffset(17, 17),
+        Position = UDim2.fromOffset(23.5, 23.5),
+        BackgroundColor3 = Color3.fromHex("#123B5B"),
+        BorderSizePixel = 0,
+        ZIndex = 105
+    })
+    corner(hub, 1)
+    stroke(hub, Color3.fromHex("#65DFFF"), 1.5, 0)
+    make("TextLabel", hub, {
+        Name = "HubMark",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 1),
+        Text = "A",
+        TextColor3 = T.text,
+        TextSize = 12,
+        Font = Enum.Font.GothamBlack,
+        ZIndex = 106
+    })
+
+    for _, node in ipairs({
+        {x = 14, y = 13, color = Color3.fromHex("#70E5FF")},
+        {x = 43, y = 15, color = Color3.fromHex("#35BFFF")},
+        {x = 43, y = 43, color = T.ok}
+    }) do
+        local dot = make("Frame", miniIcon, {
+            Name = "WaypointNode",
+            Size = UDim2.fromOffset(7, 7),
+            Position = UDim2.fromOffset(node.x, node.y),
+            BackgroundColor3 = node.color,
+            BorderSizePixel = 0,
+            ZIndex = 107
+        })
+        corner(dot, 1)
+        stroke(dot, T.dark, 1, 0.05)
+    end
+
+    local glint = make("Frame", miniIcon, {
+        Name = "HubGlint",
+        Size = UDim2.fromOffset(12, 2),
+        Position = UDim2.fromOffset(26, 5),
+        BackgroundColor3 = Color3.fromHex("#8CEBFF"),
+        BorderSizePixel = 0,
+        ZIndex = 108
+    })
+    corner(glint, 1)
 end
 
 -- HEADER
@@ -2167,13 +2208,40 @@ local function toggleMinimize()
 end
 
 minBtn.MouseButton1Click:Connect(toggleMinimize)
--- Ikon dapat di-drag dengan mouse maupun touch. Jika hanya diklik, window dibuka.
+-- Ikon dapat di-drag dengan mouse maupun touch. Batas drag mengikuti tepi fisik layar,
+-- bukan area aman ScreenGui, sehingga bagian atas dan bawah tidak menyisakan celah.
 do
     local iconDragging = false
     local iconMoved = false
     local iconDragStart
     local iconStartPos
     local iconActiveInput
+    local guiService = game:GetService("GuiService")
+
+    local function getIconBounds()
+        local camera = workspace.CurrentCamera
+        local view = camera and camera.ViewportSize or Vector2.new(1280, 720)
+        local topLeftInset = guiService:GetGuiInset()
+        local width = miniIcon.AbsoluteSize.X
+        local height = miniIcon.AbsoluteSize.Y
+        -- ScreenGui memakai inset Roblox; offset negatif mengompensasi inset atas/kiri.
+        return -topLeftInset.X,
+            -topLeftInset.Y,
+            math.max(-topLeftInset.X, view.X - width - topLeftInset.X),
+            math.max(-topLeftInset.Y, view.Y - height - topLeftInset.Y)
+    end
+
+    -- Default benar-benar menempel pada tepi atas dan tepat di tengah layar.
+    do
+        local minX, minY = getIconBounds()
+        local camera = workspace.CurrentCamera
+        local view = camera and camera.ViewportSize or Vector2.new(1280, 720)
+        local inset = guiService:GetGuiInset()
+        miniIcon.Position = UDim2.fromOffset(
+            math.floor((view.X - miniIcon.AbsoluteSize.X) / 2 - inset.X),
+            minY
+        )
+    end
 
     miniIcon.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
@@ -2198,12 +2266,9 @@ do
             iconMoved = true
         end
         if iconMoved then
-            local cam = workspace.CurrentCamera
-            local view = cam and cam.ViewportSize or Vector2.new(1280, 720)
-            local maxX = math.max(0, view.X - miniIcon.AbsoluteSize.X)
-            local maxY = math.max(0, view.Y - miniIcon.AbsoluteSize.Y)
-            local x = math.clamp(iconStartPos.X.Offset + delta.X, 0, maxX)
-            local y = math.clamp(iconStartPos.Y.Offset + delta.Y, 0, maxY)
+            local minX, minY, maxX, maxY = getIconBounds()
+            local x = math.clamp(iconStartPos.X.Offset + delta.X, minX, maxX)
+            local y = math.clamp(iconStartPos.Y.Offset + delta.Y, minY, maxY)
             miniIcon.Position = UDim2.fromOffset(x, y)
         end
     end))
