@@ -1,18 +1,14 @@
 -- ARCHHUB  ·  Cyber Blueprint
--- LOCAL ONLY. Tidak memanipulasi server.
+-- LOCAL ONLY. Session-only; no server manipulation.
 --
 -- Tab Waypoint : simpan / rename / favorite / delete / teleport (tombol atau klik 2x), delay per waypoint
 -- Tab Route    : auto route antar waypoint (delay per waypoint, loop)
 -- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame)
--- Tab Operation: rekam dan replay interaksi kursor UI, klik mouse, dan keyboard
--- Tab Macro    : rekam gerak karakter + kursor + klik + scroll + keyboard dalam satu timeline
+-- Tab Operation: rekam dan replay interaksi kursor UI, klik mouse, dan keyboard (session-only)
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
--- Tab Settings : hotkey terpusat, minimize, teleport, animasi UI, Anti AFK, Storage
---
--- PENYIMPANAN  : permanen ke file executor (writefile/readfile), terpisah per game.
---   Waypoint, rekaman, operation, macro, hotkey, dan pin dimuat otomatis saat script di-execute lagi
---   (misalnya setelah rejoin). Kontrol Auto Save / Save Now / Load / Delete ada di Settings > STORAGE.
---   Tips: taruh script di folder autoexec executor agar langsung jalan setiap join.
+-- Tab Settings : pengaturan hotkey terpusat, minimize, teleport, animasi UI, Anti AFK
+-- PENYIMPANAN  : rekaman Record + Operation disimpan ke file executor (jika didukung).
+--                 Waypoint, hotkey, dan pin tetap session-only.
 --
 -- HOTKEY KUSTOM: atur seluruh hotkey dari halaman Settings.
 --   Esc = batal, Backspace = kosongkan saat mengatur hotkey di Settings.
@@ -22,7 +18,6 @@ local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
-local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 
@@ -82,10 +77,6 @@ if type(runtimeEnv.__ARCHHUB_CONNECTIONS) == "table" then
 end
 runtimeEnv.__ARCHHUB_CONNECTIONS = connections
 
--- ID instance untuk penyimpanan: instance lama tidak boleh menimpa file milik instance baru.
-runtimeEnv.__ARCHHUB_SAVE_ID = (runtimeEnv.__ARCHHUB_SAVE_ID or 0) + 1
-local saveInstanceId = runtimeEnv.__ARCHHUB_SAVE_ID
-
 local animEnabled = true
 
 -- rute waypoint
@@ -128,30 +119,8 @@ local features -- forward declaration: input-capture callbacks refer to the feat
 local operationVirtualInput = nil
 pcall(function() operationVirtualInput = game:GetService("VirtualInputManager") end)
 
--- Macro (gerak karakter + input UI dalam satu timeline)
-local macroRecords = {}
-local macroSelected = nil
-local macroCounter = 0
-local macroRecording = false
-local macroPlaying = false
-local macroPaused = false
-local macroLoop = false
-local macroSpeed = 1
-local macroToken = 0
-local macroStart = 0
-local macroPauseStarted = nil
-local macroFrames, macroEvents = nil, nil
-local macroLastSample, macroJumpFlag = 0, false
-local macroLastMove = nil
-local macroRecConn, macroStateConn = nil, nil
-
--- Penyimpanan (fungsi asli didefinisikan di bagian STORAGE; sebelum itu no-op)
-local autoSaveEnabled = true
-local markDirty = function() end
-local flushSave = function() end
-
 -- forward declaration
-local toast, updateAllRows, showTab, refresh, refreshRec, rebuildPinned, refreshHotkeyRows
+local toast, updateAllRows, showTab, refresh, refreshRec, rebuildPinned, refreshHotkeyRows, operationRefreshList
 
 ---------------------------------------------------------------------
 -- HELPER UI
@@ -319,9 +288,6 @@ end
 pcall(function()
     RunService:UnbindFromRenderStep("ArchHubReplay")
 end)
-pcall(function()
-    RunService:UnbindFromRenderStep("ArchHubMacro")
-end)
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "ArchHub"
@@ -365,7 +331,7 @@ make("TextLabel", header, {
     Size = UDim2.fromOffset(220, 12),
     Position = UDim2.fromOffset(17, 28),
     BackgroundTransparency = 1,
-    Text = "WAYPOINT · ROUTE · RECORD · MACRO",
+    Text = "WAYPOINT · ROUTE · RECORD",
     TextColor3 = T.muted,
     TextSize = 9,
     Font = Enum.Font.Code,
@@ -520,7 +486,6 @@ pages.rec = make("Frame", pageHost, {
 pages.pinned = newScroll(pageHost)
 pages.settings = newScroll(pageHost)
 pages.operation = newScroll(pageHost)
-pages.macro = newScroll(pageHost)
 pages.search = newScroll(pageHost)
 
 ---------------------------------------------------------------------
@@ -754,11 +719,187 @@ stroke(speedBox, T.line, 1, 0)
 local recStatusLbl = noteLabel(recRight, "Idle", 101, T.ok, 18)
 local recInfoLbl = noteLabel(recRight, "Belum ada rekaman", 102, T.muted, 30)
 
-sectionTitle(recRight, "STORAGE", 103)
-noteLabel(recRight, "Rekaman disimpan otomatis ke file executor dan dimuat lagi saat script di-execute ulang. Atur di Settings > STORAGE.", 104, T.muted, 42)
+sectionTitle(recRight, "PERSISTENT STORAGE", 103)
+noteLabel(recRight, "Rekaman otomatis disimpan ke file executor dan dimuat saat execute berikutnya. Membutuhkan readfile/writefile.", 104, T.muted, 42)
+local saveRecordingsBtn = styledButton(recRight, "SAVE RECORDINGS NOW", T.panel2, T.accent, 30, 105)
+stroke(saveRecordingsBtn, T.accent, 1, 0.35)
 
 local function setRecStatus(text) recStatusLbl.Text = text end
 local function setRecInfo(text) recInfoLbl.Text = text end
+
+---------------------------------------------------------------------
+-- PERSISTENT RECORDING STORAGE
+-- Hanya memakai file API executor; tidak mengirim data ke server.
+---------------------------------------------------------------------
+local HttpService = game:GetService("HttpService")
+local STORAGE_FOLDER = "ArchHub"
+local STORAGE_FILE = STORAGE_FOLDER .. "/recordings_v1.json"
+local unpackValues = table.unpack or unpack
+
+local function storageAvailable()
+    return type(readfile) == "function"
+        and type(writefile) == "function"
+        and type(isfile) == "function"
+end
+
+local function encodeMovementRecording(rec)
+    local frames = {}
+    for i, frame in ipairs(rec.frames or {}) do
+        local cf = {frame.cf:GetComponents()}
+        local move = frame.move or Vector3.zero
+        frames[i] = {
+            t = frame.t,
+            cf = cf,
+            move = {move.X, move.Y, move.Z},
+            jump = frame.jump == true,
+            ws = frame.ws or 16
+        }
+    end
+    return {name = rec.name, duration = rec.duration, frames = frames}
+end
+
+local function decodeMovementRecording(rec)
+    if type(rec) ~= "table" or type(rec.frames) ~= "table" then return nil end
+    local frames = {}
+    for _, frame in ipairs(rec.frames) do
+        if type(frame) ~= "table" or type(frame.cf) ~= "table"
+            or #frame.cf ~= 12 or type(frame.move) ~= "table" then
+            return nil
+        end
+        local ok, decoded = pcall(function()
+            return {
+                t = tonumber(frame.t) or 0,
+                cf = CFrame.new(unpackValues(frame.cf)),
+                move = Vector3.new(
+                    tonumber(frame.move[1]) or 0,
+                    tonumber(frame.move[2]) or 0,
+                    tonumber(frame.move[3]) or 0
+                ),
+                jump = frame.jump == true,
+                ws = tonumber(frame.ws) or 16
+            }
+        end)
+        if not ok then return nil end
+        table.insert(frames, decoded)
+    end
+    if #frames < 2 then return nil end
+    return {
+        name = tostring(rec.name or "Rekaman"),
+        duration = tonumber(rec.duration) or frames[#frames].t,
+        frames = frames
+    }
+end
+
+local function savePersistentRecordings()
+    if not storageAvailable() then
+        setRecInfo("Penyimpanan permanen tidak didukung executor ini (readfile/writefile).")
+        return false
+    end
+
+    local payload = {
+        version = 1,
+        recordings = {},
+        operations = {}
+    }
+
+    for i, rec in ipairs(recordings) do
+        payload.recordings[i] = encodeMovementRecording(rec)
+    end
+    for i, rec in ipairs(operationRecords) do
+        payload.operations[i] = {
+            name = rec.name,
+            duration = rec.duration,
+            events = rec.events or {}
+        }
+    end
+
+    local ok, encoded = pcall(function()
+        return HttpService:JSONEncode(payload)
+    end)
+    if not ok then
+        setRecInfo("Gagal mengubah rekaman menjadi JSON: " .. tostring(encoded))
+        return false
+    end
+
+    local writeOk, writeErr = pcall(function()
+        if type(makefolder) == "function" then
+            local folderExists = false
+            if type(isfolder) == "function" then
+                pcall(function() folderExists = isfolder(STORAGE_FOLDER) end)
+            end
+            if not folderExists then pcall(makefolder, STORAGE_FOLDER) end
+        end
+        writefile(STORAGE_FILE, encoded)
+    end)
+    if not writeOk then
+        setRecInfo("Gagal menyimpan file: " .. tostring(writeErr))
+        return false
+    end
+
+    setRecInfo(string.format("Tersimpan: %d rekaman + %d operation", #recordings, #operationRecords))
+    return true
+end
+
+local function loadPersistentRecordings()
+    if not storageAvailable() then
+        setRecInfo("Executor tidak mendukung file storage; rekaman hanya tersimpan selama sesi.")
+        return
+    end
+
+    local existsOk, exists = pcall(isfile, STORAGE_FILE)
+    if not existsOk or not exists then
+        setRecInfo("Belum ada file rekaman tersimpan. Rekaman baru akan disimpan otomatis.")
+        return
+    end
+
+    local readOk, raw = pcall(readfile, STORAGE_FILE)
+    if not readOk or type(raw) ~= "string" then
+        setRecInfo("File rekaman tidak bisa dibaca.")
+        return
+    end
+
+    local decodeOk, payload = pcall(function()
+        return HttpService:JSONDecode(raw)
+    end)
+    if not decodeOk or type(payload) ~= "table" or payload.version ~= 1 then
+        setRecInfo("Format file rekaman tidak valid / tidak didukung.")
+        return
+    end
+
+    recordings = {}
+    operationRecords = {}
+
+    for _, saved in ipairs(payload.recordings or {}) do
+        local rec = decodeMovementRecording(saved)
+        if rec then table.insert(recordings, rec) end
+    end
+
+    for _, saved in ipairs(payload.operations or {}) do
+        if type(saved) == "table" and type(saved.events) == "table" then
+            table.insert(operationRecords, {
+                name = tostring(saved.name or "Operation"),
+                duration = tonumber(saved.duration) or 0,
+                events = saved.events
+            })
+        end
+    end
+
+    recCounter = #recordings
+    operationCounter = #operationRecords
+    recSelected = #recordings > 0 and 1 or nil
+    operationSelected = #operationRecords > 0 and 1 or nil
+    setRecInfo(string.format("Dimuat: %d rekaman + %d operation dari file", #recordings, #operationRecords))
+    refreshRec()
+    if operationRefreshList then operationRefreshList() end
+end
+
+saveRecordingsBtn.MouseButton1Click:Connect(function()
+    if savePersistentRecordings() then
+        toast("Semua rekaman berhasil disimpan ke file", T.ok)
+    else
+        toast("Gagal menyimpan rekaman; cek dukungan executor", T.warn)
+    end
+end)
 
 ---------------------------------------------------------------------
 -- HELPER KARAKTER
@@ -936,7 +1077,6 @@ saveBtn.MouseButton1Click:Connect(function()
     setInfo("Saved: " .. waypoints[selected].name)
     toast("Posisi disimpan: " .. waypoints[selected].name, T.ok)
     refresh()
-    markDirty()
 end)
 
 filterBox:GetPropertyChangedSignal("Text"):Connect(function() refresh() end)
@@ -961,7 +1101,6 @@ delayBox.FocusLost:Connect(function()
     if value then
         wp.delay = value
         setInfo(wp.name .. "\nDelay: " .. fmtDuration(value))
-        markDirty()
     else
         setInfo("Delay tidak valid (contoh: 5, 30s, 2m, 1m30s)")
     end
@@ -979,7 +1118,6 @@ renameBtn.MouseButton1Click:Connect(function()
         if text ~= "" then
             wp.name = text
             setInfo("Selected: " .. wp.name .. "\nDelay: " .. fmtDuration(wp.delay))
-            markDirty()
         end
         refresh()
     end)
@@ -989,7 +1127,6 @@ favBtn.MouseButton1Click:Connect(function()
     if not selected or not waypoints[selected] then return end
     waypoints[selected].favorite = not waypoints[selected].favorite
     refresh()
-    markDirty()
 end)
 
 deleteBtn.MouseButton1Click:Connect(function()
@@ -999,7 +1136,6 @@ deleteBtn.MouseButton1Click:Connect(function()
     lastClickIndex = nil
     setInfo("Selected: none")
     refresh()
-    markDirty()
 end)
 
 ---------------------------------------------------------------------
@@ -1017,8 +1153,8 @@ end
 
 local function startRoute()
     if routeRunning then return end
-    if recording or playing or macroRecording or macroPlaying then
-        toast("Hentikan rekaman/replay/macro dulu", T.warn)
+    if recording or playing then
+        toast("Hentikan rekaman/replay dulu", T.warn)
         return
     end
     if #waypoints == 0 then
@@ -1203,9 +1339,9 @@ local function stopRecording(message)
         }
         table.insert(recordings, rec)
         recSelected = #recordings
-        setRecInfo((message or "Rekaman ditambahkan") .. ": " .. rec.name .. " (" .. fmtDuration(rec.duration) .. ")")
-        toast("Rekaman tersimpan: " .. rec.name, T.ok)
-        markDirty()
+        savePersistentRecordings()
+        setRecInfo((message or "Ditambahkan") .. ": " .. rec.name .. " (" .. fmtDuration(rec.duration) .. ")")
+        toast("Rekaman tersedia di sesi ini: " .. rec.name, T.ok)
     else
         setRecInfo("Rekaman terlalu pendek, dibuang")
     end
@@ -1223,10 +1359,6 @@ local function startRecording()
     end
     if routeRunning then
         toast("Hentikan rute waypoint dulu", T.warn)
-        return
-    end
-    if macroRecording or macroPlaying then
-        toast("Hentikan Macro dulu", T.warn)
         return
     end
 
@@ -1268,7 +1400,7 @@ end
 
 local function toggleRecording()
     if recording then
-        stopRecording("Selesai")
+        stopRecording("Selesai (sesi ini)")
     else
         startRecording()
     end
@@ -1319,10 +1451,6 @@ local function startPlayback()
     end
     if routeRunning then
         toast("Hentikan rute waypoint dulu", T.warn)
-        return
-    end
-    if macroRecording or macroPlaying then
-        toast("Hentikan Macro dulu", T.warn)
         return
     end
 
@@ -1532,8 +1660,8 @@ recRenameBtn.MouseButton1Click:Connect(function()
     promptRename(pages.rec, rec.name, function(text)
         if text ~= "" then
             rec.name = text
+            savePersistentRecordings()
             setRecInfo("Dipilih: " .. rec.name)
-            markDirty()
         end
         refreshRec()
     end)
@@ -1549,9 +1677,9 @@ recDeleteBtn.MouseButton1Click:Connect(function()
     end
     table.remove(recordings, recSelected)
     recSelected = nil
+    savePersistentRecordings()
     setRecInfo("Rekaman dihapus")
     refreshRec()
-    markDirty()
 end)
 
 ---------------------------------------------------------------------
@@ -1559,7 +1687,7 @@ end)
 ---------------------------------------------------------------------
 local opStatus = noteLabel(pages.operation, "Status: IDLE", 1, T.ok, 20)
 local opTimer = noteLabel(pages.operation, "00:00.00 · 0 actions", 2, T.text, 30)
-noteLabel(pages.operation, "Merekam kursor UI game, klik kiri/kanan, dan tombol keyboard. GUI ArchHub dan kolom teks dikecualikan.", 3, T.muted, 42)
+noteLabel(pages.operation, "Merekam kursor UI game, klik kiri/kanan, dan tombol keyboard. GUI ArchHub dan kolom teks dikecualikan. Data disimpan ke file executor.", 3, T.muted, 42)
 
 local opControlRow = make("Frame", pages.operation, {
     Size = UDim2.new(1, -6, 0, 34), LayoutOrder = 4,
@@ -1634,7 +1762,7 @@ local function operationStatus(text, color)
     opStatus.TextColor3 = color or T.muted
 end
 
-local function operationRefreshList()
+operationRefreshList = function()
     for _, child in ipairs(opList:GetChildren()) do
         if child:IsA("TextButton") then child:Destroy() end
     end
@@ -1658,6 +1786,9 @@ local function operationRefreshList()
         opInfo.Text = "Belum ada operation tersimpan."
     end
 end
+
+-- Muat rekaman lintas execute setelah kedua daftar recorder siap.
+loadPersistentRecordings()
 
 local function isOverArchHub(x, y)
     local ok, objects = pcall(function() return playerGui:GetGuiObjectsAtPosition(x, y) end)
@@ -1684,10 +1815,6 @@ end
 
 local function operationStartRecording()
     if operationRecording or operationPlaying then return end
-    if macroRecording or macroPlaying then
-        toast("Hentikan Macro dulu", T.warn)
-        return
-    end
     operationEvents = {}
     operationStart = os.clock()
     operationLastMove = nil
@@ -1714,10 +1841,10 @@ local function operationStopRecording()
             duration = duration, events = events
         })
         operationSelected = #operationRecords
-        opInfo.Text = string.format("Tersimpan: Operation_%03d · %s · %d events", operationCounter, fmtDuration(duration), #events)
+        savePersistentRecordings()
+        opInfo.Text = string.format("Saved permanently: Operation_%03d · %s · %d events", operationCounter, fmtDuration(duration), #events)
         operationRefreshList()
-        toast("Operation tersimpan", T.ok)
-        markDirty()
+        toast("Operation disimpan ke file", T.ok)
     else
         opInfo.Text = "Tidak ada input yang terekam."
     end
@@ -1782,10 +1909,6 @@ end
 
 local function operationStartPlayback()
     if operationRecording or operationPlaying then return end
-    if macroRecording or macroPlaying then
-        toast("Hentikan Macro dulu", T.warn)
-        return
-    end
     local rec = operationSelected and operationRecords[operationSelected]
     if not rec then
         toast("Pilih operation terlebih dahulu", T.warn)
@@ -1931,10 +2054,8 @@ opRenameBtn.MouseButton1Click:Connect(function()
     local rec = operationSelected and operationRecords[operationSelected]
     if not rec then toast("Pilih operation dulu", T.warn) return end
     promptRename(pages.operation, rec.name, function(name)
-        if name ~= "" then
-            rec.name = name
-            markDirty()
-        end
+        if name ~= "" then rec.name = name end
+        savePersistentRecordings()
         operationRefreshList()
     end)
 end)
@@ -1945,670 +2066,9 @@ opDeleteBtn.MouseButton1Click:Connect(function()
     end
     table.remove(operationRecords, operationSelected)
     operationSelected = nil
+    savePersistentRecordings()
     operationRefreshList()
-    toast("Operation dihapus", T.muted)
-    markDirty()
-end)
-
----------------------------------------------------------------------
--- MACRO: GERAK KARAKTER + INPUT UI DALAM SATU TIMELINE
--- Satu jam untuk dua jalur:
---   * jalur gerak  : posisi karakter, arah jalan, lompat (diputar hibrid seperti tab Record)
---   * jalur input  : kursor, klik kiri/kanan, scroll, keyboard (diputar lewat VirtualInputManager)
--- Tombol gerak (WASD, Spasi, panah) tidak direkam sebagai keyboard karena
--- gerak karakter sudah ditangani jalur gerak; kalau direkam dua kali hasilnya kacau.
----------------------------------------------------------------------
-local MACRO_MOVE_KEYS = {
-    W = true, A = true, S = true, D = true, Space = true,
-    Up = true, Down = true, Left = true, Right = true
-}
-
-local mcStatus = noteLabel(pages.macro, "Status: IDLE", 1, T.ok, 20)
-local mcTimer = noteLabel(pages.macro, "00:00.00 · 0 titik · 0 input", 2, T.text, 22)
-noteLabel(pages.macro, "Merekam gerak karakter + kursor, klik kiri/kanan, scroll, dan keyboard dalam satu timeline. WASD, Spasi, dan panah tidak direkam sebagai keyboard (gerak ditangani jalur gerak). Opsi Nearest Start di tab Record juga berlaku di sini.", 3, T.muted, 66)
-
-local mcControlRow = make("Frame", pages.macro, {
-    Size = UDim2.new(1, -6, 0, 34), LayoutOrder = 4,
-    BackgroundTransparency = 1
-})
-make("UIListLayout", mcControlRow, {
-    FillDirection = Enum.FillDirection.Horizontal,
-    Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder
-})
-local function macroButton(text, order, color, textColor)
-    local b = make("TextButton", mcControlRow, {
-        Size = UDim2.new(0.25, -4, 1, 0), LayoutOrder = order,
-        BackgroundColor3 = color, Text = text, TextColor3 = textColor or T.text,
-        Font = Enum.Font.GothamBold, TextSize = 10, AutoButtonColor = true
-    })
-    corner(b, 7)
-    return b
-end
-local mcRecordBtn = macroButton("● REC", 1, T.danger)
-local mcPauseBtn = macroButton("Ⅱ PAUSE", 2, T.panel2)
-local mcStopBtn = macroButton("■ STOP", 3, T.panel)
-local mcPlayBtn = macroButton("▶ PLAY", 4, T.running)
-
-local mcSettingsRow = make("Frame", pages.macro, {
-    Size = UDim2.new(1, -6, 0, 38), LayoutOrder = 5,
-    BackgroundColor3 = T.panel
-})
-corner(mcSettingsRow, 8)
-stroke(mcSettingsRow, T.line, 1, 0)
-make("TextLabel", mcSettingsRow, {
-    Size = UDim2.new(0.42, 0, 1, 0), Position = UDim2.fromOffset(10, 0),
-    BackgroundTransparency = 1, Text = "Speed / Loop",
-    TextColor3 = T.text, TextSize = 12, Font = Enum.Font.Gotham,
-    TextXAlignment = Enum.TextXAlignment.Left
-})
-local mcSpeedBox = make("TextBox", mcSettingsRow, {
-    Size = UDim2.fromOffset(56, 24), AnchorPoint = Vector2.new(1, 0.5),
-    Position = UDim2.new(0.67, 0, 0.5, 0), BackgroundColor3 = T.panel2,
-    Text = "1x", TextColor3 = T.text, ClearTextOnFocus = false,
-    Font = Enum.Font.Code, TextSize = 12
-})
-corner(mcSpeedBox, 6)
-stroke(mcSpeedBox, T.line, 1, 0)
-local mcLoopBtn = make("TextButton", mcSettingsRow, {
-    Size = UDim2.fromOffset(64, 24), AnchorPoint = Vector2.new(1, 0.5),
-    Position = UDim2.new(1, -8, 0.5, 0), BackgroundColor3 = T.off,
-    Text = "LOOP OFF", TextColor3 = T.muted, Font = Enum.Font.Code,
-    TextSize = 10, AutoButtonColor = true
-})
-corner(mcLoopBtn, 6)
-
-local mcInfo = noteLabel(pages.macro, "Belum ada macro tersimpan.", 6, T.muted, 22)
-sectionTitle(pages.macro, "SAVED MACROS", 7)
-local mcList = make("ScrollingFrame", pages.macro, {
-    Size = UDim2.new(1, -6, 0, 150), LayoutOrder = 8,
-    BackgroundColor3 = T.panel, BorderSizePixel = 0,
-    ScrollBarThickness = 3, ScrollBarImageColor3 = T.accent,
-    CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y
-})
-corner(mcList, 8)
-stroke(mcList, T.line, 1, 0)
-make("UIListLayout", mcList, {
-    Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder
-})
-make("UIPadding", mcList, {
-    PaddingTop = UDim.new(0, 5), PaddingLeft = UDim.new(0, 5),
-    PaddingRight = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5)
-})
-
-local function macroStatus(text, color)
-    mcStatus.Text = "Status: " .. text
-    mcStatus.TextColor3 = color or T.muted
-end
-
-local function macroRefreshList()
-    for _, child in ipairs(mcList:GetChildren()) do
-        if child:IsA("TextButton") then child:Destroy() end
-    end
-    for i, rec in ipairs(macroRecords) do
-        local b = make("TextButton", mcList, {
-            Size = UDim2.new(1, -4, 0, 28), LayoutOrder = i,
-            BackgroundColor3 = macroSelected == i and T.selected or T.panel2,
-            Text = string.format("%s  ·  %s  ·  %d titik  ·  %d input", rec.name, fmtDuration(rec.duration), #rec.frames, #rec.events),
-            TextColor3 = T.text, TextXAlignment = Enum.TextXAlignment.Left,
-            Font = Enum.Font.Gotham, TextSize = 11, AutoButtonColor = true,
-            TextTruncate = Enum.TextTruncate.AtEnd
-        })
-        corner(b, 6)
-        make("UIPadding", b, {PaddingLeft = UDim.new(0, 8)})
-        b.MouseButton1Click:Connect(function()
-            macroSelected = i
-            mcInfo.Text = "Selected: " .. rec.name
-            macroRefreshList()
-        end)
-    end
-    if #macroRecords == 0 then
-        mcInfo.Text = "Belum ada macro tersimpan."
-    end
-end
-
-local function macroElapsed()
-    return math.max(0, os.clock() - macroStart)
-end
-
-local function macroUpdateTimer(t)
-    mcTimer.Text = string.format("%s · %d titik · %d input", fmtDuration(t),
-        macroFrames and #macroFrames or 0, macroEvents and #macroEvents or 0)
-end
-
-local function macroSampleFrame(t)
-    local root, hum = getAliveRoot(), getHumanoid()
-    if not root or not hum or not macroFrames then return end
-    table.insert(macroFrames, {
-        t = t,
-        cf = root.CFrame,
-        move = hum.MoveDirection,
-        jump = macroJumpFlag,
-        ws = hum.WalkSpeed
-    })
-    macroJumpFlag = false
-end
-
-local function macroAddEvent(event)
-    if not macroRecording or macroPaused or not macroEvents then return end
-    event.t = macroElapsed()
-    table.insert(macroEvents, event)
-    macroUpdateTimer(event.t)
-end
-
-local macroStopRecording
-
-local function macroStartRecording()
-    if macroRecording or macroPlaying then return end
-    if recording or playing or routeRunning or operationRecording or operationPlaying then
-        toast("Hentikan rekaman/replay/rute/operation dulu", T.warn)
-        return
-    end
-    local hum = getHumanoid()
-    if not getAliveRoot() or not hum then
-        toast("Karakter tidak ditemukan", T.warn)
-        return
-    end
-
-    macroFrames, macroEvents = {}, {}
-    macroStart = os.clock()
-    macroPauseStarted = nil
-    macroPaused = false
-    macroLastSample = 0
-    macroJumpFlag = false
-    macroLastMove = nil
-    macroRecording = true
-
-    macroStateConn = hum.StateChanged:Connect(function(_, newState)
-        if newState == Enum.HumanoidStateType.Jumping then
-            macroJumpFlag = true
-        end
-    end)
-
-    macroSampleFrame(0)
-
-    macroRecConn = RunService.Heartbeat:Connect(function()
-        if not macroRecording then return end
-        if not getAliveRoot() or not getHumanoid() then
-            macroStopRecording("Karakter mati, macro disimpan")
-            return
-        end
-        if macroPaused then return end
-        local t = macroElapsed()
-        if t - macroLastSample >= SAMPLE_INTERVAL then
-            macroLastSample = t
-            macroSampleFrame(t)
-            macroUpdateTimer(t)
-        end
-    end)
-
-    macroStatus("RECORDING", T.danger)
-    macroUpdateTimer(0)
-    toast("Macro mulai merekam", T.danger)
-    updateAllRows()
-end
-
-macroStopRecording = function(message)
-    if not macroRecording then return end
-    if macroPauseStarted then
-        macroStart += os.clock() - macroPauseStarted
-        macroPauseStarted = nil
-    end
-    macroRecording = false
-    macroPaused = false
-
-    if macroRecConn then macroRecConn:Disconnect() macroRecConn = nil end
-    if macroStateConn then macroStateConn:Disconnect() macroStateConn = nil end
-
-    local t = macroElapsed()
-    if macroFrames and #macroFrames > 0 and t - macroLastSample > 0.02 then
-        macroSampleFrame(t)
-    end
-
-    local frames, events = macroFrames or {}, macroEvents or {}
-    macroFrames, macroEvents = nil, nil
-
-    local lastT = 0
-    if #frames > 0 then lastT = math.max(lastT, frames[#frames].t) end
-    if #events > 0 then lastT = math.max(lastT, events[#events].t) end
-
-    if #frames >= 2 or #events > 0 then
-        macroCounter += 1
-        local rec = {
-            name = string.format("Macro_%03d", macroCounter),
-            duration = lastT, frames = frames, events = events
-        }
-        table.insert(macroRecords, rec)
-        macroSelected = #macroRecords
-        mcInfo.Text = string.format("%s: %s · %s · %d titik · %d input",
-            message or "Tersimpan", rec.name, fmtDuration(lastT), #frames, #events)
-        macroRefreshList()
-        toast("Macro tersimpan: " .. rec.name, T.ok)
-        markDirty()
-    else
-        mcInfo.Text = "Macro terlalu pendek, dibuang"
-    end
-
-    macroStatus("IDLE", T.ok)
-    updateAllRows()
-end
-
-local function macroSetPaused(value)
-    if not macroRecording and not macroPlaying then return end
-    if value and not macroPaused then
-        macroPauseStarted = os.clock()
-    elseif not value and macroPaused and macroRecording and macroPauseStarted then
-        -- buang durasi pause dari timeline rekaman
-        macroStart += os.clock() - macroPauseStarted
-        macroPauseStarted = nil
-    else
-        macroPauseStarted = nil
-    end
-    macroPaused = value
-    macroStatus(macroPaused and "PAUSED" or (macroRecording and "RECORDING" or "PLAYING"), macroPaused and T.warn or T.accent)
-end
-
--- Tangkap input hanya saat merekam macro (GUI ArchHub dan kolom teks dikecualikan).
-table.insert(connections, UIS.InputChanged:Connect(function(input)
-    if not macroRecording or macroPaused then return end
-    local ut = input.UserInputType
-    if ut == Enum.UserInputType.MouseMovement then
-        local nx, ny, px, py = operationMousePosition()
-        if isOverArchHub(px, py) then return end
-        local now = os.clock()
-        local last = macroLastMove
-        if not last or now - last.time >= 0.025 or math.abs(px - last.x) + math.abs(py - last.y) >= 3 then
-            macroLastMove = {time = now, x = px, y = py}
-            macroAddEvent({kind = "move", x = nx, y = ny})
-        end
-    elseif ut == Enum.UserInputType.MouseWheel then
-        if input.Position.Z == 0 then return end
-        local nx, ny, px, py = operationMousePosition()
-        if isOverArchHub(px, py) then return end
-        macroAddEvent({kind = "wheel", dir = input.Position.Z > 0 and 1 or -1, x = nx, y = ny})
-    end
-end))
-
-table.insert(connections, UIS.InputBegan:Connect(function(input)
-    if not macroRecording or macroPaused then return end
-    if UIS:GetFocusedTextBox() then return end
-    local nx, ny, px, py = operationMousePosition()
-    if isOverArchHub(px, py) then return end
-    local kind = input.UserInputType
-    if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.MouseButton2 then
-        macroAddEvent({kind = "mouse", button = kind == Enum.UserInputType.MouseButton2 and "right" or "left", down = true, x = nx, y = ny})
-    elseif kind == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
-        if MACRO_MOVE_KEYS[input.KeyCode.Name] then return end
-        for _, def in ipairs(features) do
-            if def.key == input.KeyCode then return end
-        end
-        macroAddEvent({kind = "key", key = input.KeyCode.Name, down = true})
-    end
-end))
-
-table.insert(connections, UIS.InputEnded:Connect(function(input)
-    if not macroRecording or macroPaused then return end
-    if UIS:GetFocusedTextBox() then return end
-    local nx, ny, px, py = operationMousePosition()
-    if isOverArchHub(px, py) then return end
-    local kind = input.UserInputType
-    if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.MouseButton2 then
-        macroAddEvent({kind = "mouse", button = kind == Enum.UserInputType.MouseButton2 and "right" or "left", down = false, x = nx, y = ny})
-    elseif kind == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
-        if MACRO_MOVE_KEYS[input.KeyCode.Name] then return end
-        for _, def in ipairs(features) do
-            if def.key == input.KeyCode then return end
-        end
-        macroAddEvent({kind = "key", key = input.KeyCode.Name, down = false})
-    end
-end))
-
--- PLAYBACK ----------------------------------------------------------
-local MACRO_BIND = "ArchHubMacro"
-local macroBound = false
-local macroSavedHum, macroSavedWS = nil, nil
-local macroHeldKeys, macroHeldMouse = {}, {}
-local macroVim = nil
-
-local function macroUnbind()
-    if macroBound then
-        macroBound = false
-        RunService:UnbindFromRenderStep(MACRO_BIND)
-    end
-end
-
-local function macroReleaseInputs()
-    if macroVim then
-        operationReleaseInputs(macroVim, macroHeldKeys, macroHeldMouse)
-    end
-    macroHeldKeys, macroHeldMouse = {}, {}
-end
-
-local function macroSendEvent(vim, event)
-    local cam = workspace.CurrentCamera
-    local size = cam and cam.ViewportSize or Vector2.new(1280, 720)
-    local x, y = (event.x or 0) * size.X, (event.y or 0) * size.Y
-    if event.kind == "move" then
-        if isOverArchHub(x, y) then return end
-        vim:SendMouseMoveEvent(x, y, game)
-    elseif event.kind == "mouse" then
-        if isOverArchHub(x, y) then return end
-        local button = event.button == "right" and 1 or 0
-        vim:SendMouseMoveEvent(x, y, game)
-        vim:SendMouseButtonEvent(x, y, button, event.down, game, 0)
-        if event.down then macroHeldMouse[button] = {x = x, y = y} else macroHeldMouse[button] = nil end
-    elseif event.kind == "wheel" then
-        if isOverArchHub(x, y) then return end
-        vim:SendMouseMoveEvent(x, y, game)
-        -- tidak semua executor mendukung SendMouseWheelEvent; kegagalan scroll diabaikan
-        pcall(function() vim:SendMouseWheelEvent(x, y, (event.dir or 1) > 0, game) end)
-    elseif event.kind == "key" then
-        if UIS:GetFocusedTextBox() then return end
-        local keyCode = Enum.KeyCode[event.key]
-        if not keyCode then return end
-        vim:SendKeyEvent(event.down, keyCode, false, game)
-        if event.down then macroHeldKeys[event.key] = true else macroHeldKeys[event.key] = nil end
-    end
-end
-
-local function macroStopPlayback(message)
-    if not macroPlaying then return end
-    macroPlaying = false
-    macroPaused = false
-    macroPauseStarted = nil
-    macroToken += 1
-    macroUnbind()
-
-    local hum = getHumanoid()
-    if hum then
-        hum:Move(Vector3.zero, false)
-        if macroSavedHum == hum and macroSavedWS then
-            hum.WalkSpeed = macroSavedWS
-        end
-    end
-    macroSavedHum, macroSavedWS = nil, nil
-
-    macroReleaseInputs()
-    macroVim = nil
-
-    macroStatus(message or "IDLE", T.ok)
-    updateAllRows()
-end
-
-local function macroStartPlayback()
-    if macroPlaying or macroRecording then return end
-    if recording or playing or routeRunning or operationRecording or operationPlaying then
-        toast("Hentikan rekaman/replay/rute/operation dulu", T.warn)
-        return
-    end
-
-    local rec = macroSelected and macroRecords[macroSelected]
-    if not rec then
-        toast("Pilih macro terlebih dahulu", T.warn)
-        return
-    end
-
-    local frames, events = rec.frames, rec.events
-    local total, nEv = #frames, #events
-    local hasMove = total >= 2
-    local duration = rec.duration
-
-    local vim = nil
-    if nEv > 0 then
-        vim = operationVirtualInput
-        if not vim then
-            pcall(function() vim = game:GetService("VirtualInputManager") end)
-        end
-        local okMethods = vim and pcall(function()
-            assert(type(vim.SendMouseMoveEvent) == "function")
-            assert(type(vim.SendMouseButtonEvent) == "function")
-            assert(type(vim.SendKeyEvent) == "function")
-        end)
-        if not okMethods then
-            vim = nil
-            toast("Input virtual tidak tersedia; hanya gerak karakter yang diputar", T.warn)
-        end
-    end
-    if not hasMove and not vim then
-        toast("Tidak ada yang bisa diputar dari macro ini", T.warn)
-        return
-    end
-
-    macroPlaying = true
-    macroPaused = false
-    macroPauseStarted = nil
-    macroToken += 1
-    local token = macroToken
-    macroHeldKeys, macroHeldMouse = {}, {}
-    macroVim = vim
-    macroStatus("PLAYING", T.accent)
-    toast("Macro playback dimulai: " .. rec.name, T.ok)
-    updateAllRows()
-
-    local idx, evIdx, elapsed = 1, 1, 0
-    local state = "run"          -- "run" | "wait" | "gap"
-    local timer = 0
-    local firstRun = true
-
-    local function beginRun()
-        local root = getAliveRoot()
-        if not root then return false end
-
-        idx, evIdx, elapsed = 1, 1, 0
-
-        if hasMove then
-            if startMode == "nearest" and firstRun then
-                local best, bestDist = 1, math.huge
-                local p = root.Position
-                for i, f in ipairs(frames) do
-                    local d = (f.cf.Position - p).Magnitude
-                    if d < bestDist then
-                        best, bestDist = i, d
-                    end
-                end
-                idx, elapsed = best, frames[best].t
-            else
-                root.AssemblyLinearVelocity = Vector3.zero
-                root.AssemblyAngularVelocity = Vector3.zero
-                root.CFrame = frames[1].cf
-            end
-        end
-
-        -- lewati input yang waktunya sudah lewat (untuk Nearest Start)
-        while evIdx <= nEv and events[evIdx].t < elapsed do
-            evIdx += 1
-        end
-
-        firstRun = false
-        return true
-    end
-
-    if not beginRun() then
-        state = "wait"
-        timer = 0.5
-    end
-
-    local function step(dt)
-        if not macroPlaying or macroToken ~= token then return end
-
-        local root, hum = getAliveRoot(), getHumanoid()
-
-        -- karakter mati
-        if not root or not hum then
-            if macroLoop then
-                state = "wait"
-                timer = 0.5
-                mcTimer.Text = "Karakter mati, menunggu respawn..."
-            else
-                macroStopPlayback("Karakter mati, macro berhenti")
-            end
-            return
-        end
-
-        if state == "wait" then
-            timer -= dt
-            if timer <= 0 then
-                if beginRun() then
-                    state = "run"
-                else
-                    timer = 0.5
-                end
-            end
-            return
-        end
-
-        if state == "gap" then
-            hum:Move(Vector3.zero, false)
-            timer -= dt
-            mcTimer.Text = string.format("Loop: mulai lagi dalam %s", fmtDuration(math.ceil(math.max(timer, 0))))
-            if timer <= 0 then
-                if beginRun() then
-                    state = "run"
-                else
-                    state = "wait"
-                    timer = 0.5
-                end
-            end
-            return
-        end
-
-        if macroPaused then
-            hum:Move(Vector3.zero, false)
-            mcTimer.Text = string.format("⏸ Pause %s / %s", fmtDuration(elapsed), fmtDuration(duration))
-            return
-        end
-
-        if macroSavedHum ~= hum then
-            macroSavedHum = hum
-            macroSavedWS = hum.WalkSpeed
-        end
-
-        elapsed += dt * macroSpeed
-
-        -- jalur input: kirim semua event yang waktunya sudah tiba
-        while evIdx <= nEv and events[evIdx].t <= elapsed do
-            if vim then
-                local okSend, err = pcall(macroSendEvent, vim, events[evIdx])
-                if not okSend then
-                    macroStopPlayback("Playback error")
-                    toast("Macro gagal: " .. tostring(err), T.danger)
-                    return
-                end
-            end
-            evIdx += 1
-        end
-
-        -- selesai satu putaran
-        if elapsed >= duration then
-            hum:Move(Vector3.zero, false)
-            macroReleaseInputs()
-            if macroLoop then
-                state = "gap"
-                timer = LOOP_GAP
-            else
-                macroStopPlayback("Macro selesai")
-                toast("Macro playback selesai", T.ok)
-            end
-            return
-        end
-
-        -- jalur gerak
-        if hasMove then
-            local prev = idx
-            while idx < total and frames[idx + 1].t <= elapsed do
-                idx += 1
-            end
-            for k = prev + 1, idx do
-                if frames[k].jump then
-                    hum.Jump = true
-                end
-            end
-
-            if idx < total then
-                local a, b = frames[idx], frames[idx + 1]
-                local span = b.t - a.t
-                local alpha = (span > 0) and math.clamp((elapsed - a.t) / span, 0, 1) or 0
-                local targetCF = a.cf:Lerp(b.cf, alpha)
-
-                local ws = a.ws * macroSpeed
-                if hum.WalkSpeed ~= ws then
-                    hum.WalkSpeed = ws
-                end
-
-                local err = targetCF.Position - root.Position
-                if err.Magnitude > CORRECT_DIST then
-                    root.AssemblyLinearVelocity = Vector3.zero
-                    root.CFrame = targetCF
-                else
-                    local dir = a.move
-                    local flat = Vector3.new(err.X, 0, err.Z)
-                    if flat.Magnitude > 1 then
-                        dir = dir + flat * STEER_GAIN
-                    end
-                    if dir.Magnitude > 1 then
-                        dir = dir.Unit
-                    end
-                    hum:Move(dir, false)
-                end
-            else
-                hum:Move(Vector3.zero, false)
-            end
-        end
-
-        mcTimer.Text = string.format("▶ %s / %s · %gx", fmtDuration(elapsed), fmtDuration(duration), macroSpeed)
-    end
-
-    macroBound = true
-    RunService:BindToRenderStep(MACRO_BIND, Enum.RenderPriority.Input.Value + 1, step)
-end
-
-mcRecordBtn.MouseButton1Click:Connect(macroStartRecording)
-mcPauseBtn.MouseButton1Click:Connect(function()
-    if not macroRecording and not macroPlaying then return end
-    macroSetPaused(not macroPaused)
-end)
-mcStopBtn.MouseButton1Click:Connect(function()
-    if macroRecording then macroStopRecording() end
-    if macroPlaying then macroStopPlayback("Macro dihentikan") end
-end)
-mcPlayBtn.MouseButton1Click:Connect(macroStartPlayback)
-mcLoopBtn.MouseButton1Click:Connect(function()
-    macroLoop = not macroLoop
-    mcLoopBtn.Text = macroLoop and "LOOP ON" or "LOOP OFF"
-    mcLoopBtn.BackgroundColor3 = macroLoop and T.running or T.off
-    mcLoopBtn.TextColor3 = macroLoop and T.ok or T.muted
-end)
-mcSpeedBox.FocusLost:Connect(function()
-    local value = tonumber((mcSpeedBox.Text:gsub("[xX%s]", "")))
-    if value and value > 0 then
-        macroSpeed = math.clamp(value, MIN_SPEED, MAX_SPEED)
-    end
-    mcSpeedBox.Text = string.format("%gx", macroSpeed)
-end)
-
-local mcRenameBtn = styledButton(pages.macro, "RENAME SELECTED", T.panel2, T.text, 30, 9)
-local mcDeleteBtn = styledButton(pages.macro, "DELETE SELECTED", T.panel, T.danger, 30, 10)
-stroke(mcDeleteBtn, T.danger, 1, 0.5)
-mcRenameBtn.MouseButton1Click:Connect(function()
-    local rec = macroSelected and macroRecords[macroSelected]
-    if not rec then toast("Pilih macro dulu", T.warn) return end
-    promptRename(pages.macro, rec.name, function(name)
-        if name ~= "" then
-            rec.name = name
-            markDirty()
-        end
-        macroRefreshList()
-    end)
-end)
-mcDeleteBtn.MouseButton1Click:Connect(function()
-    if macroPlaying then macroStopPlayback("Macro dihentikan") end
-    if not macroSelected or not macroRecords[macroSelected] then
-        toast("Pilih macro dulu", T.warn) return
-    end
-    table.remove(macroRecords, macroSelected)
-    macroSelected = nil
-    macroRefreshList()
-    toast("Macro dihapus", T.muted)
-    markDirty()
+    toast("Operation dihapus dari penyimpanan", T.muted)
 end)
 
 ---------------------------------------------------------------------
@@ -2667,17 +2127,14 @@ maxBtn.MouseButton1Click:Connect(function()
     end
 end)
 
--- close: hentikan semuanya, simpan data, putus koneksi, hapus GUI
+-- close: hentikan semuanya, putus koneksi, hapus GUI
 closeBtn.MouseButton1Click:Connect(function()
     routeRunning = false
     routeToken += 1
-    stopRecording("Selesai")
+    stopRecording("Selesai (sesi ini)")
     stopPlayback("")
     if operationRecording then operationStopRecording() end
     if operationPlaying then operationStopPlayback("Playback dihentikan") end
-    if macroRecording then macroStopRecording("Selesai") end
-    if macroPlaying then macroStopPlayback("Macro dihentikan") end
-    flushSave()
     operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN = operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN + 1
     for _, c in ipairs(connections) do
         c:Disconnect()
@@ -2776,29 +2233,6 @@ addFeature({
     end
 })
 
--- Macro hotkeys (opsional; default tanpa hotkey)
-addFeature({
-    id = "macroRecord", name = "Macro Record", page = "macroHotkey", kind = "action",
-    key = nil, run = macroStartRecording
-})
-addFeature({
-    id = "macroPlayback", name = "Macro Playback", page = "macroHotkey", kind = "action",
-    key = nil, run = macroStartPlayback
-})
-addFeature({
-    id = "macroPause", name = "Macro Pause/Resume", page = "macroHotkey", kind = "action",
-    key = nil, run = function()
-        if macroRecording or macroPlaying then macroSetPaused(not macroPaused) end
-    end
-})
-addFeature({
-    id = "macroStop", name = "Macro Stop", page = "macroHotkey", kind = "action",
-    key = nil, run = function()
-        if macroRecording then macroStopRecording() end
-        if macroPlaying then macroStopPlayback("Macro dihentikan") end
-    end
-})
-
 -- Settings
 addFeature({
     id = "minimize", name = "Minimize Window", page = "settings", kind = "action",
@@ -2865,18 +2299,6 @@ addFeature({
     run = function()
         antiAfkEnabled = not antiAfkEnabled
         toast(antiAfkEnabled and "Anti AFK: ON" or "Anti AFK: OFF", antiAfkEnabled and T.ok or T.warn)
-    end
-})
-
--- Auto Save
-addFeature({
-    id = "autoSave", name = "Auto Save", page = "settings", kind = "toggle",
-    key = nil,
-    get = function() return autoSaveEnabled end,
-    run = function()
-        autoSaveEnabled = not autoSaveEnabled
-        toast(autoSaveEnabled and "Auto Save: ON" or "Auto Save: OFF (simpan manual di Settings)", autoSaveEnabled and T.ok or T.warn)
-        if autoSaveEnabled then markDirty() end
     end
 })
 
@@ -2997,7 +2419,6 @@ local function buildFeatureRow(parent, def, layoutOrder)
         toast(def.name .. (def.pinned and " di-pin" or " dilepas dari pin"), T.muted)
         updateAllRows()
         rebuildPinned()
-        markDirty()
     end)
 
     table.insert(rowUpdaters, {frame = row, update = update})
@@ -3043,7 +2464,6 @@ resetBtn.MouseButton1Click:Connect(function()
     listening = nil
     toast("Semua hotkey dikembalikan ke default", T.ok)
     updateAllRows()
-    markDirty()
 end)
 
 sectionTitle(pages.settings, "HOTKEY CONFIGURATION", 102)
@@ -3092,390 +2512,7 @@ for i, def in ipairs(features) do
     updateKey()
 end
 
-noteLabel(pages.settings, "Data (waypoint, rekaman, operation, macro, hotkey, pin) disimpan ke file executor dan dimuat lagi saat script di-execute ulang. Semua hotkey diatur dari sini.", 999, T.muted, 56)
-
----------------------------------------------------------------------
--- STORAGE: SIMPAN PERMANEN (writefile / readfile), terpisah per game
----------------------------------------------------------------------
-local saveKey = (game.GameId ~= 0) and game.GameId or game.PlaceId
-local SAVE_DIR = "ArchHub"
-local SAVE_FILE = SAVE_DIR .. "/data_" .. tostring(saveKey) .. ".json"
-local fsAvailable = type(writefile) == "function" and type(readfile) == "function"
-
-local lastSaveText = "belum pernah disimpan"
-local saveDirty, saveScheduled = false, false
-local storageStatus = nil
-
-local function updateStorageStatus()
-    if not storageStatus then return end
-    if not fsAvailable then
-        storageStatus.Text = "Penyimpanan tidak tersedia: executor ini tidak mendukung writefile/readfile. Data hanya hidup selama sesi."
-        storageStatus.TextColor3 = T.warn
-        return
-    end
-    storageStatus.Text = string.format(
-        "File: %s\nStatus: %s\nIsi: %d waypoint · %d rekaman · %d operation · %d macro",
-        SAVE_FILE, lastSaveText, #waypoints, #recordings, #operationRecords, #macroRecords
-    )
-    storageStatus.TextColor3 = T.muted
-end
-
--- pembulatan supaya file tidak membengkak; NaN/inf diganti 0 agar JSONEncode tidak error
-local function r3(n)
-    if n ~= n or n == math.huge or n == -math.huge then return 0 end
-    return math.floor(n * 1000 + 0.5) / 1000
-end
-local function r5(n)
-    if n ~= n or n == math.huge or n == -math.huge then return 0 end
-    return math.floor(n * 100000 + 0.5) / 100000
-end
-
-local function encCF(cf)
-    local c = {cf:GetComponents()}
-    for i = 1, 12 do
-        c[i] = (i <= 3) and r3(c[i]) or r5(c[i])
-    end
-    return c
-end
-
-local function decCF(c)
-    local cf = CFrame.new(table.unpack(c, 1, 12))
-    local ok, res = pcall(function() return cf:Orthonormalize() end)
-    if ok and res then return res end
-    return cf
-end
-
--- frame disimpan sebagai array datar: t, cf(12), move(3), jump, ws = 18 angka
-local function encodeFrames(frames)
-    local out = {}
-    for i, f in ipairs(frames) do
-        local row = {r3(f.t)}
-        local c = encCF(f.cf)
-        for k = 1, 12 do row[#row + 1] = c[k] end
-        row[#row + 1] = r3(f.move.X)
-        row[#row + 1] = r3(f.move.Y)
-        row[#row + 1] = r3(f.move.Z)
-        row[#row + 1] = f.jump and 1 or 0
-        row[#row + 1] = r3(f.ws)
-        out[i] = row
-    end
-    return out
-end
-
-local function decodeFrames(arr)
-    local frames = {}
-    if type(arr) ~= "table" then return frames end
-    for _, row in ipairs(arr) do
-        if type(row) == "table" and #row >= 18 then
-            local valid = true
-            for k = 1, 18 do
-                if type(row[k]) ~= "number" then valid = false break end
-            end
-            if valid then
-                table.insert(frames, {
-                    t = row[1],
-                    cf = decCF({table.unpack(row, 2, 13)}),
-                    move = Vector3.new(row[14], row[15], row[16]),
-                    jump = row[17] == 1,
-                    ws = row[18]
-                })
-            end
-        end
-    end
-    return frames
-end
-
-local function encodeEvents(events)
-    local out = {}
-    for i, e in ipairs(events) do
-        local c = {kind = e.kind, t = r3(e.t)}
-        if e.x then c.x = r5(e.x) end
-        if e.y then c.y = r5(e.y) end
-        if e.button then c.button = e.button end
-        if e.down ~= nil then c.down = e.down end
-        if e.key then c.key = e.key end
-        if e.dir then c.dir = e.dir end
-        out[i] = c
-    end
-    return out
-end
-
-local function decodeEvents(arr)
-    local events = {}
-    if type(arr) ~= "table" then return events end
-    for _, e in ipairs(arr) do
-        if type(e) == "table" and type(e.kind) == "string" and type(e.t) == "number" then
-            table.insert(events, {
-                kind = e.kind, t = e.t,
-                x = tonumber(e.x), y = tonumber(e.y),
-                button = e.button, down = e.down, key = e.key, dir = tonumber(e.dir)
-            })
-        end
-    end
-    return events
-end
-
-local function buildSaveData()
-    local data = {
-        version = 1,
-        counters = {rec = recCounter, op = operationCounter, macro = macroCounter},
-        waypoints = {}, recordings = {}, operations = {}, macros = {},
-        hotkeys = {}, pins = {}
-    }
-    for i, wp in ipairs(waypoints) do
-        data.waypoints[i] = {name = wp.name, cf = encCF(wp.cframe), favorite = wp.favorite, delay = wp.delay}
-    end
-    for i, rec in ipairs(recordings) do
-        data.recordings[i] = {name = rec.name, duration = r3(rec.duration), frames = encodeFrames(rec.frames)}
-    end
-    for i, rec in ipairs(operationRecords) do
-        data.operations[i] = {name = rec.name, duration = r3(rec.duration), events = encodeEvents(rec.events)}
-    end
-    for i, rec in ipairs(macroRecords) do
-        data.macros[i] = {
-            name = rec.name, duration = r3(rec.duration),
-            frames = encodeFrames(rec.frames), events = encodeEvents(rec.events)
-        }
-    end
-    for _, def in ipairs(features) do
-        data.hotkeys[def.id] = def.key and def.key.Name or false
-        if def.pinned then data.pins[def.id] = true end
-    end
-    return data
-end
-
-local function saveData(silent)
-    if not fsAvailable then
-        if not silent then toast("Executor tidak mendukung writefile", T.warn) end
-        return false
-    end
-    -- instance lama tidak boleh menimpa file milik instance yang lebih baru
-    if runtimeEnv.__ARCHHUB_SAVE_ID ~= saveInstanceId then return false end
-
-    local ok, err = pcall(function()
-        if type(makefolder) == "function" then
-            pcall(makefolder, SAVE_DIR)
-        end
-        writefile(SAVE_FILE, HttpService:JSONEncode(buildSaveData()))
-    end)
-
-    if ok then
-        saveDirty = false
-        lastSaveText = "tersimpan " .. os.date("%H:%M:%S")
-        updateStorageStatus()
-        if not silent then toast("Data disimpan: " .. SAVE_FILE, T.ok) end
-        return true
-    end
-
-    lastSaveText = "GAGAL menyimpan"
-    updateStorageStatus()
-    if not silent then toast("Gagal menyimpan: " .. tostring(err), T.danger) end
-    return false
-end
-
-markDirty = function()
-    if not fsAvailable or not autoSaveEnabled then return end
-    saveDirty = true
-    if saveScheduled then return end
-    saveScheduled = true
-    task.delay(1.5, function()
-        saveScheduled = false
-        if saveDirty and autoSaveEnabled then
-            saveData(true)
-        end
-    end)
-end
-
-flushSave = function()
-    if saveDirty and autoSaveEnabled then
-        saveData(true)
-    end
-end
-
-local function loadData(silent)
-    if not fsAvailable then
-        if not silent then toast("Executor tidak mendukung readfile", T.warn) end
-        return false
-    end
-    if not silent and (recording or playing or routeRunning or operationRecording or operationPlaying or macroRecording or macroPlaying) then
-        toast("Hentikan rekaman/replay/rute dulu sebelum memuat data", T.warn)
-        return false
-    end
-
-    local okRead, raw = pcall(readfile, SAVE_FILE)
-    if not okRead or type(raw) ~= "string" or raw == "" then
-        if not silent then toast("Belum ada file simpanan untuk game ini", T.warn) end
-        return false
-    end
-
-    local okDec, data = pcall(function() return HttpService:JSONDecode(raw) end)
-    if not okDec or type(data) ~= "table" then
-        pcall(writefile, SAVE_FILE .. ".bak", raw)
-        toast("File simpanan rusak (salinan: " .. SAVE_FILE .. ".bak)", T.danger)
-        return false
-    end
-
-    -- waypoint
-    local newWaypoints = {}
-    for _, w in ipairs(data.waypoints or {}) do
-        if type(w) == "table" and type(w.cf) == "table" and #w.cf >= 12 then
-            table.insert(newWaypoints, {
-                name = tostring(w.name or "Waypoint"),
-                cframe = decCF(w.cf),
-                favorite = w.favorite == true,
-                delay = math.clamp(tonumber(w.delay) or DEFAULT_DELAY, MIN_DELAY, MAX_DELAY)
-            })
-        end
-    end
-
-    -- rekaman gerak
-    local newRecordings = {}
-    for _, r in ipairs(data.recordings or {}) do
-        if type(r) == "table" then
-            local frames = decodeFrames(r.frames)
-            if #frames >= 2 then
-                table.insert(newRecordings, {
-                    name = tostring(r.name or "Rekaman"),
-                    frames = frames,
-                    duration = tonumber(r.duration) or frames[#frames].t
-                })
-            end
-        end
-    end
-
-    -- operation
-    local newOperations = {}
-    for _, r in ipairs(data.operations or {}) do
-        if type(r) == "table" then
-            local events = decodeEvents(r.events)
-            if #events > 0 then
-                table.insert(newOperations, {
-                    name = tostring(r.name or "Operation"),
-                    events = events,
-                    duration = tonumber(r.duration) or events[#events].t
-                })
-            end
-        end
-    end
-
-    -- macro
-    local newMacros = {}
-    for _, r in ipairs(data.macros or {}) do
-        if type(r) == "table" then
-            local frames = decodeFrames(r.frames)
-            local events = decodeEvents(r.events)
-            if #frames >= 2 or #events > 0 then
-                local lastT = 0
-                if #frames > 0 then lastT = math.max(lastT, frames[#frames].t) end
-                if #events > 0 then lastT = math.max(lastT, events[#events].t) end
-                table.insert(newMacros, {
-                    name = tostring(r.name or "Macro"),
-                    frames = frames, events = events,
-                    duration = math.max(tonumber(r.duration) or 0, lastT)
-                })
-            end
-        end
-    end
-
-    waypoints, recordings, operationRecords, macroRecords = newWaypoints, newRecordings, newOperations, newMacros
-
-    local counters = type(data.counters) == "table" and data.counters or {}
-    recCounter = math.max(tonumber(counters.rec) or 0, #recordings)
-    operationCounter = math.max(tonumber(counters.op) or 0, #operationRecords)
-    macroCounter = math.max(tonumber(counters.macro) or 0, #macroRecords)
-
-    -- hotkey & pin
-    local savedKeys = type(data.hotkeys) == "table" and data.hotkeys or {}
-    local savedPins = type(data.pins) == "table" and data.pins or {}
-    for _, def in ipairs(features) do
-        local v = savedKeys[def.id]
-        if v == false then
-            def.key = nil
-        elseif type(v) == "string" then
-            local okKey, keyCode = pcall(function() return Enum.KeyCode[v] end)
-            if okKey and keyCode then def.key = keyCode end
-        end
-        def.pinned = savedPins[def.id] == true
-    end
-
-    -- reset pilihan; pilih rekaman terakhir supaya langsung bisa diputar
-    selected, lastClickIndex = nil, nil
-    recSelected = #recordings > 0 and #recordings or nil
-    operationSelected = #operationRecords > 0 and #operationRecords or nil
-    macroSelected = #macroRecords > 0 and #macroRecords or nil
-
-    lastSaveText = "dimuat " .. os.date("%H:%M:%S")
-    saveDirty = false
-
-    refresh()
-    refreshRec()
-    operationRefreshList()
-    macroRefreshList()
-    updateAllRows()
-    rebuildPinned()
-    updateStorageStatus()
-
-    if not silent then
-        toast(string.format("Data dimuat: %d waypoint · %d rekaman · %d operation · %d macro",
-            #waypoints, #recordings, #operationRecords, #macroRecords), T.ok)
-    end
-    return true
-end
-
--- UI STORAGE di halaman Settings
-sectionTitle(pages.settings, "STORAGE", 60)
-storageStatus = noteLabel(pages.settings, "", 61, T.muted, 58)
-
-local saveNowBtn = styledButton(pages.settings, "SAVE NOW", T.panel2, T.accent, 32, 62)
-saveNowBtn.Size = UDim2.new(1, -6, 0, 32)
-stroke(saveNowBtn, T.accent, 1, 0.4)
-
-local loadBtn = styledButton(pages.settings, "LOAD SAVED DATA", T.panel2, T.text, 32, 63)
-loadBtn.Size = UDim2.new(1, -6, 0, 32)
-
-local wipeBtn = styledButton(pages.settings, "DELETE SAVE FILE", T.panel, T.danger, 32, 64)
-wipeBtn.Size = UDim2.new(1, -6, 0, 32)
-stroke(wipeBtn, T.danger, 1, 0.5)
-
-saveNowBtn.MouseButton1Click:Connect(function()
-    saveData(false)
-end)
-
-loadBtn.MouseButton1Click:Connect(function()
-    loadData(false)
-end)
-
-local wipeArmed = false
-wipeBtn.MouseButton1Click:Connect(function()
-    if not fsAvailable then
-        toast("Executor tidak mendukung penyimpanan file", T.warn)
-        return
-    end
-    if not wipeArmed then
-        wipeArmed = true
-        wipeBtn.Text = "KLIK LAGI UNTUK HAPUS"
-        task.delay(4, function()
-            wipeArmed = false
-            if wipeBtn.Parent then wipeBtn.Text = "DELETE SAVE FILE" end
-        end)
-        return
-    end
-    wipeArmed = false
-    wipeBtn.Text = "DELETE SAVE FILE"
-    pcall(function()
-        if type(delfile) == "function" then
-            delfile(SAVE_FILE)
-        else
-            writefile(SAVE_FILE, "")
-        end
-    end)
-    saveDirty = false
-    lastSaveText = "file simpanan dihapus"
-    updateStorageStatus()
-    toast("File simpanan dihapus (data sesi ini tetap ada sampai ditutup)", T.warn)
-end)
-
-updateStorageStatus()
+noteLabel(pages.settings, "Waypoint, pin, dan hotkey bersifat session-only. Rekaman Record dan Operation tersimpan permanen di file executor (jika readfile/writefile tersedia). Semua hotkey diatur dari sini.", 999, T.muted, 48)
 
 ---------------------------------------------------------------------
 -- TAB SIDEBAR + PENCARIAN FITUR
@@ -3543,9 +2580,8 @@ makeTab("wp", "Waypoint", 1)
 makeTab("route", "Route", 2)
 makeTab("rec", "Record", 3)
 makeTab("operation", "Operation", 4)
-makeTab("macro", "Macro", 5)
-makeTab("pinned", "Pinned", 6)
-makeTab("settings", "Settings", 7)
+makeTab("pinned", "Pinned", 5)
+makeTab("settings", "Settings", 6)
 
 showTab = function(name)
     for id, page in pairs(pages) do
@@ -3604,7 +2640,6 @@ local function handleListen(input)
     elseif code == Enum.KeyCode.Backspace then
         def.key = nil
         toast(def.name .. ": hotkey dikosongkan", T.muted)
-        markDirty()
     elseif code == Enum.KeyCode.Unknown then
         toast("Tombol tidak dikenali", T.warn)
     else
@@ -3614,7 +2649,6 @@ local function handleListen(input)
         else
             def.key = code
             toast(def.name .. " → " .. code.Name, T.ok)
-            markDirty()
         end
     end
 
@@ -3673,21 +2707,11 @@ end))
 ---------------------------------------------------------------------
 -- INIT
 ---------------------------------------------------------------------
-local loadedFromDisk = loadData(true)
-
-local initMsg = "ArchHub siap · Auto Save aktif · hotkey di Settings"
-if loadedFromDisk then
-    initMsg = string.format("Data sebelumnya dimuat: %d waypoint · %d rekaman · %d operation · %d macro",
-        #waypoints, #recordings, #operationRecords, #macroRecords)
-elseif not fsAvailable then
-    initMsg = "ArchHub siap · executor tidak mendukung penyimpanan file"
-end
+local initMsg = "ArchHub siap · Rekaman persistent storage · hotkey di Settings"
 local initColor = T.accent
 showTab("wp")
 updateAllRows()
 refresh()
 refreshRec()
 operationRefreshList()
-macroRefreshList()
-updateStorageStatus()
 toast(initMsg, initColor)
