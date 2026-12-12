@@ -309,26 +309,83 @@ make("UIGradient", main, {
     Rotation = 90
 })
 
--- Ikon mengambang yang menggantikan header ketika window diminimize.
+-- Floating emblem: ikon ArchHub bergaya cyber, menggantikan header saat minimize.
 local miniIcon = make("TextButton", gui, {
     Name = "ArchHubMiniIcon",
-    Size = UDim2.fromOffset(54, 54),
-    Position = UDim2.fromOffset(24, 120),
-    BackgroundColor3 = T.panel,
-    Text = "A",
-    TextColor3 = T.accent,
-    TextSize = 25,
-    Font = Enum.Font.GothamBlack,
-    AutoButtonColor = true,
+    Size = UDim2.fromOffset(62, 62),
+    Position = UDim2.new(0.5, -31, 0, 14),
+    BackgroundColor3 = T.dark,
+    BackgroundTransparency = 0,
+    Text = "",
+    AutoButtonColor = false,
     Visible = false,
-    ZIndex = 100
+    ZIndex = 100,
+    ClipsDescendants = false
 })
 corner(miniIcon, 1)
-stroke(miniIcon, T.accent, 2, 0.08)
+stroke(miniIcon, T.accent, 2, 0.04)
 make("UIGradient", miniIcon, {
-    Color = ColorSequence.new(T.bg2, T.panel2),
+    Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromHex("#173B5C")),
+        ColorSequenceKeypoint.new(0.55, Color3.fromHex("#0D2038")),
+        ColorSequenceKeypoint.new(1, Color3.fromHex("#080F1D"))
+    }),
+    Rotation = 135
+})
+
+-- Cincin dalam memberi kedalaman tanpa membuat ikon terlalu ramai.
+do
+local miniInner = make("Frame", miniIcon, {
+    Name = "InnerRing",
+    Size = UDim2.fromOffset(48, 48),
+    Position = UDim2.fromOffset(7, 7),
+    BackgroundColor3 = T.bg2,
+    BorderSizePixel = 0,
+    ZIndex = 101
+})
+corner(miniInner, 1)
+stroke(miniInner, Color3.fromHex("#28658B"), 1, 0.28)
+make("UIGradient", miniInner, {
+    Color = ColorSequence.new(Color3.fromHex("#142D49"), Color3.fromHex("#091525")),
     Rotation = 45
 })
+
+-- Huruf A dibuat sebagai monogram, dengan aksen garis neon.
+make("TextLabel", miniIcon, {
+    Name = "Monogram",
+    BackgroundTransparency = 1,
+    Size = UDim2.fromOffset(42, 42),
+    Position = UDim2.fromOffset(10, 8),
+    Text = "A",
+    TextColor3 = T.text,
+    TextSize = 29,
+    Font = Enum.Font.GothamBlack,
+    ZIndex = 102
+})
+local miniAccent = make("Frame", miniIcon, {
+    Name = "NeonAccent",
+    Size = UDim2.fromOffset(17, 3),
+    Position = UDim2.fromOffset(22, 43),
+    BackgroundColor3 = T.accent,
+    BorderSizePixel = 0,
+    ZIndex = 103
+})
+corner(miniAccent, 1)
+make("UIGradient", miniAccent, {
+    Color = ColorSequence.new(Color3.fromHex("#67E3FF"), T.accentDeep),
+    Rotation = 0
+})
+local miniStatus = make("Frame", miniIcon, {
+    Name = "StatusLight",
+    Size = UDim2.fromOffset(8, 8),
+    Position = UDim2.fromOffset(45, 8),
+    BackgroundColor3 = T.ok,
+    BorderSizePixel = 0,
+    ZIndex = 104
+})
+corner(miniStatus, 1)
+stroke(miniStatus, T.dark, 1, 0)
+end
 
 -- HEADER
 local header = make("Frame", main, {
@@ -2065,13 +2122,7 @@ local function applyMode(newMode)
     mode = newMode
 
     if mode == "min" then
-        -- Posisikan ikon di tengah window sebelum menyembunyikan window.
-        local absPos = main.AbsolutePosition
-        local absSize = main.AbsoluteSize
-        miniIcon.Position = UDim2.fromOffset(
-            absPos.X + absSize.X / 2 - 27,
-            absPos.Y + absSize.Y / 2 - 27
-        )
+        -- Ikon memakai posisi floating terakhir; posisi awalnya top-center.
         body.Visible = false
         main.Visible = false
         miniIcon.Visible = true
@@ -2116,11 +2167,67 @@ local function toggleMinimize()
 end
 
 minBtn.MouseButton1Click:Connect(toggleMinimize)
-miniIcon.MouseButton1Click:Connect(function()
-    if mode == "min" then
-        applyMode("normal")
-    end
-end)
+-- Ikon dapat di-drag dengan mouse maupun touch. Jika hanya diklik, window dibuka.
+do
+    local iconDragging = false
+    local iconMoved = false
+    local iconDragStart
+    local iconStartPos
+    local iconActiveInput
+
+    miniIcon.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            iconDragging = true
+            iconMoved = false
+            iconDragStart = input.Position
+            iconStartPos = miniIcon.Position
+            iconActiveInput = input
+        end
+    end)
+
+    table.insert(connections, UIS.InputChanged:Connect(function(input)
+        if not iconDragging then return end
+        local isMouseMove = input.UserInputType == Enum.UserInputType.MouseMovement
+        local isTouchMove = input.UserInputType == Enum.UserInputType.Touch
+            and iconActiveInput == input
+        if not isMouseMove and not isTouchMove then return end
+
+        local delta = input.Position - iconDragStart
+        if math.abs(delta.X) + math.abs(delta.Y) > 6 then
+            iconMoved = true
+        end
+        if iconMoved then
+            local cam = workspace.CurrentCamera
+            local view = cam and cam.ViewportSize or Vector2.new(1280, 720)
+            local maxX = math.max(0, view.X - miniIcon.AbsoluteSize.X)
+            local maxY = math.max(0, view.Y - miniIcon.AbsoluteSize.Y)
+            local x = math.clamp(iconStartPos.X.Offset + delta.X, 0, maxX)
+            local y = math.clamp(iconStartPos.Y.Offset + delta.Y, 0, maxY)
+            miniIcon.Position = UDim2.fromOffset(x, y)
+        end
+    end))
+
+    table.insert(connections, UIS.InputEnded:Connect(function(input)
+        if iconDragging and (
+            input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch
+        ) then
+            iconDragging = false
+            iconActiveInput = nil
+        end
+    end))
+
+    miniIcon.MouseButton1Click:Connect(function()
+        if iconMoved then
+            iconMoved = false
+            return
+        end
+        if mode == "min" then
+            applyMode("normal")
+        end
+    end)
+end
 
 -- maximize: toggle antara maximize dan normal (kalau sedang minimize -> normal)
 maxBtn.MouseButton1Click:Connect(function()
