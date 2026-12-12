@@ -731,170 +731,136 @@ local function setRecInfo(text) recInfoLbl.Text = text end
 -- PERSISTENT RECORDING STORAGE
 -- Hanya memakai file API executor; tidak mengirim data ke server.
 ---------------------------------------------------------------------
-local HttpService = game:GetService("HttpService")
-local STORAGE_FOLDER = "ArchHub"
-local STORAGE_FILE = STORAGE_FOLDER .. "/recordings_v1.json"
-local unpackValues = table.unpack or unpack
+local RecordingStorage = {}
+do
+    local HttpService = game:GetService("HttpService")
+    local folderName = "ArchHub"
+    local folderFile = folderName .. "/recordings_v1.json"
+    local flatFile = "ArchHub_recordings_v1.json"
+    local storageFile = flatFile
+    local unpackValues = table.unpack or unpack
 
-local function storageAvailable()
-    return type(readfile) == "function"
-        and type(writefile) == "function"
-        and type(isfile) == "function"
-end
-
-local function encodeMovementRecording(rec)
-    local frames = {}
-    for i, frame in ipairs(rec.frames or {}) do
-        local cf = {frame.cf:GetComponents()}
-        local move = frame.move or Vector3.zero
-        frames[i] = {
-            t = frame.t,
-            cf = cf,
-            move = {move.X, move.Y, move.Z},
-            jump = frame.jump == true,
-            ws = frame.ws or 16
-        }
-    end
-    return {name = rec.name, duration = rec.duration, frames = frames}
-end
-
-local function decodeMovementRecording(rec)
-    if type(rec) ~= "table" or type(rec.frames) ~= "table" then return nil end
-    local frames = {}
-    for _, frame in ipairs(rec.frames) do
-        if type(frame) ~= "table" or type(frame.cf) ~= "table"
-            or #frame.cf ~= 12 or type(frame.move) ~= "table" then
-            return nil
+    -- Xeno/Delta tidak selalu menyediakan isfile/isfolder/makefolder.
+    -- readfile + writefile saja cukup; bila folder tidak tersedia gunakan file datar.
+    local function fileExists(path)
+        if type(isfile) == "function" then
+            local ok, result = pcall(isfile, path)
+            if ok and result == true then return true end
         end
-        local ok, decoded = pcall(function()
-            return {
-                t = tonumber(frame.t) or 0,
-                cf = CFrame.new(unpackValues(frame.cf)),
-                move = Vector3.new(
-                    tonumber(frame.move[1]) or 0,
-                    tonumber(frame.move[2]) or 0,
-                    tonumber(frame.move[3]) or 0
-                ),
-                jump = frame.jump == true,
-                ws = tonumber(frame.ws) or 16
-            }
-        end)
-        if not ok then return nil end
-        table.insert(frames, decoded)
-    end
-    if #frames < 2 then return nil end
-    return {
-        name = tostring(rec.name or "Rekaman"),
-        duration = tonumber(rec.duration) or frames[#frames].t,
-        frames = frames
-    }
-end
-
-local function savePersistentRecordings()
-    if not storageAvailable() then
-        setRecInfo("Penyimpanan permanen tidak didukung executor ini (readfile/writefile).")
-        return false
+        local ok = pcall(readfile, path)
+        return ok
     end
 
-    local payload = {
-        version = 1,
-        recordings = {},
-        operations = {}
-    }
-
-    for i, rec in ipairs(recordings) do
-        payload.recordings[i] = encodeMovementRecording(rec)
-    end
-    for i, rec in ipairs(operationRecords) do
-        payload.operations[i] = {
-            name = rec.name,
-            duration = rec.duration,
-            events = rec.events or {}
-        }
+    local function storageAvailable()
+        return type(readfile) == "function" and type(writefile) == "function"
     end
 
-    local ok, encoded = pcall(function()
-        return HttpService:JSONEncode(payload)
-    end)
-    if not ok then
-        setRecInfo("Gagal mengubah rekaman menjadi JSON: " .. tostring(encoded))
-        return false
-    end
-
-    local writeOk, writeErr = pcall(function()
+    local function chooseStoragePath()
         if type(makefolder) == "function" then
-            local folderExists = false
-            if type(isfolder) == "function" then
-                pcall(function() folderExists = isfolder(STORAGE_FOLDER) end)
+            pcall(function()
+                local exists = false
+                if type(isfolder) == "function" then
+                    local ok, result = pcall(isfolder, folderName)
+                    exists = ok and result == true
+                end
+                if not exists then makefolder(folderName) end
+                storageFile = folderFile
+            end)
+        end
+        return storageFile
+    end
+
+    local function encodeMovementRecording(rec)
+        local frames = {}
+        for i, frame in ipairs(rec.frames or {}) do
+            local cf = {frame.cf:GetComponents()}
+            local move = frame.move or Vector3.zero
+            frames[i] = {t=frame.t, cf=cf, move={move.X,move.Y,move.Z}, jump=frame.jump==true, ws=frame.ws or 16}
+        end
+        return {name=rec.name, duration=rec.duration, frames=frames}
+    end
+
+    local function decodeMovementRecording(rec)
+        if type(rec) ~= "table" or type(rec.frames) ~= "table" then return nil end
+        local frames = {}
+        for _, frame in ipairs(rec.frames) do
+            if type(frame) ~= "table" or type(frame.cf) ~= "table" or #frame.cf ~= 12 or type(frame.move) ~= "table" then return nil end
+            local ok, decoded = pcall(function()
+                return {t=tonumber(frame.t) or 0, cf=CFrame.new(unpackValues(frame.cf)),
+                    move=Vector3.new(tonumber(frame.move[1]) or 0, tonumber(frame.move[2]) or 0, tonumber(frame.move[3]) or 0),
+                    jump=frame.jump==true, ws=tonumber(frame.ws) or 16}
+            end)
+            if not ok then return nil end
+            table.insert(frames, decoded)
+        end
+        if #frames < 2 then return nil end
+        return {name=tostring(rec.name or "Rekaman"), duration=tonumber(rec.duration) or frames[#frames].t, frames=frames}
+    end
+
+    function RecordingStorage.save()
+        if not storageAvailable() then
+            setRecInfo("File storage tidak didukung executor ini (readfile/writefile).")
+            return false
+        end
+        local payload = {version=1, recordings={}, operations={}}
+        for i, rec in ipairs(recordings) do payload.recordings[i] = encodeMovementRecording(rec) end
+        for i, rec in ipairs(operationRecords) do
+            payload.operations[i] = {name=rec.name, duration=rec.duration, events=rec.events or {}}
+        end
+        local ok, encoded = pcall(function() return HttpService:JSONEncode(payload) end)
+        if not ok then setRecInfo("Gagal encode data: " .. tostring(encoded)); return false end
+
+        local path = chooseStoragePath()
+        local writeOk, writeErr = pcall(writefile, path, encoded)
+        if not writeOk and path == folderFile then
+            storageFile = flatFile
+            path = flatFile
+            writeOk, writeErr = pcall(writefile, path, encoded)
+        end
+        if not writeOk then setRecInfo("Gagal menyimpan file: " .. tostring(writeErr)); return false end
+        setRecInfo(string.format("Tersimpan: %d rekaman + %d operation", #recordings, #operationRecords))
+        return true
+    end
+
+    function RecordingStorage.load()
+        if not storageAvailable() then
+            setRecInfo("Executor tanpa file API; rekaman hanya berlaku selama sesi.")
+            return
+        end
+        local path = fileExists(folderFile) and folderFile or flatFile
+        storageFile = path
+        if not fileExists(path) then
+            setRecInfo("Belum ada file rekaman. Rekaman baru akan disimpan otomatis.")
+            return
+        end
+        local readOk, raw = pcall(readfile, path)
+        if not readOk or type(raw) ~= "string" then setRecInfo("File rekaman tidak bisa dibaca."); return end
+        local decodeOk, payload = pcall(function() return HttpService:JSONDecode(raw) end)
+        if not decodeOk or type(payload) ~= "table" or payload.version ~= 1 then
+            setRecInfo("Format file rekaman tidak valid / tidak didukung.")
+            return
+        end
+        recordings, operationRecords = {}, {}
+        for _, saved in ipairs(payload.recordings or {}) do
+            local rec = decodeMovementRecording(saved)
+            if rec then table.insert(recordings, rec) end
+        end
+        for _, saved in ipairs(payload.operations or {}) do
+            if type(saved) == "table" and type(saved.events) == "table" then
+                table.insert(operationRecords, {name=tostring(saved.name or "Operation"), duration=tonumber(saved.duration) or 0, events=saved.events})
             end
-            if not folderExists then pcall(makefolder, STORAGE_FOLDER) end
         end
-        writefile(STORAGE_FILE, encoded)
-    end)
-    if not writeOk then
-        setRecInfo("Gagal menyimpan file: " .. tostring(writeErr))
-        return false
+        recCounter, operationCounter = #recordings, #operationRecords
+        recSelected = #recordings > 0 and 1 or nil
+        operationSelected = #operationRecords > 0 and 1 or nil
+        setRecInfo(string.format("Dimuat: %d rekaman + %d operation", #recordings, #operationRecords))
+        refreshRec()
+        if operationRefreshList then operationRefreshList() end
     end
-
-    setRecInfo(string.format("Tersimpan: %d rekaman + %d operation", #recordings, #operationRecords))
-    return true
-end
-
-local function loadPersistentRecordings()
-    if not storageAvailable() then
-        setRecInfo("Executor tidak mendukung file storage; rekaman hanya tersimpan selama sesi.")
-        return
-    end
-
-    local existsOk, exists = pcall(isfile, STORAGE_FILE)
-    if not existsOk or not exists then
-        setRecInfo("Belum ada file rekaman tersimpan. Rekaman baru akan disimpan otomatis.")
-        return
-    end
-
-    local readOk, raw = pcall(readfile, STORAGE_FILE)
-    if not readOk or type(raw) ~= "string" then
-        setRecInfo("File rekaman tidak bisa dibaca.")
-        return
-    end
-
-    local decodeOk, payload = pcall(function()
-        return HttpService:JSONDecode(raw)
-    end)
-    if not decodeOk or type(payload) ~= "table" or payload.version ~= 1 then
-        setRecInfo("Format file rekaman tidak valid / tidak didukung.")
-        return
-    end
-
-    recordings = {}
-    operationRecords = {}
-
-    for _, saved in ipairs(payload.recordings or {}) do
-        local rec = decodeMovementRecording(saved)
-        if rec then table.insert(recordings, rec) end
-    end
-
-    for _, saved in ipairs(payload.operations or {}) do
-        if type(saved) == "table" and type(saved.events) == "table" then
-            table.insert(operationRecords, {
-                name = tostring(saved.name or "Operation"),
-                duration = tonumber(saved.duration) or 0,
-                events = saved.events
-            })
-        end
-    end
-
-    recCounter = #recordings
-    operationCounter = #operationRecords
-    recSelected = #recordings > 0 and 1 or nil
-    operationSelected = #operationRecords > 0 and 1 or nil
-    setRecInfo(string.format("Dimuat: %d rekaman + %d operation dari file", #recordings, #operationRecords))
-    refreshRec()
-    if operationRefreshList then operationRefreshList() end
 end
 
 saveRecordingsBtn.MouseButton1Click:Connect(function()
-    if savePersistentRecordings() then
+    if RecordingStorage.save() then
         toast("Semua rekaman berhasil disimpan ke file", T.ok)
     else
         toast("Gagal menyimpan rekaman; cek dukungan executor", T.warn)
@@ -1339,7 +1305,7 @@ local function stopRecording(message)
         }
         table.insert(recordings, rec)
         recSelected = #recordings
-        savePersistentRecordings()
+        RecordingStorage.save()
         setRecInfo((message or "Ditambahkan") .. ": " .. rec.name .. " (" .. fmtDuration(rec.duration) .. ")")
         toast("Rekaman tersedia di sesi ini: " .. rec.name, T.ok)
     else
@@ -1660,7 +1626,7 @@ recRenameBtn.MouseButton1Click:Connect(function()
     promptRename(pages.rec, rec.name, function(text)
         if text ~= "" then
             rec.name = text
-            savePersistentRecordings()
+            RecordingStorage.save()
             setRecInfo("Dipilih: " .. rec.name)
         end
         refreshRec()
@@ -1677,7 +1643,7 @@ recDeleteBtn.MouseButton1Click:Connect(function()
     end
     table.remove(recordings, recSelected)
     recSelected = nil
-    savePersistentRecordings()
+    RecordingStorage.save()
     setRecInfo("Rekaman dihapus")
     refreshRec()
 end)
@@ -1788,7 +1754,7 @@ operationRefreshList = function()
 end
 
 -- Muat rekaman lintas execute setelah kedua daftar recorder siap.
-loadPersistentRecordings()
+RecordingStorage.load()
 
 local function isOverArchHub(x, y)
     local ok, objects = pcall(function() return playerGui:GetGuiObjectsAtPosition(x, y) end)
@@ -1841,7 +1807,7 @@ local function operationStopRecording()
             duration = duration, events = events
         })
         operationSelected = #operationRecords
-        savePersistentRecordings()
+        RecordingStorage.save()
         opInfo.Text = string.format("Saved permanently: Operation_%03d · %s · %d events", operationCounter, fmtDuration(duration), #events)
         operationRefreshList()
         toast("Operation disimpan ke file", T.ok)
@@ -2055,7 +2021,7 @@ opRenameBtn.MouseButton1Click:Connect(function()
     if not rec then toast("Pilih operation dulu", T.warn) return end
     promptRename(pages.operation, rec.name, function(name)
         if name ~= "" then rec.name = name end
-        savePersistentRecordings()
+        RecordingStorage.save()
         operationRefreshList()
     end)
 end)
@@ -2066,7 +2032,7 @@ opDeleteBtn.MouseButton1Click:Connect(function()
     end
     table.remove(operationRecords, operationSelected)
     operationSelected = nil
-    savePersistentRecordings()
+    RecordingStorage.save()
     operationRefreshList()
     toast("Operation dihapus dari penyimpanan", T.muted)
 end)
