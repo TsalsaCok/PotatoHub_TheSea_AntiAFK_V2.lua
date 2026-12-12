@@ -6,7 +6,7 @@
 -- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame)
 -- Tab Operation: rekam dan replay interaksi kursor UI, klik mouse, dan keyboard (session-only)
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
--- Tab Settings : pengaturan hotkey terpusat, minimize, teleport, animasi UI
+-- Tab Settings : pengaturan hotkey terpusat, minimize, teleport, animasi UI, Anti AFK
 -- PENYIMPANAN  : session-only. Semua waypoint, rekaman, hotkey, dan pin direset saat execute baru.
 --
 -- HOTKEY KUSTOM: atur seluruh hotkey dari halaman Settings.
@@ -924,7 +924,7 @@ delayBox.FocusLost:Connect(function()
     if value then
         wp.delay = value
         setInfo(wp.name .. "\nDelay: " .. fmtDuration(value))
-        else
+    else
         setInfo("Delay tidak valid (contoh: 5, 30s, 2m, 1m30s)")
     end
     delayBox.Text = fmtDuration(wp.delay)
@@ -941,7 +941,7 @@ renameBtn.MouseButton1Click:Connect(function()
         if text ~= "" then
             wp.name = text
             setInfo("Selected: " .. wp.name .. "\nDelay: " .. fmtDuration(wp.delay))
-                end
+        end
         refresh()
     end)
 end)
@@ -1164,7 +1164,7 @@ local function stopRecording(message)
         recSelected = #recordings
         setRecInfo((message or "Ditambahkan ke sesi") .. ": " .. rec.name .. " (" .. fmtDuration(rec.duration) .. ")")
         toast("Rekaman tersedia di sesi ini: " .. rec.name, T.ok)
-        else
+    else
         setRecInfo("Rekaman terlalu pendek, dibuang")
     end
 
@@ -1483,7 +1483,7 @@ recRenameBtn.MouseButton1Click:Connect(function()
         if text ~= "" then
             rec.name = text
             setRecInfo("Dipilih: " .. rec.name)
-                end
+        end
         refreshRec()
     end)
 end)
@@ -2071,7 +2071,49 @@ addFeature({
     run = function()
         animEnabled = not animEnabled
         toast(animEnabled and "Animasi UI: ON" or "Animasi UI: OFF (hemat performa)", T.muted)
+    end
+})
+
+-- Anti AFK
+-- Roblox mengeluarkan player yang idle ~20 menit. player.Idled terpicu sekitar
+-- 2 menit idle; kita balas dengan input virtual agar timer idle direset.
+local VirtualUser = game:GetService("VirtualUser")
+local antiAfkEnabled = true
+local ANTI_AFK_INTERVAL = 300 -- detik; pulse cadangan tiap 5 menit
+
+local function antiAfkPulse()
+    local ok = pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new(0, 0))
+    end)
+    return ok
+end
+
+table.insert(connections, player.Idled:Connect(function()
+    if not antiAfkEnabled then return end
+    if antiAfkPulse() then
+        toast("Anti AFK: timer idle direset", T.ok)
+    end
+end))
+
+task.spawn(function()
+    while gui.Parent do
+        task.wait(ANTI_AFK_INTERVAL)
+        if not gui.Parent then break end
+        if antiAfkEnabled then
+            antiAfkPulse()
         end
+    end
+end)
+
+addFeature({
+    id = "antiAfk", name = "Anti AFK", page = "settings", kind = "toggle",
+    key = nil,
+    get = function() return antiAfkEnabled end,
+    run = function()
+        antiAfkEnabled = not antiAfkEnabled
+        toast(antiAfkEnabled and "Anti AFK: ON" or "Anti AFK: OFF", antiAfkEnabled and T.ok or T.warn)
+    end
 })
 
 -- cari fitur lain yang sudah memakai tombol ini
@@ -2189,7 +2231,7 @@ local function buildFeatureRow(parent, def, layoutOrder)
     pin.MouseButton1Click:Connect(function()
         def.pinned = not def.pinned
         toast(def.name .. (def.pinned and " di-pin" or " dilepas dari pin"), T.muted)
-            updateAllRows()
+        updateAllRows()
         rebuildPinned()
     end)
 
