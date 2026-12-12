@@ -334,96 +334,88 @@ make("UIGradient", miniIcon, {
 })
 
 do
-    -- Bezel konsentris agar siluet lingkaran tetap tegas di ukuran kecil.
+    -- A Monogram: emblem premium dengan huruf A geometris, bukan simbol waypoint.
     local bezel = make("Frame", miniIcon, {
-        Name = "Bezel",
-        Size = UDim2.fromOffset(54, 54),
-        Position = UDim2.fromOffset(5, 5),
-        BackgroundColor3 = Color3.fromHex("#102943"),
+        Name = "MonogramBezel",
+        Size = UDim2.fromOffset(56, 56),
+        Position = UDim2.fromOffset(4, 4),
+        BackgroundColor3 = Color3.fromHex("#102B46"),
         BorderSizePixel = 0,
         ZIndex = 101
     })
     corner(bezel, 1)
-    stroke(bezel, Color3.fromHex("#347DA6"), 1, 0.18)
+    stroke(bezel, Color3.fromHex("#4ABFEA"), 1.2, 0.16)
+    make("UIGradient", bezel, {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromHex("#1B4567")),
+            ColorSequenceKeypoint.new(0.5, Color3.fromHex("#102943")),
+            ColorSequenceKeypoint.new(1, Color3.fromHex("#081526"))
+        }),
+        Rotation = 135
+    })
 
-    local core = make("Frame", miniIcon, {
-        Name = "Core",
-        Size = UDim2.fromOffset(44, 44),
-        Position = UDim2.fromOffset(10, 10),
-        BackgroundColor3 = Color3.fromHex("#09182A"),
+    local inner = make("Frame", miniIcon, {
+        Name = "MonogramCore",
+        Size = UDim2.fromOffset(46, 46),
+        Position = UDim2.fromOffset(9, 9),
+        BackgroundColor3 = Color3.fromHex("#081626"),
         BorderSizePixel = 0,
         ZIndex = 102
     })
-    corner(core, 1)
-    stroke(core, Color3.fromHex("#1C5278"), 1, 0.12)
+    corner(inner, 1)
+    stroke(inner, Color3.fromHex("#28658B"), 1, 0.22)
 
-    -- Simbol hub: tiga waypoint mengitari pusat, dihubungkan jalur bercahaya.
-    local routeA = make("Frame", miniIcon, {
-        Name = "RouteSegmentA",
-        Size = UDim2.fromOffset(15, 2),
-        Position = UDim2.fromOffset(19, 21),
-        Rotation = -34,
-        BackgroundColor3 = Color3.fromHex("#49CFFF"),
-        BorderSizePixel = 0,
+    -- Bayangan tipis memberi efek metalik dan kedalaman pada monogram.
+    local shadow = make("TextLabel", miniIcon, {
+        Name = "MonogramShadow",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromOffset(42, 44),
+        Position = UDim2.fromOffset(13, 11),
+        Text = "A",
+        TextColor3 = Color3.fromHex("#020812"),
+        TextSize = 39,
+        Font = Enum.Font.GothamBlack,
         ZIndex = 103
     })
-    corner(routeA, 1)
-    local routeB = make("Frame", miniIcon, {
-        Name = "RouteSegmentB",
-        Size = UDim2.fromOffset(15, 2),
-        Position = UDim2.fromOffset(29, 29),
-        Rotation = 48,
-        BackgroundColor3 = Color3.fromHex("#49CFFF"),
-        BorderSizePixel = 0,
-        ZIndex = 103
-    })
-    corner(routeB, 1)
 
-    local hub = make("Frame", miniIcon, {
-        Name = "HubNode",
-        Size = UDim2.fromOffset(17, 17),
-        Position = UDim2.fromOffset(23.5, 23.5),
-        BackgroundColor3 = Color3.fromHex("#123B5B"),
+    local monogram = make("TextLabel", miniIcon, {
+        Name = "MonogramA",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromOffset(42, 44),
+        Position = UDim2.fromOffset(11, 8),
+        Text = "A",
+        TextColor3 = Color3.fromHex("#D9F7FF"),
+        TextSize = 39,
+        Font = Enum.Font.GothamBlack,
+        ZIndex = 104
+    })
+    stroke(monogram, Color3.fromHex("#45CFFF"), 0.8, 0.28)
+
+    -- Garis aksen seperti potongan cahaya di kaki huruf A.
+    local accent = make("Frame", miniIcon, {
+        Name = "MonogramAccent",
+        Size = UDim2.fromOffset(18, 2),
+        Position = UDim2.fromOffset(23, 47),
+        BackgroundColor3 = Color3.fromHex("#62E4FF"),
         BorderSizePixel = 0,
         ZIndex = 105
     })
-    corner(hub, 1)
-    stroke(hub, Color3.fromHex("#65DFFF"), 1.5, 0)
-    make("TextLabel", hub, {
-        Name = "HubMark",
-        BackgroundTransparency = 1,
-        Size = UDim2.fromScale(1, 1),
-        Text = "A",
-        TextColor3 = T.text,
-        TextSize = 12,
-        Font = Enum.Font.GothamBlack,
-        ZIndex = 106
+    corner(accent, 1)
+    make("UIGradient", accent, {
+        Color = ColorSequence.new(Color3.fromHex("#8AF0FF"), Color3.fromHex("#248DCE")),
+        Rotation = 0
     })
 
-    for _, node in ipairs({
-        {x = 14, y = 13, color = Color3.fromHex("#70E5FF")},
-        {x = 43, y = 15, color = Color3.fromHex("#35BFFF")},
-        {x = 43, y = 43, color = T.ok}
-    }) do
-        local dot = make("Frame", miniIcon, {
-            Name = "WaypointNode",
-            Size = UDim2.fromOffset(7, 7),
-            Position = UDim2.fromOffset(node.x, node.y),
-            BackgroundColor3 = node.color,
-            BorderSizePixel = 0,
-            ZIndex = 107
-        })
-        corner(dot, 1)
-        stroke(dot, T.dark, 1, 0.05)
-    end
-
+    -- Kilau kecil di bezel, sebagai detail identitas ArchHub.
     local glint = make("Frame", miniIcon, {
-        Name = "HubGlint",
-        Size = UDim2.fromOffset(12, 2),
-        Position = UDim2.fromOffset(26, 5),
-        BackgroundColor3 = Color3.fromHex("#8CEBFF"),
+        Name = "BezelGlint",
+        Size = UDim2.fromOffset(9, 2),
+        Position = UDim2.fromOffset(18, 7),
+        Rotation = -35,
+        BackgroundColor3 = Color3.fromHex("#B7F5FF"),
+        BackgroundTransparency = 0.12,
         BorderSizePixel = 0,
-        ZIndex = 108
+        ZIndex = 106
     })
     corner(glint, 1)
 end
