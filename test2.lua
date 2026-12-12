@@ -46,17 +46,17 @@ local T = {
 ---------------------------------------------------------------------
 -- PENGATURAN
 ---------------------------------------------------------------------
-local DEFAULT_DELAY = 5       -- detik (default delay tiap waypoint baru)
-local MIN_DELAY = 0.5
-local MAX_DELAY = 86400
+DEFAULT_DELAY = 5       -- detik (default delay tiap waypoint baru)
+MIN_DELAY = 0.5
+MAX_DELAY = 86400
 
-local SAMPLE_INTERVAL = 0.1   -- rekam 10 titik per detik
-local CORRECT_DIST = 4        -- stud; selisih > ini => snap ke jalur rekaman
-local STEER_GAIN = 0.25       -- kekuatan arahan Humanoid kembali ke jalur
-local LOOP_GAP = 2            -- jeda antar putaran replay (detik)
-local MIN_SPEED, MAX_SPEED = 0.25, 3
+SAMPLE_INTERVAL = 0.1   -- rekam 10 titik per detik
+CORRECT_DIST = 4        -- stud; selisih > ini => snap ke jalur rekaman
+STEER_GAIN = 0.25       -- kekuatan arahan Humanoid kembali ke jalur
+LOOP_GAP = 2            -- jeda antar putaran replay (detik)
+MIN_SPEED, MAX_SPEED = 0.25, 3
 
-local HEADER_H = 46
+HEADER_H = 46
 
 ---------------------------------------------------------------------
 -- STATE
@@ -271,14 +271,14 @@ end
 local camera = workspace.CurrentCamera
 local viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
 
-local NORMAL_W = math.min(660, viewport.X - 20)
-local NORMAL_H = math.min(400, viewport.Y - 20)
-local MAX_W = math.min(820, viewport.X - 10)
-local MAX_H = math.min(520, viewport.Y - 10)
+NORMAL_W = math.min(660, viewport.X - 20)
+NORMAL_H = math.min(400, viewport.Y - 20)
+MAX_W = math.min(820, viewport.X - 10)
+MAX_H = math.min(520, viewport.Y - 10)
 
-local NORMAL_SIZE = UDim2.fromOffset(NORMAL_W, NORMAL_H)
-local MAX_SIZE = UDim2.fromOffset(MAX_W, MAX_H)
-local MIN_SIZE = UDim2.fromOffset(NORMAL_W, HEADER_H)
+NORMAL_SIZE = UDim2.fromOffset(NORMAL_W, NORMAL_H)
+MAX_SIZE = UDim2.fromOffset(MAX_W, MAX_H)
+MIN_SIZE = UDim2.fromOffset(NORMAL_W, HEADER_H)
 
 local playerGui = player:WaitForChild("PlayerGui")
 local previousGui = playerGui:FindFirstChild("ArchHub")
@@ -416,7 +416,7 @@ do
 end
 
 -- HEADER
-local header = make("Frame", main, {
+header = make("Frame", main, {
     Size = UDim2.new(1, 0, 0, HEADER_H),
     BackgroundTransparency = 1
 })
@@ -444,7 +444,7 @@ make("TextLabel", header, {
     TextXAlignment = Enum.TextXAlignment.Left
 })
 
-local function headerButton(text, offsetFromRight, color)
+function headerButton(text, offsetFromRight, color)
     local b = make("TextButton", header, {
         Size = UDim2.fromOffset(28, 26),
         AnchorPoint = Vector2.new(1, 0.5),
@@ -460,9 +460,9 @@ local function headerButton(text, offsetFromRight, color)
     return b
 end
 
-local closeBtn = headerButton("✕", 12, T.danger)
-local maxBtn = headerButton("□", 46, T.text)
-local minBtn = headerButton("–", 80, T.text)
+closeBtn = headerButton("✕", 12, T.danger)
+maxBtn = headerButton("□", 46, T.text)
+minBtn = headerButton("–", 80, T.text)
 
 local searchBox = make("TextBox", header, {
     Size = UDim2.fromOffset(180, 28),
@@ -481,7 +481,7 @@ corner(searchBox, 8)
 stroke(searchBox, T.line, 1, 0)
 
 -- garis pemisah header (glow memudar ke kanan)
-local headerLine = make("Frame", main, {
+headerLine = make("Frame", main, {
     Size = UDim2.new(1, -24, 0, 1),
     Position = UDim2.fromOffset(12, HEADER_H - 1),
     BackgroundColor3 = T.accent,
@@ -503,7 +503,7 @@ local body = make("Frame", main, {
     ClipsDescendants = true
 })
 
-local sidebar = make("Frame", body, {
+sidebar = make("Frame", body, {
     Size = UDim2.new(0, 140, 1, -38),
     Position = UDim2.fromOffset(12, 8),
     BackgroundTransparency = 1
@@ -520,14 +520,14 @@ make("Frame", body, {
     BorderSizePixel = 0
 })
 
-local pageHost = make("Frame", body, {
+pageHost = make("Frame", body, {
     Size = UDim2.new(1, -174, 1, -38),
     Position = UDim2.fromOffset(164, 8),
     BackgroundTransparency = 1
 })
 
 -- FOOTER
-local footer = make("Frame", body, {
+footer = make("Frame", body, {
     Size = UDim2.new(1, 0, 0, 22),
     AnchorPoint = Vector2.new(0, 1),
     Position = UDim2.new(0, 0, 1, 0),
@@ -597,7 +597,7 @@ pages.search = newScroll(pageHost)
 ---------------------------------------------------------------------
 -- PAGE WAYPOINT: UI
 ---------------------------------------------------------------------
-local filterBox = make("TextBox", pages.wp, {
+filterBox = make("TextBox", pages.wp, {
     Size = UDim2.new(1, -206, 0, 30),
     BackgroundColor3 = T.panel,
     PlaceholderText = "Filter waypoint...",
@@ -611,7 +611,7 @@ local filterBox = make("TextBox", pages.wp, {
 corner(filterBox, 8)
 stroke(filterBox, T.line, 1, 0)
 
-local list = make("ScrollingFrame", pages.wp, {
+list = make("ScrollingFrame", pages.wp, {
     Size = UDim2.new(1, -206, 1, -36),
     Position = UDim2.fromOffset(0, 36),
     BackgroundColor3 = T.panel,
@@ -634,7 +634,7 @@ make("UIPadding", list, {
     PaddingBottom = UDim.new(0, 4)
 })
 
-local wpRight = make("Frame", pages.wp, {
+wpRight = make("Frame", pages.wp, {
     Size = UDim2.new(0, 196, 1, 0),
     AnchorPoint = Vector2.new(1, 0),
     Position = UDim2.new(1, 0, 0, 0),
@@ -645,12 +645,12 @@ make("UIListLayout", wpRight, {
     SortOrder = Enum.SortOrder.LayoutOrder
 })
 
-local saveBtn = styledButton(wpRight, "+ SAVE POSITION", T.accent, T.dark, 36, 1)
+saveBtn = styledButton(wpRight, "+ SAVE POSITION", T.accent, T.dark, 36, 1)
 
-local tpBtn = styledButton(wpRight, "TELEPORT", T.panel2, T.accent, 36, 2)
+tpBtn = styledButton(wpRight, "TELEPORT", T.panel2, T.accent, 36, 2)
 stroke(tpBtn, T.accent, 1, 0.3)
 
-local delayRow = make("Frame", wpRight, {
+delayRow = make("Frame", wpRight, {
     Size = UDim2.new(1, 0, 0, 30),
     LayoutOrder = 3,
     BackgroundTransparency = 1
@@ -664,7 +664,7 @@ make("TextLabel", delayRow, {
     Font = Enum.Font.Code,
     TextXAlignment = Enum.TextXAlignment.Left
 })
-local delayBox = make("TextBox", delayRow, {
+delayBox = make("TextBox", delayRow, {
     Size = UDim2.new(1, -54, 1, 0),
     Position = UDim2.fromOffset(54, 0),
     BackgroundColor3 = T.panel,
@@ -679,7 +679,7 @@ local delayBox = make("TextBox", delayRow, {
 corner(delayBox, 8)
 stroke(delayBox, T.line, 1, 0)
 
-local wpActionRow = make("Frame", wpRight, {
+wpActionRow = make("Frame", wpRight, {
     Size = UDim2.new(1, 0, 0, 30),
     LayoutOrder = 4,
     BackgroundTransparency = 1
@@ -704,13 +704,13 @@ local function halfButton(parent, text, order, color, textColor)
     return b
 end
 
-local renameBtn = halfButton(wpActionRow, "RENAME", 1, T.panel2)
-local favBtn = halfButton(wpActionRow, "FAVORITE", 2, T.panel2)
+renameBtn = halfButton(wpActionRow, "RENAME", 1, T.panel2)
+favBtn = halfButton(wpActionRow, "FAVORITE", 2, T.panel2)
 
-local deleteBtn = styledButton(wpRight, "DELETE", T.panel, T.danger, 30, 5)
+deleteBtn = styledButton(wpRight, "DELETE", T.panel, T.danger, 30, 5)
 stroke(deleteBtn, T.danger, 1, 0.55)
 
-local wpInfo = make("TextLabel", wpRight, {
+wpInfo = make("TextLabel", wpRight, {
     Size = UDim2.new(1, 0, 0, 60),
     LayoutOrder = 6,
     BackgroundTransparency = 1,
@@ -741,12 +741,12 @@ end
 ---------------------------------------------------------------------
 -- PAGE RECORD: UI
 ---------------------------------------------------------------------
-local recLeft = make("Frame", pages.rec, {
+recLeft = make("Frame", pages.rec, {
     Size = UDim2.new(0, 210, 1, 0),
     BackgroundTransparency = 1
 })
 
-local recList = make("ScrollingFrame", recLeft, {
+recList = make("ScrollingFrame", recLeft, {
     Size = UDim2.new(1, 0, 1, -36),
     BackgroundColor3 = T.panel,
     BorderSizePixel = 0,
@@ -768,7 +768,7 @@ make("UIPadding", recList, {
     PaddingBottom = UDim.new(0, 4)
 })
 
-local recActionRow = make("Frame", recLeft, {
+recActionRow = make("Frame", recLeft, {
     Size = UDim2.new(1, 0, 0, 30),
     AnchorPoint = Vector2.new(0, 1),
     Position = UDim2.new(0, 0, 1, 0),
@@ -779,11 +779,11 @@ make("UIListLayout", recActionRow, {
     Padding = UDim.new(0, 6),
     SortOrder = Enum.SortOrder.LayoutOrder
 })
-local recRenameBtn = halfButton(recActionRow, "RENAME", 1, T.panel2)
-local recDeleteBtn = halfButton(recActionRow, "DELETE", 2, T.panel, T.danger)
+recRenameBtn = halfButton(recActionRow, "RENAME", 1, T.panel2)
+recDeleteBtn = halfButton(recActionRow, "DELETE", 2, T.panel, T.danger)
 stroke(recDeleteBtn, T.danger, 1, 0.55)
 
-local recRight = newScroll(pages.rec)
+recRight = newScroll(pages.rec)
 recRight.Position = UDim2.fromOffset(220, 0)
 recRight.Size = UDim2.new(1, -220, 1, 0)
 recRight.Visible = true
@@ -791,7 +791,7 @@ recRight.Visible = true
 sectionTitle(recRight, "RECORDER", 0)
 
 -- baris speed
-local speedRow = make("Frame", recRight, {
+speedRow = make("Frame", recRight, {
     Size = UDim2.new(1, -6, 0, 40),
     LayoutOrder = 100,
     BackgroundColor3 = T.panel
@@ -808,7 +808,7 @@ make("TextLabel", speedRow, {
     Font = Enum.Font.Gotham,
     TextXAlignment = Enum.TextXAlignment.Left
 })
-local speedBox = make("TextBox", speedRow, {
+speedBox = make("TextBox", speedRow, {
     Size = UDim2.fromOffset(64, 24),
     AnchorPoint = Vector2.new(1, 0.5),
     Position = UDim2.new(1, -10, 0.5, 0),
@@ -822,12 +822,12 @@ local speedBox = make("TextBox", speedRow, {
 corner(speedBox, 6)
 stroke(speedBox, T.line, 1, 0)
 
-local recStatusLbl = noteLabel(recRight, "Idle", 101, T.ok, 18)
-local recInfoLbl = noteLabel(recRight, "Belum ada rekaman", 102, T.muted, 30)
+recStatusLbl = noteLabel(recRight, "Idle", 101, T.ok, 18)
+recInfoLbl = noteLabel(recRight, "Belum ada rekaman", 102, T.muted, 30)
 
 sectionTitle(recRight, "PERSISTENT STORAGE", 103)
 noteLabel(recRight, "Rekaman otomatis disimpan ke file executor dan dimuat saat execute berikutnya. Membutuhkan readfile/writefile.", 104, T.muted, 42)
-local saveRecordingsBtn = styledButton(recRight, "SAVE RECORDINGS NOW", T.panel2, T.accent, 30, 105)
+saveRecordingsBtn = styledButton(recRight, "SAVE RECORDINGS NOW", T.panel2, T.accent, 30, 105)
 stroke(saveRecordingsBtn, T.accent, 1, 0.35)
 
 local function setRecStatus(text) recStatusLbl.Text = text end
@@ -1757,11 +1757,11 @@ end)
 ---------------------------------------------------------------------
 -- OPERATION RECORDER: UI + INPUT CAPTURE + PLAYBACK
 ---------------------------------------------------------------------
-local opStatus = noteLabel(pages.operation, "Status: IDLE", 1, T.ok, 20)
-local opTimer = noteLabel(pages.operation, "00:00.00 · 0 actions", 2, T.text, 30)
+opStatus = noteLabel(pages.operation, "Status: IDLE", 1, T.ok, 20)
+opTimer = noteLabel(pages.operation, "00:00.00 · 0 actions", 2, T.text, 30)
 noteLabel(pages.operation, "Merekam kursor UI game, klik kiri/kanan, dan tombol keyboard. GUI ArchHub dan kolom teks dikecualikan. Data disimpan ke file executor.", 3, T.muted, 42)
 
-local opControlRow = make("Frame", pages.operation, {
+opControlRow = make("Frame", pages.operation, {
     Size = UDim2.new(1, -6, 0, 34), LayoutOrder = 4,
     BackgroundTransparency = 1
 })
@@ -1769,7 +1769,7 @@ make("UIListLayout", opControlRow, {
     FillDirection = Enum.FillDirection.Horizontal,
     Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder
 })
-local function operationButton(text, order, color, textColor)
+function operationButton(text, order, color, textColor)
     local b = make("TextButton", opControlRow, {
         Size = UDim2.new(0.25, -4, 1, 0), LayoutOrder = order,
         BackgroundColor3 = color, Text = text, TextColor3 = textColor or T.text,
@@ -1778,12 +1778,12 @@ local function operationButton(text, order, color, textColor)
     corner(b, 7)
     return b
 end
-local opRecordBtn = operationButton("● REC", 1, T.danger)
-local opPauseBtn = operationButton("Ⅱ PAUSE", 2, T.panel2)
-local opStopBtn = operationButton("■ STOP", 3, T.panel)
-local opPlayBtn = operationButton("▶ PLAY", 4, T.running)
+opRecordBtn = operationButton("● REC", 1, T.danger)
+opPauseBtn = operationButton("Ⅱ PAUSE", 2, T.panel2)
+opStopBtn = operationButton("■ STOP", 3, T.panel)
+opPlayBtn = operationButton("▶ PLAY", 4, T.running)
 
-local opSettingsRow = make("Frame", pages.operation, {
+opSettingsRow = make("Frame", pages.operation, {
     Size = UDim2.new(1, -6, 0, 38), LayoutOrder = 5,
     BackgroundColor3 = T.panel
 })
@@ -1795,7 +1795,7 @@ make("TextLabel", opSettingsRow, {
     TextColor3 = T.text, TextSize = 12, Font = Enum.Font.Gotham,
     TextXAlignment = Enum.TextXAlignment.Left
 })
-local opSpeedBox = make("TextBox", opSettingsRow, {
+opSpeedBox = make("TextBox", opSettingsRow, {
     Size = UDim2.fromOffset(56, 24), AnchorPoint = Vector2.new(1, 0.5),
     Position = UDim2.new(0.67, 0, 0.5, 0), BackgroundColor3 = T.panel2,
     Text = "1x", TextColor3 = T.text, ClearTextOnFocus = false,
@@ -1803,7 +1803,7 @@ local opSpeedBox = make("TextBox", opSettingsRow, {
 })
 corner(opSpeedBox, 6)
 stroke(opSpeedBox, T.line, 1, 0)
-local opLoopBtn = make("TextButton", opSettingsRow, {
+opLoopBtn = make("TextButton", opSettingsRow, {
     Size = UDim2.fromOffset(64, 24), AnchorPoint = Vector2.new(1, 0.5),
     Position = UDim2.new(1, -8, 0.5, 0), BackgroundColor3 = T.off,
     Text = "LOOP OFF", TextColor3 = T.muted, Font = Enum.Font.Code,
@@ -1811,9 +1811,9 @@ local opLoopBtn = make("TextButton", opSettingsRow, {
 })
 corner(opLoopBtn, 6)
 
-local opInfo = noteLabel(pages.operation, "Belum ada operation tersimpan.", 6, T.muted, 22)
+opInfo = noteLabel(pages.operation, "Belum ada operation tersimpan.", 6, T.muted, 22)
 sectionTitle(pages.operation, "SAVED OPERATIONS", 7)
-local opList = make("ScrollingFrame", pages.operation, {
+opList = make("ScrollingFrame", pages.operation, {
     Size = UDim2.new(1, -6, 0, 150), LayoutOrder = 8,
     BackgroundColor3 = T.panel, BorderSizePixel = 0,
     ScrollBarThickness = 3, ScrollBarImageColor3 = T.accent,
@@ -2119,8 +2119,8 @@ opSpeedBox.FocusLost:Connect(function()
     opSpeedBox.Text = string.format("%gx", operationSpeed)
 end)
 
-local opRenameBtn = styledButton(pages.operation, "RENAME SELECTED", T.panel2, T.text, 30, 9)
-local opDeleteBtn = styledButton(pages.operation, "DELETE SELECTED", T.panel, T.danger, 30, 10)
+opRenameBtn = styledButton(pages.operation, "RENAME SELECTED", T.panel2, T.text, 30, 9)
+opDeleteBtn = styledButton(pages.operation, "DELETE SELECTED", T.panel, T.danger, 30, 10)
 stroke(opDeleteBtn, T.danger, 1, 0.5)
 opRenameBtn.MouseButton1Click:Connect(function()
     local rec = operationSelected and operationRecords[operationSelected]
