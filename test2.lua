@@ -7,8 +7,8 @@
 -- Tab Operation: rekam dan replay interaksi kursor UI, klik mouse, dan keyboard (session-only)
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
 -- Tab Settings : pengaturan hotkey terpusat, minimize, teleport, animasi UI, Anti AFK
--- PENYIMPANAN  : waypoint disimpan per PlaceId; Record + Operation disimpan ke file executor.
---                 Hotkey dan pin tetap session-only.
+-- PENYIMPANAN  : rekaman Record + Operation disimpan ke file executor (jika didukung).
+--                 Waypoint, hotkey, dan pin tetap session-only.
 --
 -- HOTKEY KUSTOM: atur seluruh hotkey dari halaman Settings.
 --   Esc = batal, Backspace = kosongkan saat mengatur hotkey di Settings.
@@ -862,11 +862,6 @@ do
     end
 
     local function chooseStoragePath()
-        -- Jika file folder sudah ada, gunakan lokasi itu walau isfolder tidak tersedia.
-        if fileExists(folderFile) then
-            storageFile = folderFile
-            return storageFile
-        end
         if type(makefolder) == "function" then
             pcall(function()
                 local exists = false
@@ -977,225 +972,6 @@ saveRecordingsBtn.MouseButton1Click:Connect(function()
         toast("Gagal menyimpan rekaman; cek dukungan executor", T.warn)
     end
 end)
-
-
----------------------------------------------------------------------
--- PERSISTENT WAYPOINT STORAGE
--- File lokal executor, dipisahkan per PlaceId agar waypoint tiap map
--- tidak bercampur. Tidak mengirim data ke server.
----------------------------------------------------------------------
-local WaypointStorage = {}
-do
-    local HttpService = game:GetService("HttpService")
-    local folderName = "ArchHub"
-    local mapId = tostring(game.PlaceId)
-    local folderFile = folderName .. "/waypoints_" .. mapId .. "_v1.json"
-    local flatFile = "ArchHub_waypoints_" .. mapId .. "_v1.json"
-    local storageFile = flatFile
-    local saveToken = 0
-
-    local function storageAvailable()
-        return type(readfile) == "function" and type(writefile) == "function"
-    end
-
-    local function fileExists(path)
-        if type(isfile) == "function" then
-            local ok, result = pcall(isfile, path)
-            if ok and result == true then return true end
-        end
-        local ok = pcall(readfile, path)
-        return ok
-    end
-
-    local function chooseStoragePath()
-        if type(makefolder) == "function" then
-            local folderReady = false
-            if type(isfolder) == "function" then
-                local ok, exists = pcall(isfolder, folderName)
-                folderReady = ok and exists == true
-            end
-            if not folderReady then
-                local ok = pcall(makefolder, folderName)
-                folderReady = ok
-            end
-            if folderReady then
-                storageFile = folderFile
-                return storageFile
-            end
-        end
-        storageFile = flatFile
-        return storageFile
-    end
-
-    local function roundNumber(value, decimals)
-        local factor = 10 ^ decimals
-        return math.floor(value * factor + 0.5) / factor
-    end
-
-    local function encodeWaypoint(wp)
-        local position = wp.cframe.Position
-        local rx, ry, rz = wp.cframe:ToOrientation()
-        return {
-            name = tostring(wp.name or "Waypoint"),
-            position = {
-                roundNumber(position.X, 2),
-                roundNumber(position.Y, 2),
-                roundNumber(position.Z, 2)
-            },
-            rotation = {
-                roundNumber(rx, 3),
-                roundNumber(ry, 3),
-                roundNumber(rz, 3)
-            },
-            favorite = wp.favorite == true,
-            delay = tonumber(wp.delay) or DEFAULT_DELAY
-        }
-    end
-
-    local function validNumbers(values, count)
-        if type(values) ~= "table" then return false end
-        for i = 1, count do
-            local value = tonumber(values[i])
-            if not value or value ~= value or value == math.huge or value == -math.huge then
-                return false
-            end
-        end
-        return true
-    end
-
-    local function decodeWaypoint(data)
-        if type(data) ~= "table" then return nil end
-
-        -- Format ini menyimpan posisi dan orientasi secara terpisah.
-        if not validNumbers(data.position, 3) or not validNumbers(data.rotation, 3) then
-            return nil
-        end
-
-        local ok, cf = pcall(function()
-            return CFrame.new(
-                tonumber(data.position[1]),
-                tonumber(data.position[2]),
-                tonumber(data.position[3])
-            ) * CFrame.fromOrientation(
-                tonumber(data.rotation[1]),
-                tonumber(data.rotation[2]),
-                tonumber(data.rotation[3])
-            )
-        end)
-        if not ok then return nil end
-
-        local delay = tonumber(data.delay) or DEFAULT_DELAY
-        if delay ~= delay or delay == math.huge or delay == -math.huge then
-            delay = DEFAULT_DELAY
-        end
-
-        return {
-            name = type(data.name) == "string" and data.name or "Waypoint",
-            cframe = cf,
-            favorite = data.favorite == true,
-            delay = math.clamp(delay, MIN_DELAY, MAX_DELAY)
-        }
-    end
-
-    function WaypointStorage.save()
-        if not storageAvailable() then
-            return false, "File API readfile/writefile tidak tersedia"
-        end
-
-        local payload = {
-            version = 1,
-            placeId = game.PlaceId,
-            waypoints = {}
-        }
-
-        for index, wp in ipairs(waypoints) do
-            payload.waypoints[index] = encodeWaypoint(wp)
-        end
-
-        local okEncode, encoded = pcall(function()
-            return HttpService:JSONEncode(payload)
-        end)
-        if not okEncode then
-            return false, "Gagal mengubah waypoint menjadi JSON"
-        end
-
-        local targetPath = chooseStoragePath()
-        local okWrite, writeError = pcall(writefile, targetPath, encoded)
-
-        -- Jika folder tidak bisa ditulis, gunakan file datar sebagai fallback.
-        if not okWrite and targetPath == folderFile then
-            storageFile = flatFile
-            targetPath = flatFile
-            okWrite, writeError = pcall(writefile, targetPath, encoded)
-        end
-
-        if not okWrite then
-            return false, tostring(writeError)
-        end
-        return true, targetPath
-    end
-
-    function WaypointStorage.scheduleSave()
-        if not storageAvailable() then return end
-        saveToken += 1
-        local token = saveToken
-        task.delay(0.8, function()
-            if token ~= saveToken then return end
-            local ok, result = WaypointStorage.save()
-            if not ok then
-                warn("[ArchHub] Gagal menyimpan waypoint: " .. tostring(result))
-            end
-        end)
-    end
-
-    function WaypointStorage.load()
-        if not storageAvailable() then
-            return false, "File API readfile/writefile tidak tersedia"
-        end
-
-        local targetPath
-        if fileExists(folderFile) then
-            targetPath = folderFile
-        elseif fileExists(flatFile) then
-            targetPath = flatFile
-        else
-            return false, "Belum ada file waypoint untuk map ini"
-        end
-        storageFile = targetPath
-
-        local okRead, raw = pcall(readfile, targetPath)
-        if not okRead or type(raw) ~= "string" or raw == "" then
-            return false, "File waypoint tidak bisa dibaca"
-        end
-
-        local okDecode, payload = pcall(function()
-            return HttpService:JSONDecode(raw)
-        end)
-        if not okDecode or type(payload) ~= "table"
-            or payload.version ~= 1
-            or tostring(payload.placeId) ~= mapId
-            or type(payload.waypoints) ~= "table" then
-            return false, "Format file waypoint tidak valid"
-        end
-
-        local loaded = {}
-        for _, saved in ipairs(payload.waypoints) do
-            local wp = decodeWaypoint(saved)
-            if wp then
-                table.insert(loaded, wp)
-            end
-        end
-
-        waypoints = loaded
-        selected = nil
-        lastClickIndex = nil
-        return true, #loaded
-    end
-
-    function WaypointStorage.getPath()
-        return storageFile
-    end
-end
 
 ---------------------------------------------------------------------
 -- HELPER KARAKTER
@@ -1373,7 +1149,6 @@ saveBtn.MouseButton1Click:Connect(function()
     setInfo("Saved: " .. waypoints[selected].name)
     toast("Posisi disimpan: " .. waypoints[selected].name, T.ok)
     refresh()
-    WaypointStorage.scheduleSave()
 end)
 
 filterBox:GetPropertyChangedSignal("Text"):Connect(function() refresh() end)
@@ -1398,7 +1173,6 @@ delayBox.FocusLost:Connect(function()
     if value then
         wp.delay = value
         setInfo(wp.name .. "\nDelay: " .. fmtDuration(value))
-        WaypointStorage.scheduleSave()
     else
         setInfo("Delay tidak valid (contoh: 5, 30s, 2m, 1m30s)")
     end
@@ -1416,7 +1190,6 @@ renameBtn.MouseButton1Click:Connect(function()
         if text ~= "" then
             wp.name = text
             setInfo("Selected: " .. wp.name .. "\nDelay: " .. fmtDuration(wp.delay))
-            WaypointStorage.scheduleSave()
         end
         refresh()
     end)
@@ -1426,7 +1199,6 @@ favBtn.MouseButton1Click:Connect(function()
     if not selected or not waypoints[selected] then return end
     waypoints[selected].favorite = not waypoints[selected].favorite
     refresh()
-    WaypointStorage.scheduleSave()
 end)
 
 deleteBtn.MouseButton1Click:Connect(function()
@@ -1436,7 +1208,6 @@ deleteBtn.MouseButton1Click:Connect(function()
     lastClickIndex = nil
     setInfo("Selected: none")
     refresh()
-    WaypointStorage.scheduleSave()
 end)
 
 ---------------------------------------------------------------------
@@ -2527,7 +2298,6 @@ closeBtn.MouseButton1Click:Connect(function()
     stopPlayback("")
     if operationRecording then operationStopRecording() end
     if operationPlaying then operationStopPlayback("Playback dihentikan") end
-    WaypointStorage.save()
     operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN = operationRuntimeEnv.__ARCHHUB_OPERATION_TOKEN + 1
     for _, c in ipairs(connections) do
         c:Disconnect()
@@ -2905,7 +2675,7 @@ for i, def in ipairs(features) do
     updateKey()
 end
 
-noteLabel(pages.settings, "Waypoint disimpan otomatis per map (PlaceId). Rekaman Record dan Operation juga tersimpan di file executor jika readfile/writefile tersedia. Pin dan hotkey tetap session-only.", 999, T.muted, 48)
+noteLabel(pages.settings, "Waypoint, pin, dan hotkey bersifat session-only. Rekaman Record dan Operation tersimpan permanen di file executor (jika readfile/writefile tersedia). Semua hotkey diatur dari sini.", 999, T.muted, 48)
 
 ---------------------------------------------------------------------
 -- TAB SIDEBAR + PENCARIAN FITUR
@@ -3103,12 +2873,6 @@ end))
 local initMsg = "ArchHub siap · Rekaman persistent storage · hotkey di Settings"
 local initColor = T.accent
 showTab("wp")
-local waypointLoaded, waypointCount = WaypointStorage.load()
-if waypointLoaded then
-    setInfo(string.format("Dimuat: %d waypoint dari file map ini", waypointCount))
-elseif waypointCount then
-    setInfo(waypointCount)
-end
 updateAllRows()
 refresh()
 refreshRec()
