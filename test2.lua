@@ -309,6 +309,27 @@ make("UIGradient", main, {
     Rotation = 90
 })
 
+-- Ikon mengambang yang menggantikan header ketika window diminimize.
+local miniIcon = make("TextButton", gui, {
+    Name = "ArchHubMiniIcon",
+    Size = UDim2.fromOffset(54, 54),
+    Position = UDim2.fromOffset(24, 120),
+    BackgroundColor3 = T.panel,
+    Text = "A",
+    TextColor3 = T.accent,
+    TextSize = 25,
+    Font = Enum.Font.GothamBlack,
+    AutoButtonColor = true,
+    Visible = false,
+    ZIndex = 100
+})
+corner(miniIcon, 1)
+stroke(miniIcon, T.accent, 2, 0.08)
+make("UIGradient", miniIcon, {
+    Color = ColorSequence.new(T.bg2, T.panel2),
+    Rotation = 45
+})
+
 -- HEADER
 local header = make("Frame", main, {
     Size = UDim2.new(1, 0, 0, HEADER_H),
@@ -2043,17 +2064,31 @@ end)
 local function applyMode(newMode)
     mode = newMode
 
-    local targetSize
     if mode == "min" then
-        targetSize = MIN_SIZE
+        -- Posisikan ikon di tengah window sebelum menyembunyikan window.
+        local absPos = main.AbsolutePosition
+        local absSize = main.AbsoluteSize
+        miniIcon.Position = UDim2.fromOffset(
+            absPos.X + absSize.X / 2 - 27,
+            absPos.Y + absSize.Y / 2 - 27
+        )
+        body.Visible = false
+        main.Visible = false
+        miniIcon.Visible = true
         minBtn.Text = "▢"
-    elseif mode == "max" then
+        return
+    end
+
+    miniIcon.Visible = false
+    main.Visible = true
+    body.Visible = true
+
+    local targetSize
+    if mode == "max" then
         targetSize = MAX_SIZE
-        body.Visible = true
         minBtn.Text = "–"
     else
         targetSize = NORMAL_SIZE
-        body.Visible = true
         minBtn.Text = "–"
     end
 
@@ -2063,9 +2098,7 @@ local function applyMode(newMode)
         {Size = targetSize}
     )
     tween.Completed:Connect(function()
-        if mode == "min" then
-            body.Visible = false -- isi disembunyikan, header tetap
-        else
+        if mode ~= "min" then
             refresh()
             refreshRec()
         end
@@ -2073,7 +2106,7 @@ local function applyMode(newMode)
     tween:Play()
 end
 
--- minimize: toggle antara minimize dan normal (rute/replay tetap berjalan saat minimize)
+-- Minimize mengubah window menjadi satu ikon; klik ikon untuk membuka kembali.
 local function toggleMinimize()
     if mode == "min" then
         applyMode("normal")
@@ -2083,6 +2116,11 @@ local function toggleMinimize()
 end
 
 minBtn.MouseButton1Click:Connect(toggleMinimize)
+miniIcon.MouseButton1Click:Connect(function()
+    if mode == "min" then
+        applyMode("normal")
+    end
+end)
 
 -- maximize: toggle antara maximize dan normal (kalau sedang minimize -> normal)
 maxBtn.MouseButton1Click:Connect(function()
