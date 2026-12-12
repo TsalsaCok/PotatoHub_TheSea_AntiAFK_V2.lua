@@ -750,7 +750,8 @@ do
             local ok, result = pcall(isfile, path)
             if ok and result == true then return true end
         end
-        return pcall(readfile, path)
+        local readOk, contents = pcall(readfile, path)
+        return readOk and type(contents) == "string"
     end
 
     local function choosePath()
@@ -785,11 +786,17 @@ do
         local ok, encoded = pcall(function() return HttpService:JSONEncode(payload) end)
         if not ok then return false end
         local path = choosePath()
-        local writeOk = pcall(writefile, path, encoded)
+        -- Executor tertentu mengembalikan nil saat writefile berhasil.
+        -- Gagal hanya jika pcall error atau hasilnya false secara eksplisit.
+        local callOk, writeResult = pcall(writefile, path, encoded)
+        local writeOk = callOk and writeResult ~= false
+
         if not writeOk and path == folderFile then
             storageFile = flatFile
-            writeOk = pcall(writefile, flatFile, encoded)
+            local fallbackCallOk, fallbackResult = pcall(writefile, flatFile, encoded)
+            writeOk = fallbackCallOk and fallbackResult ~= false
         end
+
         return writeOk
     end
 
@@ -822,6 +829,33 @@ do
         selected = #waypoints > 0 and 1 or nil
         return #waypoints
     end
+end
+
+---------------------------------------------------------------------
+-- WAYPOINT AUTO-SAVE (DEBOUNCE)
+-- Perubahan yang berdekatan digabung menjadi satu penulisan file.
+---------------------------------------------------------------------
+local waypointSaveToken = 0
+local WAYPOINT_SAVE_DELAY = 1
+
+local function scheduleWaypointSave()
+    waypointSaveToken += 1
+    local token = waypointSaveToken
+
+    task.delay(WAYPOINT_SAVE_DELAY, function()
+        -- Abaikan callback lama jika ada perubahan waypoint yang lebih baru.
+        if token ~= waypointSaveToken then
+            return
+        end
+
+        local callOk, saveResult = pcall(function()
+            return WaypointStorage.save()
+        end)
+
+        if not callOk or saveResult ~= true then
+            warn("[ArchHub] Waypoint auto-save gagal:", saveResult)
+        end
+    end)
 end
 
 ---------------------------------------------------------------------
@@ -1262,7 +1296,7 @@ table.insert(connections, UIS.InputEnded:Connect(function(input)
         table.insert(waypoints, target, movedWp)
         selected = target
         lastClickIndex, lastClickTime = nil, 0
-        WaypointStorage.save()
+        scheduleWaypointSave()
         setInfo("Urutan waypoint diperbarui: " .. movedWp.name)
         refresh()
     end
@@ -1285,7 +1319,7 @@ saveBtn.MouseButton1Click:Connect(function()
 
     selected = #waypoints
     setInfo("Saved: " .. waypoints[selected].name)
-    WaypointStorage.save()
+    scheduleWaypointSave()
     toast("Posisi disimpan: " .. waypoints[selected].name, T.ok)
     refresh()
 end)
@@ -1311,7 +1345,7 @@ delayBox.FocusLost:Connect(function()
     local value = parseDuration(delayBox.Text)
     if value then
         wp.delay = value
-        WaypointStorage.save()
+        scheduleWaypointSave()
         setInfo(wp.name .. "\nDelay: " .. fmtDuration(value))
     else
         setInfo("Delay tidak valid (contoh: 5, 30s, 2m, 1m30s)")
@@ -1329,7 +1363,7 @@ renameBtn.MouseButton1Click:Connect(function()
     promptRename(pages.wp, wp.name, function(text)
         if text ~= "" then
             wp.name = text
-            WaypointStorage.save()
+            scheduleWaypointSave()
             setInfo("Selected: " .. wp.name .. "\nDelay: " .. fmtDuration(wp.delay))
         end
         refresh()
@@ -1339,14 +1373,14 @@ end)
 favBtn.MouseButton1Click:Connect(function()
     if not selected or not waypoints[selected] then return end
     waypoints[selected].favorite = not waypoints[selected].favorite
-    WaypointStorage.save()
+    scheduleWaypointSave()
     refresh()
 end)
 
 deleteBtn.MouseButton1Click:Connect(function()
     if not selected or not waypoints[selected] then return end
     table.remove(waypoints, selected)
-    WaypointStorage.save()
+    scheduleWaypointSave()
     selected = nil
     lastClickIndex = nil
     setInfo("Selected: none")
