@@ -309,115 +309,110 @@ make("UIGradient", main, {
     Rotation = 90
 })
 
--- ArchHub insignia: emblem lingkaran dengan simpul waypoint dan jalur koneksi.
+-- ArchHub insignia v2: orb gelap, cincin komet, huruf A rute, denyut waypoint.
+-- Warna cincin: biru = idle, hijau = route/replay, merah = merekam.
 local miniIcon = make("TextButton", gui, {
     Name = "ArchHubMiniIcon",
     Size = UDim2.fromOffset(64, 64),
     Position = UDim2.new(0.5, -32, 0, 0),
     BackgroundColor3 = T.dark,
-    BackgroundTransparency = 0,
+    BorderSizePixel = 0,
     Text = "",
     AutoButtonColor = false,
     Visible = false,
-    ZIndex = 100,
-    ClipsDescendants = false
-})
-corner(miniIcon, 1)
-stroke(miniIcon, T.accent, 2, 0.02)
-make("UIGradient", miniIcon, {
-    Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromHex("#1A4264")),
-        ColorSequenceKeypoint.new(0.52, Color3.fromHex("#0D2038")),
-        ColorSequenceKeypoint.new(1, Color3.fromHex("#050C18"))
-    }),
-    Rotation = 135
+    ZIndex = 100
 })
 
 do
-    -- A Monogram: emblem premium dengan huruf A geometris, bukan simbol waypoint.
-    local bezel = make("Frame", miniIcon, {
-        Name = "MonogramBezel",
-        Size = UDim2.fromOffset(56, 56),
-        Position = UDim2.fromOffset(4, 4),
-        BackgroundColor3 = Color3.fromHex("#102B46"),
-        BorderSizePixel = 0,
-        ZIndex = 101
-    })
-    corner(bezel, 1)
-    stroke(bezel, Color3.fromHex("#4ABFEA"), 1.2, 0.16)
-    make("UIGradient", bezel, {
-        Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, Color3.fromHex("#1B4567")),
-            ColorSequenceKeypoint.new(0.5, Color3.fromHex("#102943")),
-            ColorSequenceKeypoint.new(1, Color3.fromHex("#081526"))
-        }),
-        Rotation = 135
+    local white = Color3.new(1, 1, 1)
+
+    local function round(obj)
+        make("UICorner", obj, {CornerRadius = UDim.new(1, 0)})
+        return obj
+    end
+
+    local function circle(x, y, size, color, z, transparency)
+        return round(make("Frame", miniIcon, {
+            Size = UDim2.fromOffset(size, size),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromOffset(x, y),
+            BackgroundColor3 = color,
+            BackgroundTransparency = transparency or 0,
+            BorderSizePixel = 0,
+            ZIndex = z
+        }))
+    end
+
+    local function line(x1, y1, x2, y2, color)
+        local dx, dy = x2 - x1, y2 - y1
+        local l = round(make("Frame", miniIcon, {
+            Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + 6, 6),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromOffset((x1 + x2) / 2, (y1 + y2) / 2),
+            Rotation = math.deg(math.atan2(dy, dx)),
+            BackgroundColor3 = color,
+            BorderSizePixel = 0,
+            ZIndex = 103
+        }))
+        return l
+    end
+
+    round(miniIcon)
+
+    -- cincin komet
+    local ring = stroke(miniIcon, white, 3, 0)
+    local comet = make("UIGradient", ring, {
+        Color = ColorSequence.new(T.accent),
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0),
+            NumberSequenceKeypoint.new(0.45, 0.25),
+            NumberSequenceKeypoint.new(1, 0.9)
+        })
     })
 
-    local inner = make("Frame", miniIcon, {
-        Name = "MonogramCore",
-        Size = UDim2.fromOffset(46, 46),
-        Position = UDim2.fromOffset(9, 9),
-        BackgroundColor3 = Color3.fromHex("#081626"),
-        BorderSizePixel = 0,
-        ZIndex = 102
-    })
-    corner(inner, 1)
-    stroke(inner, Color3.fromHex("#28658B"), 1, 0.22)
+    -- cincin dalam tipis
+    local halo = circle(32, 32, 52, T.panel2, 101)
+    local haloStroke = stroke(halo, T.accent, 1, 0.75)
 
-    -- Bayangan tipis memberi efek metalik dan kedalaman pada monogram.
-    local shadow = make("TextLabel", miniIcon, {
-        Name = "MonogramShadow",
-        BackgroundTransparency = 1,
-        Size = UDim2.fromOffset(42, 44),
-        Position = UDim2.fromOffset(13, 11),
-        Text = "A",
-        TextColor3 = Color3.fromHex("#020812"),
-        TextSize = 39,
-        Font = Enum.Font.GothamBlack,
-        ZIndex = 103
-    })
+    line(32, 18, 21, 46, white)
+    line(32, 18, 43, 46, white)
+    local bar = line(25, 37, 39, 37, T.accent)
 
-    local monogram = make("TextLabel", miniIcon, {
-        Name = "MonogramA",
-        BackgroundTransparency = 1,
-        Size = UDim2.fromOffset(42, 44),
-        Position = UDim2.fromOffset(11, 8),
-        Text = "A",
-        TextColor3 = Color3.fromHex("#D9F7FF"),
-        TextSize = 39,
-        Font = Enum.Font.GothamBlack,
-        ZIndex = 104
-    })
-    stroke(monogram, Color3.fromHex("#45CFFF"), 0.8, 0.28)
+    -- denyut di puncak A
+    local pulse = circle(32, 18, 12, white, 102, 1)
+    local pulseStroke = stroke(pulse, T.accent, 1.5, 0)
+    circle(32, 18, 12, white, 104)
+    local core = circle(32, 18, 6, T.accent, 105)
 
-    -- Garis aksen seperti potongan cahaya di kaki huruf A.
-    local accent = make("Frame", miniIcon, {
-        Name = "MonogramAccent",
-        Size = UDim2.fromOffset(18, 2),
-        Position = UDim2.fromOffset(23, 47),
-        BackgroundColor3 = Color3.fromHex("#62E4FF"),
-        BorderSizePixel = 0,
-        ZIndex = 105
-    })
-    corner(accent, 1)
-    make("UIGradient", accent, {
-        Color = ColorSequence.new(Color3.fromHex("#8AF0FF"), Color3.fromHex("#248DCE")),
-        Rotation = 0
-    })
+    table.insert(connections, RunService.RenderStepped:Connect(function()
+        if not miniIcon.Visible then return end
 
-    -- Kilau kecil di bezel, sebagai detail identitas ArchHub.
-    local glint = make("Frame", miniIcon, {
-        Name = "BezelGlint",
-        Size = UDim2.fromOffset(9, 2),
-        Position = UDim2.fromOffset(18, 7),
-        Rotation = -35,
-        BackgroundColor3 = Color3.fromHex("#B7F5FF"),
-        BackgroundTransparency = 0.12,
-        BorderSizePixel = 0,
-        ZIndex = 106
-    })
-    corner(glint, 1)
+        local color = T.accent
+        if recording or operationRecording then
+            color = T.danger
+        elseif routeRunning or playing or operationPlaying then
+            color = T.ok
+        end
+        comet.Color = ColorSequence.new(color)
+        haloStroke.Color = color
+        pulseStroke.Color = color
+        bar.BackgroundColor3 = color
+        core.BackgroundColor3 = color
+
+        if animEnabled then
+            local now = os.clock()
+            comet.Rotation = (now * 120) % 360
+            local p = (now % 1.6) / 1.6
+            pulse.Size = UDim2.fromOffset(12 + p * 14, 12 + p * 14)
+            pulseStroke.Transparency = p
+        else
+            pulseStroke.Transparency = 1
+        end
+    end))
+
+    local scale = make("UIScale", miniIcon, {Scale = 1})
+    miniIcon.MouseEnter:Connect(function() tw(scale, {Scale = 1.08}) end)
+    miniIcon.MouseLeave:Connect(function() tw(scale, {Scale = 1}) end)
 end
 
 -- HEADER
