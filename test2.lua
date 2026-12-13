@@ -114,7 +114,8 @@ local autoCfg = {
     cookTab = "Common",
     cookRecipe = "",      -- kosong = kartu pertama
     cookPlus = 0,         -- berapa kali klik tombol +
-    cookWait = 450        -- detik sesi masak (7m30s); masak lagi baru bisa setelah sesi selesai
+    cookWait = 450,       -- detik sesi masak (7m30s); masak lagi baru bisa setelah sesi selesai
+    clickMode = "Auto"    -- "Auto" | "Virtual" | "Koneksi" (cara menekan tombol GUI)
 }
 local autoSpots = {grill = nil, cook = nil, fish = nil} -- CFrame, disimpan per map
 local autoRunning = false
@@ -2038,44 +2039,92 @@ do
         return cond()
     end
 
-    -- klik tombol GUI: pertama lewat koneksi event-nya, cadangan klik virtual
+    -- cara menekan tombol:
+    --   Virtual = klik mouse virtual di tengah tombol (paling mirip input asli)
+    --   Koneksi = menjalankan fungsi event tombol lewat getconnections
+    --   Auto    = Virtual untuk executor yang getconnections-nya lemah (Xeno), selain itu Koneksi
+    local function resolveClickMode()
+        local mode = autoCfg.clickMode
+        if mode ~= "Auto" then return mode end
+
+        local name = ""
+        if type(identifyexecutor) == "function" then
+            local ok, n = pcall(identifyexecutor)
+            if ok and type(n) == "string" then name = string.lower(n) end
+        end
+        if string.find(name, "xeno", 1, true) then
+            return "Virtual"
+        end
+        return "Koneksi"
+    end
+
+    -- geser daftar scroll supaya tombol terlihat sebelum diklik virtual
+    local function scrollIntoView(btn)
+        local o = btn.Parent
+        while o do
+            if o:IsA("ScrollingFrame") then
+                local top = btn.AbsolutePosition.Y - o.AbsolutePosition.Y
+                local bottom = top + btn.AbsoluteSize.Y
+                if top < 0 or bottom > o.AbsoluteSize.Y then
+                    local target = o.CanvasPosition.Y + top - (o.AbsoluteSize.Y - btn.AbsoluteSize.Y) / 2
+                    o.CanvasPosition = Vector2.new(o.CanvasPosition.X, math.max(target, 0))
+                    task.wait(0.2)
+                end
+            end
+            o = o.Parent
+        end
+    end
+
+    local function virtualClick(btn)
+        if not VirtualInputManager then return false end
+        scrollIntoView(btn)
+
+        local center = btn.AbsolutePosition + btn.AbsoluteSize / 2
+        local sg = btn:FindFirstAncestorWhichIsA("ScreenGui")
+        if not (sg and sg.IgnoreGuiInset) then
+            center = center + GuiService:GetGuiInset()
+        end
+
+        local okV = pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 0)
+            task.wait(0.08)
+            VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 0)
+        end)
+        return okV
+    end
+
+    local function connectionClick(btn)
+        if type(getconnections) ~= "function" then return false end
+
+        for _, signalName in ipairs({"MouseButton1Click", "Activated"}) do
+            local okC, conns = pcall(getconnections, btn[signalName])
+            if okC and type(conns) == "table" and #conns > 0 then
+                local fired = false
+                for _, conn in ipairs(conns) do
+                    if conn.Enabled ~= false then
+                        local okF = pcall(function() conn:Fire() end)
+                        if not okF and type(conn.Function) == "function" then
+                            okF = pcall(conn.Function)
+                        end
+                        fired = fired or okF
+                    end
+                end
+                if fired then return true end
+            end
+        end
+        return false
+    end
+
     local function clickButton(btn, virtualOnly)
         if not btn or not btn.Parent or not btn:IsA("GuiButton") then return false end
 
-        if not virtualOnly and type(getconnections) == "function" then
-            for _, signalName in ipairs({"MouseButton1Click", "Activated"}) do
-                local okC, conns = pcall(getconnections, btn[signalName])
-                if okC and type(conns) == "table" and #conns > 0 then
-                    local fired = false
-                    for _, conn in ipairs(conns) do
-                        if conn.Enabled ~= false then
-                            local okF = pcall(function() conn:Fire() end)
-                            if not okF and type(conn.Function) == "function" then
-                                okF = pcall(conn.Function)
-                            end
-                            fired = fired or okF
-                        end
-                    end
-                    if fired then return true end
-                end
-            end
+        if virtualOnly or resolveClickMode() == "Virtual" then
+            if virtualClick(btn) then return true end
+            return connectionClick(btn)
         end
 
-        if VirtualInputManager then
-            local center = btn.AbsolutePosition + btn.AbsoluteSize / 2
-            local sg = btn:FindFirstAncestorWhichIsA("ScreenGui")
-            if not (sg and sg.IgnoreGuiInset) then
-                center = center + GuiService:GetGuiInset()
-            end
-            local okV = pcall(function()
-                VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 0)
-                task.wait(0.05)
-                VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 0)
-            end)
-            return okV
-        end
-
-        return false
+        if connectionClick(btn) then return true end
+        return virtualClick(btn)
     end
 
     local function findPrompt(key, name)
@@ -2479,6 +2528,7 @@ do
             if kind == "grill" then autoGrillOn = true else autoCookOn = true end
             autoNext[kind] = 0   -- jalankan segera
             startScheduler()
+            toast("Metode klik: " .. resolveClickMode(), T.muted)
         else
             if kind == "grill" then autoGrillOn = false else autoCookOn = false end
             if not autoGrillOn and not autoCookOn then
@@ -2855,7 +2905,8 @@ do
                 cookTab = autoCfg.cookTab,
                 cookRecipe = autoCfg.cookRecipe,
                 cookPlus = autoCfg.cookPlus,
-                cookWait = autoCfg.cookWait
+                cookWait = autoCfg.cookWait,
+                clickMode = autoCfg.clickMode
             },
             hotkeys = {},
             pinned = {},
@@ -3008,6 +3059,9 @@ do
             if validTab(a.grillTab) then autoCfg.grillTab = a.grillTab end
             if validTab(a.cookTab) then autoCfg.cookTab = a.cookTab end
             if type(a.cookRecipe) == "string" then autoCfg.cookRecipe = string.sub(a.cookRecipe, 1, 40) end
+            if a.clickMode == "Auto" or a.clickMode == "Virtual" or a.clickMode == "Koneksi" then
+                autoCfg.clickMode = a.clickMode
+            end
             local gi = tonumber(a.grillInterval)
             if gi and gi == gi then autoCfg.grillInterval = math.clamp(gi, 5, 3600) end
             local cw = tonumber(a.cookWait)
@@ -3533,6 +3587,10 @@ do
         )
     end})
     spotInfo.Text = "Spot: Mancing kosong · Grill kosong · Cook kosong"
+
+    buildCycleRow("Metode Klik", 8, {"Auto", "Virtual", "Koneksi"},
+        function() return autoCfg.clickMode end,
+        function(v) autoCfg.clickMode = v end)
 
     sectionTitle(page, "GRILL", 10)
     buildCycleRow("Kategori Grill", 11, RARITY_TABS,
