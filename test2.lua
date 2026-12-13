@@ -2234,14 +2234,21 @@ do
         if not autoWait(0.6, token) then return false, "Dihentikan" end
 
         local sold = false
+        local sellInfo = ""
         if sell then
             local sellBtn = findPath(frame, "Footer", "SellFoodTokenButtonHolder", "SellFoodTokenButton")
+            -- tunggu tombol jual muncul setelah tab Makanan terbuka
+            waitUntil(function() return sellBtn ~= nil and guiVisible(sellBtn) end, 2.5, token)
+            local onFood = foodContent ~= nil and guiVisible(foodContent)
+            local btnShown = sellBtn ~= nil and guiVisible(sellBtn)
             -- jangan menekan apa pun kalau tidak yakin sedang di tab Makanan
-            if foodContent and guiVisible(foodContent) and sellBtn and guiVisible(sellBtn) then
+            if onFood and btnShown then
                 setAutoStatus("Tas: Jual -> Token")
-                clickButton(sellBtn)
-                sold = true
+                sold = clickButton(sellBtn)
+                if not sold then sellInfo = " (klik gagal)" end
                 if not autoWait(1.0, token) then return false, "Dihentikan" end
+            else
+                sellInfo = string.format(" (tab Makanan=%s, tombol=%s)", tostring(onFood), tostring(btnShown))
             end
         end
 
@@ -2254,7 +2261,7 @@ do
 
         if sell then
             if sold then return true, "makanan dijual ke Token" end
-            return false, "tombol Jual -> Token tidak terlihat"
+            return false, "Jual -> Token gagal" .. sellInfo
         end
         return true, "ikan ter-refresh"
     end
@@ -2397,9 +2404,12 @@ do
     -- SATU SIKLUS GRILL
     ---------------------------------------------------------------
     grillCycle = function(token)
-        if autoCfg.bagRefresh then
-            bagRoutine(false, token)
+        if autoCfg.bagRefresh or autoCfg.bagSell then
+            local okB, msgB = bagRoutine(autoCfg.bagSell, token)
             if token ~= autoToken then return false, "Dihentikan" end
+            if autoCfg.bagSell then
+                toast("Tas: " .. tostring(msgB), okB and T.ok or T.warn)
+            end
         end
 
         local prompt = findPrompt("grill", GRILL_PROMPT)
@@ -2456,7 +2466,7 @@ do
         if autoCfg.bagSell then
             local okS, msgS = bagRoutine(true, token)
             if token ~= autoToken then return false, "Dihentikan" end
-            if not okS then toast("Jual makanan: " .. tostring(msgS), T.warn) end
+            toast("Tas: " .. tostring(msgS), okS and T.ok or T.warn)
         end
 
         local prompt = findPrompt("cook", COOK_PROMPT)
@@ -2840,7 +2850,7 @@ do
     })
 
     addFeature({
-        id = "bagRefresh", name = "Refresh Tas Sebelum Grill", page = "auto", kind = "toggle", rowOrder = 16,
+        id = "bagRefresh", name = "Buka Tas Sebelum Grill (refresh ikan)", page = "auto", kind = "toggle", rowOrder = 16,
         key = nil,
         get = function() return autoCfg.bagRefresh end,
         run = function()
@@ -2850,13 +2860,13 @@ do
     })
 
     addFeature({
-        id = "bagTest", name = "Test Refresh Tas (1x)", page = "auto", kind = "action", rowOrder = 17,
+        id = "bagTest", name = "Test Refresh Tas (tanpa jual)", page = "auto", kind = "action", rowOrder = 17,
         key = nil,
         run = function() runOnce("bag") end
     })
 
     addFeature({
-        id = "bagSell", name = "Jual Makanan -> Token Sebelum Cook", page = "auto", kind = "toggle", rowOrder = 27,
+        id = "bagSell", name = "Auto Jual Makanan -> Token", page = "auto", kind = "toggle", rowOrder = 27,
         key = nil,
         get = function() return autoCfg.bagSell end,
         run = function()
