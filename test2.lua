@@ -115,7 +115,9 @@ local autoCfg = {
     cookRecipe = "",      -- kosong = kartu pertama
     cookPlus = 0,         -- berapa kali klik tombol +
     cookWait = 450,       -- detik sesi masak (7m30s); masak lagi baru bisa setelah sesi selesai
-    clickMode = "Auto"    -- "Auto" | "Virtual" | "Koneksi" (cara menekan tombol GUI)
+    clickMode = "Auto",   -- "Auto" | "Virtual" | "Koneksi" (cara menekan tombol GUI)
+    bagRefresh = true,    -- buka tas + bolak-balik tab sebelum grill supaya daftar ikan ter-refresh
+    bagSell = false       -- jual makanan ke Token lewat tas sebelum tiap siklus Cook
 }
 local autoSpots = {grill = nil, cook = nil, fish = nil} -- CFrame, disimpan per map
 local autoRunning = false
@@ -1985,10 +1987,6 @@ do
         VirtualInputManager = game:GetService("VirtualInputManager")
     end)
 
-    local GRILL_PROMPT = "GilingPrompt_EDIT"
-    local COOK_PROMPT = "KomporPrompt_EDIT"
-    local promptCache = {}
-
     local function setAutoStatus(text)
         if autoStatusLbl then
             autoStatusLbl.Text = text
@@ -2039,11 +2037,13 @@ do
         return cond()
     end
 
+    local clickButton, resolveClickMode
+    do
     -- cara menekan tombol:
     --   Virtual = klik mouse virtual di tengah tombol (paling mirip input asli)
     --   Koneksi = menjalankan fungsi event tombol lewat getconnections
     --   Auto    = Virtual untuk executor yang getconnections-nya lemah (Xeno), selain itu Koneksi
-    local function resolveClickMode()
+    resolveClickMode = function()
         local mode = autoCfg.clickMode
         if mode ~= "Auto" then return mode end
 
@@ -2115,7 +2115,7 @@ do
         return false
     end
 
-    local function clickButton(btn, virtualOnly)
+    clickButton = function(btn, virtualOnly)
         if not btn or not btn.Parent or not btn:IsA("GuiButton") then return false end
 
         if virtualOnly or resolveClickMode() == "Virtual" then
@@ -2126,6 +2126,145 @@ do
         if connectionClick(btn) then return true end
         return virtualClick(btn)
     end
+
+    end -- blok klik
+
+    -- return true kalau menu sudah tertutup
+    local function closeMenu(uiName, token)
+        local _, main = getMenu(uiName)
+        if not main or not guiVisible(main) then return true end
+        local header = main:FindFirstChild("Header")
+        local closeBtn = header and header:FindFirstChild("CloseBtn")
+
+        for _ = 1, 3 do
+            -- hanya klik virtual: memicu koneksi event langsung pernah membuat menu macet
+            clickButton(closeBtn, true)
+            if waitUntil(function() return not menuOpen(uiName) end, 1.5, token) then
+                return true
+            end
+            if token and token ~= autoToken then return false end
+        end
+        return not menuOpen(uiName)
+    end
+
+    ---------------------------------------------------------------
+    -- TAS: refresh ikan + jual makanan ke Token
+    -- Alur: buka tas -> tab Makanan -> (Jual -> Token) -> tab Ikan -> tutup tas
+    -- Hanya menekan SellFoodTokenButton (bukan Coins/Rarity/SellAll ikan).
+    ---------------------------------------------------------------
+    local bagRoutine, cleanupBag
+    do
+    local INV_UI = "CustomInventoryGui"
+    local bagOpenedByUs = false
+
+    local function invParts()
+        local sg = playerGui:FindFirstChild(INV_UI)
+        local frame = sg and sg:FindFirstChild("MainInventoryFrame")
+        return sg, frame
+    end
+
+    local function invOpen()
+        local _, frame = invParts()
+        return frame ~= nil and guiVisible(frame)
+    end
+
+    local function findPath(root, ...)
+        local o = root
+        for _, name in ipairs({...}) do
+            o = o and o:FindFirstChild(name)
+        end
+        return o
+    end
+
+    -- tutup tas hanya dengan klik virtual (sama seperti menu lain)
+    local function closeInventory(token)
+        if not invOpen() then
+            bagOpenedByUs = false
+            return true
+        end
+        local _, frame = invParts()
+        local btn = findPath(frame, "Header", "CloseButtonHolder", "CloseButton")
+
+        for _ = 1, 3 do
+            clickButton(btn, true)
+            if waitUntil(function() return not invOpen() end, 1.5, token) then
+                bagOpenedByUs = false
+                return true
+            end
+            if token and token ~= autoToken then return false end
+        end
+        return not invOpen()
+    end
+
+    -- dipanggil saat berhenti/selesai: tutup tas kalau script yang membukanya
+    cleanupBag = function()
+        if bagOpenedByUs then
+            closeInventory(nil)
+        end
+    end
+
+    bagRoutine = function(sell, token)
+        local sg = playerGui:FindFirstChild(INV_UI)
+        if not sg then return false, "Tas tidak ditemukan" end
+
+        if not invOpen() then
+            setAutoStatus("Tas: membuka...")
+            clickButton(findPath(sg, "HotbarFrame", "BagButton"))
+            if not waitUntil(invOpen, 3, token) then
+                return false, "Tas tidak terbuka"
+            end
+            bagOpenedByUs = true
+        end
+        if not autoWait(0.5, token) then return false, "Dihentikan" end
+
+        local _, frame = invParts()
+        local foodTab = findPath(frame, "TabsFrame", "FoodTabButtonHolder", "FoodTabButton")
+        local fishTab = findPath(frame, "TabsFrame", "FishTabButtonHolder", "FishTabButton")
+        local content = findPath(frame, "ContentFrame")
+        local foodContent = content and content:FindFirstChild("FoodContent")
+        local fishContent = content and content:FindFirstChild("FishContent")
+        if not (foodTab and fishTab) then
+            closeInventory(token)
+            return false, "Tab tas tidak ditemukan"
+        end
+
+        setAutoStatus("Tas: tab Makanan")
+        clickButton(foodTab)
+        waitUntil(function() return foodContent ~= nil and guiVisible(foodContent) end, 2, token)
+        if not autoWait(0.6, token) then return false, "Dihentikan" end
+
+        local sold = false
+        if sell then
+            local sellBtn = findPath(frame, "Footer", "SellFoodTokenButtonHolder", "SellFoodTokenButton")
+            -- jangan menekan apa pun kalau tidak yakin sedang di tab Makanan
+            if foodContent and guiVisible(foodContent) and sellBtn and guiVisible(sellBtn) then
+                setAutoStatus("Tas: Jual -> Token")
+                clickButton(sellBtn)
+                sold = true
+                if not autoWait(1.0, token) then return false, "Dihentikan" end
+            end
+        end
+
+        setAutoStatus("Tas: kembali ke tab Ikan")
+        clickButton(fishTab)
+        waitUntil(function() return fishContent ~= nil and guiVisible(fishContent) end, 2, token)
+        if not autoWait(0.5, token) then return false, "Dihentikan" end
+
+        closeInventory(token)
+
+        if sell then
+            if sold then return true, "makanan dijual ke Token" end
+            return false, "tombol Jual -> Token tidak terlihat"
+        end
+        return true, "ikan ter-refresh"
+    end
+    end -- blok tas
+
+    local grillCycle, cookCycle
+    do
+    local GRILL_PROMPT = "GilingPrompt_EDIT"
+    local COOK_PROMPT = "KomporPrompt_EDIT"
+    local promptCache = {}
 
     local function findPrompt(key, name)
         local cached = promptCache[key]
@@ -2199,24 +2338,6 @@ do
         return false
     end
 
-    -- return true kalau menu sudah tertutup
-    local function closeMenu(uiName, token)
-        local _, main = getMenu(uiName)
-        if not main or not guiVisible(main) then return true end
-        local header = main:FindFirstChild("Header")
-        local closeBtn = header and header:FindFirstChild("CloseBtn")
-
-        for _ = 1, 3 do
-            -- hanya klik virtual: memicu koneksi event langsung pernah membuat menu macet
-            clickButton(closeBtn, true)
-            if waitUntil(function() return not menuOpen(uiName) end, 1.5, token) then
-                return true
-            end
-            if token and token ~= autoToken then return false end
-        end
-        return not menuOpen(uiName)
-    end
-
     local function countVisible(container, name)
         if not container then return 0 end
         local n = 0
@@ -2275,7 +2396,12 @@ do
     ---------------------------------------------------------------
     -- SATU SIKLUS GRILL
     ---------------------------------------------------------------
-    local function grillCycle(token)
+    grillCycle = function(token)
+        if autoCfg.bagRefresh then
+            bagRoutine(false, token)
+            if token ~= autoToken then return false, "Dihentikan" end
+        end
+
         local prompt = findPrompt("grill", GRILL_PROMPT)
         if not prompt then
             return false, "Prompt penggiling tidak ditemukan (dekati penggiling)"
@@ -2326,7 +2452,13 @@ do
     ---------------------------------------------------------------
     -- SATU SIKLUS COOK
     ---------------------------------------------------------------
-    local function cookCycle(token)
+    cookCycle = function(token)
+        if autoCfg.bagSell then
+            local okS, msgS = bagRoutine(true, token)
+            if token ~= autoToken then return false, "Dihentikan" end
+            if not okS then toast("Jual makanan: " .. tostring(msgS), T.warn) end
+        end
+
         local prompt = findPrompt("cook", COOK_PROMPT)
         if not prompt then
             return false, "Prompt kompor tidak ditemukan (dekati kompor)"
@@ -2384,13 +2516,15 @@ do
         return true, string.format("Masak dimulai: %s (sesi %s)", tostring(title or "resep"), fmtDuration(autoCfg.cookWait))
     end
 
+    end -- blok siklus
+
     ---------------------------------------------------------------
     -- RUNNER: penjadwal Grill + Cook (bisa menyala bersamaan)
     -- Tiap siklus: pindah ke spot -> kerjakan -> kembali ke posisi awal
     -- (Spot Mancing, atau posisi karakter saat siklus dimulai).
     ---------------------------------------------------------------
     local autoNext = {grill = 0, cook = 0}   -- os.clock() jadwal siklus berikutnya
-    local KIND_LABEL = {grill = "Grill", cook = "Cook"}
+    local KIND_LABEL = {grill = "Grill", cook = "Cook", bag = "Tas", bagSell = "Jual"}
 
     local function fmtClock(sec)
         return fmtDuration(math.ceil(math.max(sec, 0)))
@@ -2413,7 +2547,12 @@ do
         local origin = autoSpots.fish or (root and root.CFrame)
         autoMoved = false
 
-        local cycle = (kind == "grill") and grillCycle or cookCycle
+        local cycle = ({
+            grill = grillCycle,
+            cook = cookCycle,
+            bag = function(t) return bagRoutine(false, t) end,
+            bagSell = function(t) return bagRoutine(true, t) end
+        })[kind]
         local okRun, ok, msg = pcall(cycle, token)
         if not okRun then
             ok, msg = false, tostring(ok)
@@ -2422,6 +2561,7 @@ do
         -- tutup menu yang mungkin tertinggal, lalu kembali
         closeMenu("GrinderMenuUI", nil)
         closeMenu("RecipeMenuUI", nil)
+        cleanupBag()
         returnToOrigin(origin)
 
         return ok, msg
@@ -2436,6 +2576,7 @@ do
         task.spawn(function()
             closeMenu("GrinderMenuUI", nil)
             closeMenu("RecipeMenuUI", nil)
+            cleanupBag()
         end)
         updateAllRows()
     end
@@ -2578,14 +2719,17 @@ do
         local lines = {}
         local found = false
 
-        for _, name in ipairs({"GrinderMenuUI", "RecipeMenuUI"}) do
+        for _, name in ipairs({"GrinderMenuUI", "RecipeMenuUI", "CustomInventoryGui"}) do
             local sg, main = getMenu(name)
-            if sg and main and guiVisible(main) then
+            local isInv = (name == "CustomInventoryGui")
+            local open = sg and ((isInv and sg.Enabled) or (main and guiVisible(main)))
+            if open then
                 found = true
                 table.insert(lines, "== " .. name .. " ==")
                 local seen = {}
                 for _, d in ipairs(sg:GetDescendants()) do
-                    if d:IsA("GuiObject") then
+                    -- tas: hanya elemen yang sedang terlihat (hindari template tersembunyi)
+                    if d:IsA("GuiObject") and (not isInv or guiVisible(d)) then
                         local path = d:GetFullName()
                         seen[path] = (seen[path] or 0) + 1
                         if seen[path] <= 2 then
@@ -2602,7 +2746,7 @@ do
         end
 
         if not found then
-            toast("Buka menu giling/resep dulu, lalu jalankan Scan", T.warn)
+            toast("Buka menu giling/resep/tas dulu, lalu jalankan Scan", T.warn)
             return
         end
 
@@ -2693,6 +2837,39 @@ do
         id = "cookOnce", name = "Test Cook (1x)", page = "auto", kind = "action", rowOrder = 26,
         key = nil,
         run = function() runOnce("cook") end
+    })
+
+    addFeature({
+        id = "bagRefresh", name = "Refresh Tas Sebelum Grill", page = "auto", kind = "toggle", rowOrder = 16,
+        key = nil,
+        get = function() return autoCfg.bagRefresh end,
+        run = function()
+            autoCfg.bagRefresh = not autoCfg.bagRefresh
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "bagTest", name = "Test Refresh Tas (1x)", page = "auto", kind = "action", rowOrder = 17,
+        key = nil,
+        run = function() runOnce("bag") end
+    })
+
+    addFeature({
+        id = "bagSell", name = "Jual Makanan -> Token Sebelum Cook", page = "auto", kind = "toggle", rowOrder = 27,
+        key = nil,
+        get = function() return autoCfg.bagSell end,
+        run = function()
+            autoCfg.bagSell = not autoCfg.bagSell
+            toast(autoCfg.bagSell and "Auto jual makanan: ON (tidak bisa dibatalkan)" or "Auto jual makanan: OFF", autoCfg.bagSell and T.warn or T.muted)
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "bagSellNow", name = "Jual Makanan -> Token Sekarang (1x)", page = "auto", kind = "action", rowOrder = 28,
+        key = nil,
+        run = function() runOnce("bagSell") end
     })
 
     addFeature({
@@ -2906,7 +3083,9 @@ do
                 cookRecipe = autoCfg.cookRecipe,
                 cookPlus = autoCfg.cookPlus,
                 cookWait = autoCfg.cookWait,
-                clickMode = autoCfg.clickMode
+                clickMode = autoCfg.clickMode,
+                bagRefresh = autoCfg.bagRefresh,
+                bagSell = autoCfg.bagSell
             },
             hotkeys = {},
             pinned = {},
@@ -3062,6 +3241,8 @@ do
             if a.clickMode == "Auto" or a.clickMode == "Virtual" or a.clickMode == "Koneksi" then
                 autoCfg.clickMode = a.clickMode
             end
+            if type(a.bagRefresh) == "boolean" then autoCfg.bagRefresh = a.bagRefresh end
+            if type(a.bagSell) == "boolean" then autoCfg.bagSell = a.bagSell end
             local gi = tonumber(a.grillInterval)
             if gi and gi == gi then autoCfg.grillInterval = math.clamp(gi, 5, 3600) end
             local cw = tonumber(a.cookWait)
