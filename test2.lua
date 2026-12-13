@@ -5,6 +5,7 @@
 -- Tab Route    : auto route antar waypoint (delay per waypoint, loop)
 -- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame) + storage + export/import
 -- Tab Auto     : Auto Grill (menu giling) + Auto Cook (menu resep) lewat prompt E dan klik tombol GUI
+--                + Auto Teleport Event Amethyst Falls (Azure: 30m aktif / 30m istirahat)
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
 -- Tab Settings : pengaturan hotkey terpusat, minimize, teleport, animasi UI, Anti AFK, Auto-Save
 --
@@ -119,12 +120,24 @@ local autoCfg = {
     bagRefresh = true,    -- buka tas + bolak-balik tab sebelum grill supaya daftar ikan ter-refresh
     bagSell = false       -- jual makanan ke Token lewat tas sebelum tiap siklus Cook
 }
-local autoSpots = {grill = nil, cook = nil, fish = nil} -- CFrame, disimpan per map
+local autoSpots = {grill = nil, cook = nil, fish = nil, event = nil, eventBack = nil} -- CFrame, disimpan per map
 local autoRunning = false
 local autoGrillOn, autoCookOn = false, false
 local autoMoved = false   -- true kalau siklus memindahkan karakter
 local autoToken = 0
 local autoStatusLbl
+local autoCycleBusy = false -- true selama satu siklus grill/cook sedang berjalan
+
+-- auto teleport event Amethyst Falls (Event Azure)
+local eventCfg = {
+    activeDur = 1800,  -- detik event aktif (30m)
+    breakDur = 1800,   -- detik istirahat (30m)
+    anchor = nil       -- os.time() saat event terakhir dimulai (sinkron jadwal)
+}
+local eventAutoOn = false
+local eventHoldSpot = nil   -- CFrame spot event selama karakter dipindah ke sana
+local eventStatusLbl
+local eventSyncManual       -- diisi di bagian AUTO TELEPORT EVENT
 
 -- modul penyimpanan (diisi di bagian PENYIMPANAN)
 local Storage = {}
@@ -2554,8 +2567,10 @@ do
     -- satu siklus + kembali ke tempat mancing
     local function runCycle(kind, token)
         local root = getAliveRoot()
-        local origin = autoSpots.fish or (root and root.CFrame)
+        -- saat event aktif dan karakter sedang di spot event, kembali ke sana
+        local origin = eventHoldSpot or autoSpots.fish or (root and root.CFrame)
         autoMoved = false
+        autoCycleBusy = true
 
         local cycle = ({
             grill = grillCycle,
@@ -2573,6 +2588,7 @@ do
         closeMenu("RecipeMenuUI", nil)
         cleanupBag()
         returnToOrigin(origin)
+        autoCycleBusy = false
 
         return ok, msg
     end
@@ -2900,6 +2916,434 @@ do
 end
 
 ---------------------------------------------------------------------
+-- AUTO TELEPORT EVENT AMETHYST FALLS (Event Azure Serpent)
+-- Event berjalan 30 menit AKTIF lalu 30 menit istirahat, berulang.
+-- Status dibaca dari teks timer milik game (panel event / papan timer di gua),
+-- contoh "EVENT AKTIF · sisa 3M 32S". Timer yang sedang berdetak dipakai untuk
+-- menyinkronkan jadwal, jadi status tetap diketahui walau panel ditutup.
+-- Event mulai  -> teleport ke Spot Event.
+-- Event selesai -> teleport ke Spot Kembali (tanpa itu: posisi sebelum teleport).
+-- Hanya membaca GUI + memindahkan karakter sendiri; tidak memanggil RemoteEvent.
+---------------------------------------------------------------------
+do
+    local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+    local SCAN_INTERVAL = 30     -- detik; cari ulang label timer kalau belum ada
+    local SCAN_WORDS = {"event", "azure", "serpent", "amethyst"}
+    local INACTIVE_WORDS = {"istirahat", "tidak aktif", "nonaktif", "non-aktif", "mulai dalam",
+        "dimulai dalam", "berikutnya", "next", "break", "cooldown", "starts in", "inactive"}
+    local ACTIVE_WORDS = {"aktif", "active", "berlangsung", "sedang", "live", "ends in"}
+
+    local labels = {}            -- {obj, last} label timer yang dipantau
+    local boolSources = {}       -- {obj, attr} BoolValue / atribut status event
+    local lastScan = -math.huge
+    local syncedBy = nil         -- "timer" | "manual" | "file"
+    local atSpot = false         -- karakter sudah dipindah ke spot event
+    local backFallback = nil     -- posisi sebelum teleport (kalau Spot Kembali kosong)
+
+    if eventCfg.anchor then syncedBy = "file" end
+
+    local function setEventStatus(text)
+        if eventStatusLbl then
+            eventStatusLbl.Text = text
+        end
+    end
+
+    local function plainText(s)
+        return string.lower((tostring(s or ""):gsub("<[^>]->", "")))
+    end
+
+    local function hasAny(text, words)
+        for _, w in ipairs(words) do
+            if string.find(text, w, 1, true) then return true end
+        end
+        return false
+    end
+
+    -- "3m 32s", "1j 2m", "03:32", "1:02:03" -> detik; nil kalau tidak ada timer
+    local function parseTimer(text)
+        local h, m, s = string.match(text, "(%d+):(%d%d):(%d%d)")
+        if h then return tonumber(h) * 3600 + tonumber(m) * 60 + tonumber(s) end
+        m, s = string.match(text, "(%d+):(%d%d)")
+        if m then return tonumber(m) * 60 + tonumber(s) end
+
+        local hh = string.match(text, "(%d+)%s*[hj]%f[%A]")
+        local mm = string.match(text, "(%d+)%s*m%f[%A]")
+        local ss = string.match(text, "(%d+)%s*s%f[%A]")
+        if not hh and not mm and not ss then return nil end
+        return (tonumber(hh) or 0) * 3600 + (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0)
+    end
+
+    -- true = aktif, false = istirahat, nil = tidak jelas
+    local function classify(text)
+        if hasAny(text, INACTIVE_WORDS) then return false end
+        if hasAny(text, ACTIVE_WORDS) then return true end
+        return nil
+    end
+
+    -- kata kunci dari label itu sendiri, kalau tidak ada: dari label saudaranya
+    local function labelState(obj, text)
+        local st = classify(text)
+        if st ~= nil then return st end
+        local parent = obj.Parent
+        if not parent then return nil end
+        local parts = {}
+        for _, c in ipairs(parent:GetChildren()) do
+            if c ~= obj and (c:IsA("TextLabel") or c:IsA("TextButton")) then
+                table.insert(parts, plainText(c.Text))
+            end
+        end
+        return classify(table.concat(parts, " "))
+    end
+
+    local function isTimerLabel(obj)
+        if not (obj:IsA("TextLabel") or obj:IsA("TextButton")) then return false end
+        if gui and obj:IsDescendantOf(gui) then return false end
+        local text = plainText(obj.Text)
+        if #text > 80 or not parseTimer(text) then return false end
+        return hasAny(text, SCAN_WORDS) or hasAny(string.lower(obj:GetFullName()), SCAN_WORDS)
+    end
+
+    local function isBoolName(name)
+        name = string.lower(name)
+        return string.find(name, "azure", 1, true) ~= nil
+            or (string.find(name, "event", 1, true) ~= nil
+                and (string.find(name, "active", 1, true) ~= nil or string.find(name, "aktif", 1, true) ~= nil))
+    end
+
+    -- cari label timer di PlayerGui + Workspace (bertahap supaya tidak patah-patah)
+    local scanning = false
+    local function scanSources()
+        if scanning then return end
+        scanning = true
+        lastScan = os.clock()
+        task.spawn(function()
+            local found, bools = {}, {}
+            for _, rootObj in ipairs({playerGui, workspace, ReplicatedStorage}) do
+                for name, v in pairs(rootObj:GetAttributes()) do
+                    if type(v) == "boolean" and isBoolName(name) then
+                        table.insert(bools, {obj = rootObj, attr = name})
+                    end
+                end
+                local ok, list = pcall(function() return rootObj:GetDescendants() end)
+                if ok then
+                    for i, d in ipairs(list) do
+                        if d:IsA("BoolValue") and isBoolName(d.Name) then
+                            table.insert(bools, {obj = d})
+                        elseif rootObj ~= ReplicatedStorage and isTimerLabel(d) then
+                            table.insert(found, {obj = d, last = d.Text})
+                        end
+                        if i % 4000 == 0 then task.wait() end
+                    end
+                end
+            end
+            labels, boolSources = found, bools
+            scanning = false
+        end)
+    end
+
+    -- status menurut jadwal: aktif?, detik tersisa pada fase ini
+    local function scheduleState()
+        if not eventCfg.anchor then return nil, 0 end
+        local period = eventCfg.activeDur + eventCfg.breakDur
+        local phase = (os.time() - eventCfg.anchor) % period
+        if phase < eventCfg.activeDur then
+            return true, eventCfg.activeDur - phase
+        end
+        return false, period - phase
+    end
+
+    local function syncFromTimer(active, remaining)
+        if active then
+            eventCfg.anchor = os.time() + remaining - eventCfg.activeDur
+        else
+            eventCfg.anchor = os.time() + remaining
+        end
+        if syncedBy ~= "timer" then
+            syncedBy = "timer"
+            scheduleSave()
+        end
+    end
+
+    -- baca sumber: BoolValue/atribut (langsung), lalu label timer yang teksnya berubah
+    local function pollSources()
+        local direct = nil
+        for i = #boolSources, 1, -1 do
+            local src = boolSources[i]
+            if not src.obj.Parent and src.obj ~= workspace then
+                table.remove(boolSources, i)
+            else
+                local v
+                if src.attr then v = src.obj:GetAttribute(src.attr) else v = src.obj.Value end
+                if type(v) == "boolean" then direct = v end
+            end
+        end
+
+        for i = #labels, 1, -1 do
+            local l = labels[i]
+            if not l.obj.Parent then
+                table.remove(labels, i)
+            elseif l.obj.Text ~= l.last then
+                -- teks berubah = timer sedang berdetak, aman dipakai untuk sinkron
+                l.last = l.obj.Text
+                local text = plainText(l.last)
+                local remaining = parseTimer(text)
+                local st = remaining and labelState(l.obj, text)
+                if st ~= nil then
+                    syncFromTimer(st, remaining)
+                end
+            end
+        end
+
+        if #labels == 0 and os.clock() - lastScan > SCAN_INTERVAL then
+            scanSources()
+        end
+        return direct
+    end
+
+    local function busyReason()
+        if routeRunning then return "rute berjalan" end
+        if recording then return "sedang merekam" end
+        if playing then return "replay berjalan" end
+        if autoCycleBusy then return "siklus grill/cook berjalan" end
+        return nil
+    end
+
+    local function moveTo(cf)
+        local root = getAliveRoot()
+        if not root or not cf then return false end
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        root.CFrame = cf + Vector3.new(0, 3, 0)
+        return true
+    end
+
+    local function tick()
+        local direct = pollSources()
+        local active, remaining = scheduleState()
+        if direct ~= nil then active = direct end
+
+        local lines = {}
+        if active == nil then
+            table.insert(lines, "Event: belum terdeteksi. Buka panel event / dekati papan timer, atau sinkron manual.")
+        else
+            local src = (direct ~= nil) and "status game" or ({timer = "timer game", manual = "sinkron manual", file = "jadwal tersimpan"})[syncedBy] or "jadwal"
+            local timeTxt = (direct ~= nil and syncedBy == nil) and "" or (" · sisa " .. fmtDuration(remaining))
+            table.insert(lines, string.format("Event: %s%s (%s)", active and "AKTIF" or "ISTIRAHAT", timeTxt, src))
+        end
+
+        if not eventAutoOn then
+            table.insert(lines, "Auto teleport: OFF")
+            setEventStatus(table.concat(lines, "\n"))
+            return
+        end
+
+        local busy = busyReason()
+        if active == true and not atSpot then
+            if not autoSpots.event then
+                table.insert(lines, "Spot Event belum diatur")
+            elseif busy then
+                table.insert(lines, "Menunggu (" .. busy .. ") sebelum teleport")
+            else
+                local root = getAliveRoot()
+                if root then
+                    backFallback = backFallback or root.CFrame
+                    if moveTo(autoSpots.event) then
+                        atSpot = true
+                        eventHoldSpot = autoSpots.event
+                        toast("Event Azure aktif: teleport ke Spot Event", T.ok)
+                    end
+                else
+                    table.insert(lines, "Menunggu karakter...")
+                end
+            end
+        elseif active == false and atSpot then
+            local target = autoSpots.eventBack or backFallback
+            if busy then
+                table.insert(lines, "Menunggu (" .. busy .. ") sebelum kembali")
+            elseif getAliveRoot() then
+                moveTo(target)
+                atSpot = false
+                eventHoldSpot = nil
+                backFallback = nil
+                toast("Event Azure selesai: kembali ke " .. (autoSpots.eventBack and "Spot Kembali" or "posisi awal"), T.ok)
+            end
+        end
+
+        if atSpot then
+            table.insert(lines, "Posisi: di Spot Event")
+        elseif active == false then
+            table.insert(lines, "Posisi: menunggu event berikutnya")
+        end
+        setEventStatus(table.concat(lines, "\n"))
+    end
+
+    -- mati lalu respawn saat event: teleport ulang ke spot event
+    table.insert(connections, player.CharacterAdded:Connect(function()
+        if atSpot then
+            atSpot = false
+            eventHoldSpot = nil
+        end
+    end))
+
+    task.spawn(function()
+        scanSources()
+        while gui.Parent do
+            local ok, err = pcall(tick)
+            if not ok then
+                setEventStatus("Event: error · " .. tostring(err))
+            end
+            task.wait(1)
+        end
+    end)
+
+    -- dipakai baris input "Sisa Event Aktif" di tab Auto
+    eventSyncManual = function(activeRemaining)
+        eventCfg.anchor = os.time() + activeRemaining - eventCfg.activeDur
+        syncedBy = "manual"
+        scheduleSave()
+    end
+
+    ---------------------------------------------------------------
+    -- ALAT BANTU: SCAN TIMER EVENT (untuk laporan nama label)
+    ---------------------------------------------------------------
+    local function scanEvent()
+        local lines = {"== Label timer terpantau: " .. #labels .. " =="}
+        for _, l in ipairs(labels) do
+            table.insert(lines, l.obj:GetFullName() .. " text=" .. string.sub(l.obj.Text, 1, 80))
+        end
+        table.insert(lines, "== Status bool: " .. #boolSources .. " ==")
+        for _, b in ipairs(boolSources) do
+            table.insert(lines, b.obj:GetFullName() .. (b.attr and (" @" .. b.attr) or "") .. " = " .. tostring(b.attr and b.obj:GetAttribute(b.attr) or b.obj.Value))
+        end
+        table.insert(lines, "== Teks lain yang menyebut event ==")
+        local n = 0
+        for _, rootObj in ipairs({playerGui, workspace}) do
+            for _, d in ipairs(rootObj:GetDescendants()) do
+                if n >= 150 then break end
+                if (d:IsA("TextLabel") or d:IsA("TextButton")) and not (gui and d:IsDescendantOf(gui)) then
+                    local t = plainText(d.Text)
+                    if #t <= 120 and (hasAny(t, SCAN_WORDS) or hasAny(t, {"aktif", "istirahat", "sisa"})) then
+                        n += 1
+                        table.insert(lines, d:GetFullName() .. " text=" .. string.sub(d.Text, 1, 120))
+                    end
+                end
+            end
+        end
+
+        local text = table.concat(lines, "\n")
+        local clip = (type(setclipboard) == "function" and setclipboard)
+            or (type(toclipboard) == "function" and toclipboard) or nil
+        local copied = clip and pcall(clip, text)
+        local saved = type(writefile) == "function" and pcall(writefile, "ArchHub_event_dump.txt", text)
+
+        if copied then
+            toast("Scan event: disalin ke clipboard" .. (saved and " + ArchHub_event_dump.txt" or ""), T.ok)
+        elseif saved then
+            toast("Scan event: disimpan di ArchHub_event_dump.txt", T.ok)
+        else
+            toast("Scan gagal: clipboard dan writefile tidak tersedia", T.danger)
+        end
+        scanSources()
+    end
+
+    ---------------------------------------------------------------
+    -- FITUR (tab Auto)
+    ---------------------------------------------------------------
+    addFeature({
+        id = "eventTeleport", name = "Auto Teleport Event Amethyst", page = "auto", kind = "toggle", rowOrder = 53,
+        key = nil,
+        get = function() return eventAutoOn end,
+        run = function()
+            eventAutoOn = not eventAutoOn
+            if eventAutoOn then
+                if not autoSpots.event then
+                    toast("Atur Spot Event dulu (berdiri di lokasi lalu Set Spot Event)", T.warn)
+                end
+                if #labels == 0 then scanSources() end
+                toast("Auto teleport event: ON", T.ok)
+            else
+                -- matikan tanpa memindahkan karakter
+                atSpot = false
+                eventHoldSpot = nil
+                backFallback = nil
+                toast("Auto teleport event: OFF", T.muted)
+            end
+        end
+    })
+
+    addFeature({
+        id = "setEventSpot", name = "Set Spot Event (posisi sekarang)", page = "auto", kind = "action", rowOrder = 54,
+        key = nil,
+        run = function()
+            local root = getAliveRoot()
+            if not root then
+                toast("Karakter tidak ditemukan", T.warn)
+                return
+            end
+            autoSpots.event = root.CFrame
+            if atSpot then eventHoldSpot = autoSpots.event end
+            toast("Spot event disimpan", T.ok)
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "setEventBack", name = "Set Spot Kembali (posisi sekarang)", page = "auto", kind = "action", rowOrder = 55,
+        key = nil,
+        run = function()
+            local root = getAliveRoot()
+            if not root then
+                toast("Karakter tidak ditemukan", T.warn)
+                return
+            end
+            autoSpots.eventBack = root.CFrame
+            toast("Spot kembali disimpan", T.ok)
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "eventTestGo", name = "Test Teleport ke Spot Event", page = "auto", kind = "action", rowOrder = 56,
+        key = nil,
+        run = function()
+            if not autoSpots.event then
+                toast("Spot Event belum diatur", T.warn)
+                return
+            end
+            if not moveTo(autoSpots.event) then
+                toast("Karakter tidak ditemukan", T.warn)
+            end
+        end
+    })
+
+    addFeature({
+        id = "eventStartNow", name = "Sinkron: Event Mulai Sekarang", page = "auto", kind = "action", rowOrder = 57,
+        key = nil,
+        run = function()
+            eventSyncManual(eventCfg.activeDur)
+            toast("Jadwal event disinkronkan: mulai sekarang", T.ok)
+        end
+    })
+
+    addFeature({
+        id = "eventScan", name = "Scan Timer Event", page = "auto", kind = "action", rowOrder = 58,
+        key = nil,
+        run = scanEvent
+    })
+
+    addFeature({
+        id = "clearEventSpots", name = "Hapus Spot Event & Kembali", page = "auto", kind = "action", rowOrder = 59,
+        key = nil,
+        run = function()
+            autoSpots.event, autoSpots.eventBack = nil, nil
+            toast("Spot event dihapus", T.muted)
+            scheduleSave()
+        end
+    })
+end
+
+---------------------------------------------------------------------
 -- PENYIMPANAN (writefile / readfile) + EXPORT / IMPORT + MIGRASI
 -- Hanya memakai file API executor; tidak mengirim data ke server.
 --   map_<PlaceId>.json : waypoint + rekaman (per map)
@@ -3081,7 +3525,9 @@ do
         mapData.auto = {
             grill = autoSpots.grill and encodeCF(autoSpots.grill) or nil,
             cook = autoSpots.cook and encodeCF(autoSpots.cook) or nil,
-            fish = autoSpots.fish and encodeCF(autoSpots.fish) or nil
+            fish = autoSpots.fish and encodeCF(autoSpots.fish) or nil,
+            event = autoSpots.event and encodeCF(autoSpots.event) or nil,
+            eventBack = autoSpots.eventBack and encodeCF(autoSpots.eventBack) or nil
         }
 
         local settings = {
@@ -3096,6 +3542,11 @@ do
                 clickMode = autoCfg.clickMode,
                 bagRefresh = autoCfg.bagRefresh,
                 bagSell = autoCfg.bagSell
+            },
+            event = {
+                activeDur = eventCfg.activeDur,
+                breakDur = eventCfg.breakDur,
+                anchor = eventCfg.anchor
             },
             hotkeys = {},
             pinned = {},
@@ -3178,10 +3629,13 @@ do
         recSelected = nil
 
         autoSpots.grill, autoSpots.cook, autoSpots.fish = nil, nil, nil
+        autoSpots.event, autoSpots.eventBack = nil, nil
         if type(data.auto) == "table" then
             if allNumbers(data.auto.grill, 6) then autoSpots.grill = decodeCF(data.auto.grill) end
             if allNumbers(data.auto.cook, 6) then autoSpots.cook = decodeCF(data.auto.cook) end
             if allNumbers(data.auto.fish, 6) then autoSpots.fish = decodeCF(data.auto.fish) end
+            if allNumbers(data.auto.event, 6) then autoSpots.event = decodeCF(data.auto.event) end
+            if allNumbers(data.auto.eventBack, 6) then autoSpots.eventBack = decodeCF(data.auto.eventBack) end
         end
 
         return true, #newWaypoints, #newRecordings
@@ -3259,6 +3713,15 @@ do
             if cw and cw == cw then autoCfg.cookWait = math.clamp(cw, 3, 1800) end
             local cp = tonumber(a.cookPlus)
             if cp and cp == cp then autoCfg.cookPlus = math.clamp(math.floor(cp), 0, 50) end
+        end
+
+        if type(data.event) == "table" then
+            local ad = tonumber(data.event.activeDur)
+            if ad and ad == ad then eventCfg.activeDur = math.clamp(ad, 10, 86400) end
+            local bd = tonumber(data.event.breakDur)
+            if bd and bd == bd then eventCfg.breakDur = math.clamp(bd, 0, 86400) end
+            local an = tonumber(data.event.anchor)
+            if an and an == an then eventCfg.anchor = an end
         end
 
         local sp = tonumber(data.speed)
@@ -3830,6 +4293,53 @@ do
 
     sectionTitle(page, "TOOLS", 30)
     noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 40, T.muted, 44)
+
+    sectionTitle(page, "EVENT AMETHYST FALLS · AZURE", 50)
+    eventStatusLbl = noteLabel(page, "Event: mendeteksi...", 51, T.ok, 44)
+
+    local eventSpotInfo = noteLabel(page, "", 52, T.muted, 32)
+    table.insert(rowUpdaters, {frame = eventSpotInfo, update = function()
+        eventSpotInfo.Text = string.format(
+            "Spot Event %s · Spot Kembali %s (kosong = kembali ke posisi sebelum teleport)",
+            autoSpots.event and "ok" or "kosong",
+            autoSpots.eventBack and "ok" or "kosong"
+        )
+    end})
+    eventSpotInfo.Text = "Spot Event kosong · Spot Kembali kosong"
+
+    buildInputRow("Durasi Event Aktif", 60, "30m",
+        function() return fmtDuration(eventCfg.activeDur) end,
+        function(text)
+            local v = parseDuration(text)
+            if v and v >= 10 then
+                eventCfg.activeDur = v
+            else
+                toast("Durasi tidak valid (contoh: 30m)", T.warn)
+            end
+        end)
+    buildInputRow("Durasi Istirahat", 61, "30m",
+        function() return fmtDuration(eventCfg.breakDur) end,
+        function(text)
+            local v = parseDuration(text)
+            if v then
+                eventCfg.breakDur = v
+            else
+                toast("Durasi tidak valid (contoh: 30m)", T.warn)
+            end
+        end)
+    buildInputRow("Sinkron: Sisa Event Aktif", 62, "3m32s",
+        function() return "" end,
+        function(text)
+            if string.match(text, "^%s*$") then return end
+            local v = parseDuration(text)
+            if v and eventSyncManual then
+                eventSyncManual(math.min(v, eventCfg.activeDur))
+                toast("Jadwal event disinkronkan: sisa " .. fmtDuration(v), T.ok)
+            else
+                toast("Waktu tidak valid (contoh: 3m32s)", T.warn)
+            end
+        end)
+    noteLabel(page, "Status event dibaca otomatis dari timer game (panel event atau papan timer di gua). Kalau belum terdeteksi, ketik sisa waktu yang tampil di panel ke kolom Sinkron, atau tekan Sinkron saat event baru mulai. Teleport ditunda selama rute/rekam/replay/siklus grill-cook berjalan.", 63, T.muted, 58)
 end
 
 ---------------------------------------------------------------------
