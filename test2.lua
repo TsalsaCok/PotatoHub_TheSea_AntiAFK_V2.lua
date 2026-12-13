@@ -149,10 +149,13 @@ local eventSyncManual       -- diisi di bagian AUTO TELEPORT EVENT
 
 -- Machine Rod (kalibrasi mutasi rod)
 local mrCfg = {
+    precise = true,                -- Mode Presisi: perpanjang frame agar update bar jatuh di puncak
+    lagMs = 3,                     -- jeda frame hasil belajar (otomatis)
     leadMs = 0,                    -- tekan STOP lebih awal (ms) kalau sering lewat penuh
     fpsBoost = true                -- setfpscap(240) selama kalibrasi supaya lebih presisi
 }
 local machineBusy = false
+local mrLearn = {perfectMin = math.huge, goodMax = -math.huge} -- ambang grade yang teramati
 local machineStatusLbl
 local uiClick, uiConnClick     -- diisi dari blok klik Auto (dipakai kalibrasi Machine Rod)
 local eventMaps = {}        -- [tostring(PlaceId)] = true; kosong = fitur event boleh di semua map
@@ -3856,7 +3859,24 @@ do
         return (x <= 1) and x or (2 - x)
     end
 
-    -- hentikan satu bar; return grade, nilai saat ditekan
+    -- regresi linear isi bar terhadap waktu (kecepatan naik per detik)
+    local function slope(seg)
+        local n, st, sv, stt, stv = #seg, 0, 0, 0, 0
+        for _, p in ipairs(seg) do
+            st += p[1]; sv += p[2]; stt += p[1] * p[1]; stv += p[1] * p[2]
+        end
+        local d = n * stt - st * st
+        if d == 0 then return 0 end
+        return (n * stv - st * sv) / d
+    end
+
+    -- hentikan satu bar; return grade, nilai saat ditekan, info
+    -- Mode Presisi (STOP lewat koneksi + FPS tinggi):
+    --   1) probe: di tengah putaran, satu frame diperpanjang (spin) agar update bar
+    --      berikutnya jatuh di 0.75 -> dari selisihnya dipelajari jeda frame (lag).
+    --   2) tembak: frame sebelum puncak diperpanjang agar update berikutnya tepat di
+    --      ~0.997, lalu STOP ditekan di frame itu juga.
+    -- Tanpa Mode Presisi: tekan di frame yang paling dekat dengan penuh.
     local function solveBar(step4, barName, token)
         local bar = step4:FindFirstChild(barName)
         local fill = bar and bar:FindFirstChild("Fill")
@@ -3879,42 +3899,111 @@ do
         end
 
         local done, pressedAt, how = false, 0, ""
+        local vAfter, afterFrames = nil, 0
         local lastT, lastV = os.clock(), value()
-        local dtAvg, speed = 1 / 60, 0
-        local leadSec = math.max(mrCfg.leadMs, 0) / 1000
+        local dtAvg, dtMin, speed = 1 / 60, math.huge, 0
+        local leadSec = mrCfg.leadMs / 1000
+        local lag = math.clamp(mrCfg.lagMs / 1000, 0, 0.03)
+        local seg = {}
+        local mode, armTarget, sArm = "watch", 0, 0
+        local probes = 0
+        local stretchedPrev = false
         local name = "ArchHubKalibrasi"
+        local connOk = uiConnClick ~= nil and type(getconnections) == "function" and not stopViaInput
+
+        local function fire(v, label)
+            mode = "fired"
+            pressedAt = v
+            how = pressStop(stopBtn)
+            stopViaInput = (how ~= "koneksi")
+            how = how .. (label and ("/" .. label) or "")
+        end
 
         RunService:BindToRenderStep(name, Enum.RenderPriority.Last.Value + 50, function()
             if done then return end
-            if token ~= mrToken or grade.Text ~= "" then
+            if token ~= mrToken then
                 done = true
                 return
             end
             local t, v = os.clock(), value()
+
+            -- sesudah STOP: catat isi bar yang berhenti (nilai yang dinilai game)
+            if mode == "fired" then
+                afterFrames += 1
+                if afterFrames == 1 then vAfter = v end
+                if afterFrames >= 2 then done = true end
+                return
+            end
+            if grade.Text ~= "" then
+                done = true
+                return
+            end
+
+            -- frame ini adalah update yang sudah diarahkan ke puncak: tekan sekarang
+            if mode == "armed" then
+                fire(v, "presisi")
+                return
+            end
+            -- hasil probe: pelajari jeda frame dari selisih target 0.75
+            if mode == "probe" then
+                local err = (v - armTarget) / sArm
+                lag = math.clamp(lag + err, 0, 0.03)
+                probes += 1
+                mode = "watch"
+                seg = {}
+                stretchedPrev = true
+            end
+
             local dt = t - lastT
-            if dt > 0 then dtAvg = dtAvg * 0.8 + dt * 0.2 end
+            local wasStretched = stretchedPrev
+            stretchedPrev = false
+            if dt > 0 and not wasStretched then
+                dtAvg = dtAvg * 0.8 + dt * 0.2
+                dtMin = math.min(dtMin, dt)
+            end
             local rising = v > lastV
+            if rising and not wasStretched then
+                table.insert(seg, {t, v})
+                if #seg > 8 then table.remove(seg, 1) end
+            elseif not rising then
+                seg = {}
+            end
             if rising and dt > 0 then
                 local s = (v - lastV) / dt
                 speed = (speed > 0) and (speed * 0.5 + s * 0.5) or s
             end
             lastT, lastV = t, v
-            if not rising or speed <= 0 then return end
+            if not rising or #seg < 2 then return end
 
-            -- jeda tambahan kalau STOP lewat input (spasi/klik) diproses frame berikutnya
-            local lead = leadSec
-            if stopViaInput or not (uiConnClick and type(getconnections) == "function") then
-                lead += dtAvg
+            local precise = mrCfg.precise and connOk and dtMin < 0.009
+            if precise then
+                local s = slope(seg)
+                if s <= 0 then return end
+                local dEff = math.max(dtMin, lag)
+                local probing = probes < 1 and v < 0.5
+                local target = probing and 0.75 or 0.997
+                local need = (target - v) / s - (probing and 0 or leadSec)
+                if not probing and need < dEff then
+                    -- sudah terlalu dekat untuk diperpanjang: pilih frame terdekat
+                    if need <= dEff - need then fire(v, "dekat") end
+                elseif need >= dEff and need < dEff + dtAvg then
+                    local spinEnd = t + need - lag
+                    local cap = t + 0.05
+                    while os.clock() < spinEnd and os.clock() < cap do end
+                    mode = probing and "probe" or "armed"
+                    armTarget, sArm = target, s
+                    stretchedPrev = true
+                end
+                return
             end
-            -- nilai bar saat STOP terbaca kalau ditekan sekarang vs di frame berikutnya
+
+            -- mode biasa: tekan di frame yang paling dekat dengan penuh
+            local lead = math.max(leadSec, 0)
+            if not connOk then lead += dtAvg end
             local nowEff = reflect(v + speed * lead)
             local nextEff = reflect(v + speed * (dtAvg + lead))
-            -- tekan sekarang kalau menunggu satu frame lagi justru lebih jauh dari penuh
             if nowEff >= 0.6 and nextEff < nowEff then
-                done = true
-                pressedAt = nowEff
-                how = pressStop(stopBtn)
-                stopViaInput = (how ~= "koneksi")
+                fire(nowEff, "frame")
             end
         end)
 
@@ -3922,8 +4011,23 @@ do
         pcall(function() RunService:UnbindFromRenderStep(name) end)
         if token ~= mrToken then return nil, 0, "Dihentikan" end
 
+        -- simpan jeda frame hasil belajar untuk bar/sesi berikutnya
+        if probes > 0 then
+            mrCfg.lagMs = math.floor(lag * 100000 + 0.5) / 100
+        end
+
         mrWaitUntil(function() return grade.Text ~= "" end, 2, token)
-        return grade.Text ~= "" and grade.Text or nil, pressedAt, how
+        local g = grade.Text ~= "" and grade.Text or nil
+        local judged = vAfter or pressedAt
+        if g then
+            local up = string.upper(g)
+            if string.find(up, "PERFECT", 1, true) then
+                mrLearn.perfectMin = math.min(mrLearn.perfectMin, judged)
+            elseif string.find(up, "GOOD", 1, true) then
+                mrLearn.goodMax = math.max(mrLearn.goodMax, judged)
+            end
+        end
+        return g, judged, how
     end
 
     local function calibrate(token)
@@ -3950,13 +4054,20 @@ do
                 break
             end
             table.insert(grades, string.format("%s %.3f", g, v))
-            setMrStatus(string.format("Bar %d/4: %s (isi %.3f, %s)", i, g, v, tostring(info)))
+            setMrStatus(string.format("Bar %d/4: %s (isi %.3f, %s, lag %.1fms)", i, g, v, tostring(info), mrCfg.lagMs))
         end
 
         if mrCfg.fpsBoost and type(setfpscap) == "function" then
             pcall(setfpscap, (type(oldCap) == "number" and oldCap > 0) and oldCap or 60)
         end
-        return ok, ok and table.concat(grades, " · ") or err
+        scheduleSave()
+        local th = ""
+        if mrLearn.perfectMin < math.huge or mrLearn.goodMax > -math.huge then
+            th = string.format(" · ambang PERFECT: >%s, <=%s",
+                mrLearn.goodMax > -math.huge and string.format("%.3f", mrLearn.goodMax) or "?",
+                mrLearn.perfectMin < math.huge and string.format("%.3f", mrLearn.perfectMin) or "?")
+        end
+        return ok, (ok and table.concat(grades, " · ") or err) .. th
     end
 
     -- ambil alih setiap kali layar kalibrasi muncul; langkah 1-3 tetap manual
@@ -4018,6 +4129,17 @@ do
                 setMrStatus("Auto kalibrasi: OFF")
                 toast("Auto kalibrasi: OFF", T.muted)
             end
+        end
+    })
+
+    addFeature({
+        id = "machinePrecise", name = "Mode Presisi (tekan di antara frame)", page = "event", kind = "toggle", rowOrder = 74,
+        key = nil,
+        get = function() return mrCfg.precise end,
+        run = function()
+            mrCfg.precise = not mrCfg.precise
+            toast(mrCfg.precise and "Mode Presisi: ON (butuh FPS tinggi + klik koneksi)" or "Mode Presisi: OFF (pilih frame terdekat)", T.muted)
+            scheduleSave()
         end
     })
 
@@ -4240,6 +4362,8 @@ do
                 buyMax = autoCfg.buyMax
             },
             machine = {
+                precise = mrCfg.precise,
+                lagMs = mrCfg.lagMs,
                 leadMs = mrCfg.leadMs,
                 fpsBoost = mrCfg.fpsBoost
             },
@@ -4428,6 +4552,9 @@ do
 
         if type(data.machine) == "table" then
             local m = data.machine
+            if type(m.precise) == "boolean" then mrCfg.precise = m.precise end
+            local lg = tonumber(m.lagMs)
+            if lg and lg == lg then mrCfg.lagMs = math.clamp(lg, 0, 30) end
             local lm = tonumber(m.leadMs)
             if lm and lm == lm then mrCfg.leadMs = math.clamp(lm, -100, 200) end
             if type(m.fpsBoost) == "boolean" then mrCfg.fpsBoost = m.fpsBoost end
@@ -5105,7 +5232,7 @@ do
                 toast("Angka tidak valid (-100 - 200)", T.warn)
             end
         end, ev)
-    noteLabel(ev, "Nyalakan Auto Kalibrasi, lalu lakukan manual: buka Machine Rod -> pilih rod -> pilih ikan Azure -> Mulai Kalibrasi. Begitu layar bar muncul, 4 bar ditekan otomatis saat paling dekat penuh. Kalau grade sering GOOD karena lewat penuh, isi Tekan Lebih Awal 10-30 ms.", 80, T.muted, 58)
+    noteLabel(ev, "Nyalakan Auto Kalibrasi, lalu lakukan manual: buka Machine Rod -> pilih rod -> pilih ikan Azure -> Mulai Kalibrasi. Begitu layar bar muncul, 4 bar ditekan otomatis saat paling dekat penuh. Mode Presisi belajar jeda frame sendiri (probe di tengah putaran) lalu mengarahkan update bar tepat ke puncak; butuh FPS tinggi + metode klik Koneksi. Tekan Lebih Awal (ms) hanya untuk koreksi manual (boleh negatif).", 80, T.muted, 72)
 end
 
 ---------------------------------------------------------------------
