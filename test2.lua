@@ -7,7 +7,7 @@
 -- Tab Auto     : Auto Grill (menu giling) + Auto Cook (menu resep) lewat prompt E dan klik tombol GUI
 --                + Auto Beli Bahan di Toko Bahan (NPC) saat "Bahan kurang"; daging kurang = sesi dilewati
 -- Tab Event    : Auto Teleport Event Amethyst Falls (Azure: 30m aktif / 30m istirahat)
---                + Auto Machine Rod: pilih rod -> pilih ikan Azure -> konfirmasi -> kalibrasi perfect
+--                + Auto Kalibrasi Perfect Machine Rod (langkah 1-3 manual, 4 bar otomatis)
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
 -- Tab Settings : pengaturan hotkey terpusat, minimize, teleport, animasi UI, Anti AFK, Auto-Save
 --                + info map yang sedang dimainkan (nama, PlaceId, GameId)
@@ -128,7 +128,7 @@ local autoCfg = {
     buyMinCoins = 0,      -- jangan beli kalau Coins sesudah beli di bawah angka ini
     buyMax = 500          -- maksimal unit yang dibeli per bahan per siklus
 }
-local autoSpots = {grill = nil, cook = nil, fish = nil, toko = nil, event = nil, eventBack = nil, machine = nil} -- CFrame, disimpan per map
+local autoSpots = {grill = nil, cook = nil, fish = nil, toko = nil, event = nil, eventBack = nil} -- CFrame, disimpan per map
 local autoRunning = false
 local autoGrillOn, autoCookOn = false, false
 local autoMoved = false   -- true kalau siklus memindahkan karakter
@@ -149,15 +149,12 @@ local eventSyncManual       -- diisi di bagian AUTO TELEPORT EVENT
 
 -- Machine Rod (kalibrasi mutasi rod)
 local mrCfg = {
-    rod = "",                      -- kosong = rod pertama di daftar
-    fishPick = "Potensi Tertinggi", -- "Potensi Tertinggi" | "Pertama"
-    repeatCount = 1,               -- 0 = ulang sampai ikan habis / gagal
     leadMs = 0,                    -- tekan STOP lebih awal (ms) kalau sering lewat penuh
     fpsBoost = true                -- setfpscap(240) selama kalibrasi supaya lebih presisi
 }
 local machineBusy = false
 local machineStatusLbl
-local uiClick, uiConnClick     -- diisi dari blok klik Auto (dipakai Machine Rod)
+local uiClick, uiConnClick     -- diisi dari blok klik Auto (dipakai kalibrasi Machine Rod)
 local eventMaps = {}        -- [tostring(PlaceId)] = true; kosong = fitur event boleh di semua map
 
 -- map yang sedang dimainkan (nama diisi async lewat MarketplaceService)
@@ -3782,26 +3779,23 @@ do
 end
 
 ---------------------------------------------------------------------
--- AUTO MACHINE ROD (Amethyst Falls · Crystal Grotto)
--- Alur 4 langkah lewat klik GUI MechineRodGui:
---   01 Pilih Rod -> 02 Pilih Ikan Azure bermutasi -> 03 Konfirmasi -> 04 Kalibrasi
--- Kalibrasi: 4 bar (ATAS, KANAN, BAWAH, KIRI) terisi bolak-balik 0..1, makin cepat.
--- Grade dibaca dari isi bar saat STOP ditekan (PERFECT ~penuh, GOOD, MISS).
--- Solver membaca Fill tiap frame (setelah game meng-update bar) lalu menekan STOP
--- pada frame yang paling dekat dengan penuh. MISS = gagal, ikan tetap aman.
--- Hanya membaca GUI + menekan tombol; tidak memanggil RemoteEvent sendiri.
+-- AUTO KALIBRASI PERFECT (Machine Rod · Amethyst Falls)
+-- Langkah 1-3 (pilih rod, pilih ikan Azure, konfirmasi) dilakukan MANUAL.
+-- Saat layar kalibrasi (langkah 04) muncul dan fitur ini ON, script mengambil alih:
+-- 4 bar (ATAS, KANAN, BAWAH, KIRI) terisi bolak-balik 0..1, makin cepat; grade dari
+-- isi bar saat STOP ditekan (PERFECT ~penuh, GOOD, MISS). Solver membaca Fill tiap
+-- frame lalu menekan STOP pada frame yang paling dekat dengan penuh.
+-- Hanya membaca GUI + menekan tombol STOP; tidak memanggil RemoteEvent sendiri.
 ---------------------------------------------------------------------
 do
     local MR_UI = "MechineRodGui"
-    local MR_PROMPT = "MechineRodPrompt"
     local BAR_ORDER = {"BarATAS", "BarKANAN", "BarBAWAH", "BarKIRI"}
     local VirtualInputManager = nil
     pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
     local mrToken = 0
-    local mrRunning = false
+    local mrOn = false
     local stopViaInput = false   -- true kalau STOP harus lewat input (ada jeda 1 frame)
-    local promptCache = nil
 
     local function setMrStatus(text)
         if machineStatusLbl then machineStatusLbl.Text = text end
@@ -3817,16 +3811,6 @@ do
         return false
     end
 
-    local function mrWait(sec, token)
-        local t = 0
-        while t < sec do
-            if token ~= mrToken then return false end
-            task.wait(0.05)
-            t += 0.05
-        end
-        return token == mrToken
-    end
-
     local function mrWaitUntil(cond, timeout, token)
         local t = 0
         while t < timeout do
@@ -3838,20 +3822,10 @@ do
         return cond()
     end
 
-    local function getMain()
+    local function getStep4()
         local sg = playerGui:FindFirstChild(MR_UI)
-        return sg and sg:FindFirstChild("Main")
-    end
-
-    local function mainOpen()
-        local main = getMain()
-        return main ~= nil and guiVis(main)
-    end
-
-    local function phase()
-        local main = getMain()
-        local p = main and main:FindFirstChild("Phase")
-        return p and string.match(p.Text, "^%s*(%d+)") or ""
+        local main = sg and sg:FindFirstChild("Main")
+        return main and main:FindFirstChild("Step4"), main
     end
 
     local function click(btn)
@@ -3859,160 +3833,6 @@ do
         return false
     end
 
-    local function findMachinePrompt()
-        if promptCache and promptCache.Parent then return promptCache end
-        promptCache = nil
-        for _, d in ipairs(workspace:GetDescendants()) do
-            if d:IsA("ProximityPrompt") and d.Name == MR_PROMPT then
-                promptCache = d
-                return d
-            end
-        end
-        return nil
-    end
-
-    local function moveRoot(cf)
-        local root = getAliveRoot()
-        if not root then return false end
-        root.AssemblyLinearVelocity = Vector3.zero
-        root.AssemblyAngularVelocity = Vector3.zero
-        root.CFrame = cf
-        return true
-    end
-
-    -- buka Machine Rod: pindah ke Spot Machine (kalau ada), lalu prompt E
-    local function openMachine(token)
-        if mainOpen() then return true end
-        local spot = autoSpots.machine
-        if spot then
-            pcall(function() player:RequestStreamAroundAsync(spot.Position, 5) end)
-            if not moveRoot(spot + Vector3.new(0, 3, 0)) then return false, "Karakter tidak ditemukan" end
-            if not mrWait(0.5, token) then return false, "Dihentikan" end
-        end
-
-        local prompt = findMachinePrompt()
-        for _ = 1, 16 do
-            if prompt then break end
-            if not mrWait(0.5, token) then return false, "Dihentikan" end
-            prompt = findMachinePrompt()
-        end
-        if not prompt then return false, "Machine Rod tidak ditemukan (atur Spot Machine Rod)" end
-
-        local root = getAliveRoot()
-        local part = prompt.Parent
-        local pos = part and part:IsA("BasePart") and part.Position
-        if root and pos and (root.Position - pos).Magnitude > prompt.MaxActivationDistance - 2 then
-            moveRoot(CFrame.new(pos + Vector3.new(0, 1, 5), pos))
-            if not mrWait(0.5, token) then return false, "Dihentikan" end
-        end
-
-        for _ = 1, 3 do
-            if type(fireproximityprompt) == "function" then
-                pcall(fireproximityprompt, prompt)
-            end
-            if mrWaitUntil(mainOpen, 2.5, token) then return true end
-            pcall(function()
-                prompt:InputHoldBegin()
-                task.wait(prompt.HoldDuration + 0.15)
-                prompt:InputHoldEnd()
-            end)
-            if mrWaitUntil(mainOpen, 2, token) then return true end
-            if token ~= mrToken then return false, "Dihentikan" end
-        end
-        return false, "Menu Machine Rod tidak terbuka"
-    end
-
-    local function clickNext(main, wantPhase, token)
-        local nextBtn = main:FindFirstChild("Next")
-        for _ = 1, 3 do
-            click(nextBtn)
-            if mrWaitUntil(function() return phase() == wantPhase end, 2, token) then return true end
-            if token ~= mrToken then return false end
-        end
-        return phase() == wantPhase
-    end
-
-    -- 01: pilih rod (nama kosong = rod pertama di daftar)
-    local function selectRod(main, token)
-        local step = main:FindFirstChild("Step1")
-        local list = step and step:FindFirstChild("RodList")
-        if not list then return false, "Daftar rod tidak ditemukan" end
-        mrWaitUntil(function()
-            for _, c in ipairs(list:GetChildren()) do
-                if c:IsA("GuiButton") and string.sub(c.Name, 1, 4) == "Rod_" then return true end
-            end
-            return false
-        end, 4, token)
-
-        local want = string.lower(mrCfg.rod)
-        local pick, first = nil, nil
-        local rods = {}
-        for _, c in ipairs(list:GetChildren()) do
-            if c:IsA("GuiButton") and string.sub(c.Name, 1, 4) == "Rod_" and c.Visible then
-                table.insert(rods, c)
-            end
-        end
-        table.sort(rods, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
-        first = rods[1]
-        if want ~= "" then
-            for _, c in ipairs(rods) do
-                if string.find(string.lower(string.sub(c.Name, 5)), want, 1, true) then
-                    pick = c
-                    break
-                end
-            end
-            if not pick then return false, "Rod \"" .. mrCfg.rod .. "\" tidak ada di daftar" end
-        else
-            pick = first
-        end
-        if not pick then return false, "Tidak ada rod yang bisa dimutasi" end
-
-        setMrStatus("01/04 Pilih rod: " .. string.sub(pick.Name, 5))
-        click(pick)
-        if not mrWait(0.4, token) then return false, "Dihentikan" end
-        if not clickNext(main, "02", token) then return false, "Tidak bisa lanjut dari pilih rod" end
-        return true, string.sub(pick.Name, 5)
-    end
-
-    -- 02: pilih ikan Azure (Potensi tertinggi atau pertama)
-    local function selectFish(main, token)
-        local step = main:FindFirstChild("Step2")
-        local list = step and step:FindFirstChild("FishList")
-        if not list then return false, "Daftar ikan tidak ditemukan" end
-        mrWait(0.4, token)
-
-        local best, bestPot, bestText = nil, -1, ""
-        local fishes = {}
-        for _, c in ipairs(list:GetChildren()) do
-            if c:IsA("GuiButton") and c.Visible then
-                table.insert(fishes, c)
-            end
-        end
-        table.sort(fishes, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
-        for _, c in ipairs(fishes) do
-            local info = c:FindFirstChild("Info")
-            local text = info and info.Text or ""
-            local pot = tonumber(string.match(text, "%+(%d+%.?%d*)%s*[Ll]uck")) or 0
-            if mrCfg.fishPick == "Pertama" then
-                best, bestText = c, text
-                break
-            end
-            if pot > bestPot then
-                best, bestPot, bestText = c, pot, text
-            end
-        end
-        if not best then return false, "Tidak ada ikan Azure bermutasi" end
-
-        setMrStatus("02/04 Pilih ikan: " .. best.Name .. " · " .. bestText)
-        click(best)
-        if not mrWait(0.4, token) then return false, "Dihentikan" end
-        if not clickNext(main, "03", token) then return false, "Tidak bisa lanjut dari pilih ikan" end
-        return true, bestText
-    end
-
-    ---------------------------------------------------------------
-    -- 04: SOLVER KALIBRASI
-    ---------------------------------------------------------------
     local function pressStop(stopBtn)
         -- koneksi langsung = tanpa jeda input (paling tepat waktu)
         if uiConnClick and uiConnClick(stopBtn) then return "koneksi" end
@@ -4107,8 +3927,7 @@ do
     end
 
     local function calibrate(token)
-        local main = getMain()
-        local step4 = main and main:FindFirstChild("Step4")
+        local step4 = getStep4()
         if not step4 then return false, "Layar kalibrasi tidak ditemukan" end
         if not mrWaitUntil(function() return guiVis(step4) end, 4, token) then
             return false, "Layar kalibrasi tidak muncul"
@@ -4140,162 +3959,65 @@ do
         return ok, ok and table.concat(grades, " · ") or err
     end
 
-    -- baca hasil di layar 5, lalu tekan Selesai
-    local function finishRun(token)
-        local main = getMain()
-        local step5 = main and main:FindFirstChild("Step5")
-        local res = step5 and step5:FindFirstChild("Result")
-        local text = ""
-        mrWaitUntil(function()
-            text = res and res.Text or ""
-            return text ~= "" and not string.find(text, "Memproses", 1, true)
-        end, 6, token)
-        text = (string.gsub(text, "\n+", " · "))
-        mrWait(0.6, token)
-        if main then
-            for _ = 1, 3 do
-                if not mainOpen() then break end
-                click(main:FindFirstChild("Next"))
-                mrWaitUntil(function() return not mainOpen() end, 2, token)
-            end
-        end
-        return text
-    end
-
-    local function closeMachine()
-        local main = getMain()
-        if main and mainOpen() then
-            click(main:FindFirstChild("Close"))
-        end
-    end
-
-    local function runOnceMachine(token)
-        local okO, why = openMachine(token)
-        if not okO then return false, why end
-        local main = getMain()
-        if not mrWait(0.5, token) then return false, "Dihentikan" end
-
-        local p = phase()
-        if p == "01" or p == "" then
-            local okR, r = selectRod(main, token)
-            if not okR then closeMachine() return false, r end
-            p = phase()
-        end
-        if p == "02" then
-            local okF, f = selectFish(main, token)
-            if not okF then closeMachine() return false, f end
-            p = phase()
-        end
-        if p == "03" then
-            setMrStatus("03/04 Konfirmasi mutasi...")
-            if not clickNext(main, "04", token) then closeMachine() return false, "Tidak bisa mulai kalibrasi" end
-        end
-
-        local okC, grades = calibrate(token)
-        if not okC then return false, grades end
-        local result = finishRun(token)
-        return true, grades .. " => " .. result
-    end
-
-    local function stopMachine(msg)
-        if not mrRunning then return end
-        mrRunning = false
-        machineBusy = false
-        mrToken += 1
-        pcall(function() RunService:UnbindFromRenderStep("ArchHubKalibrasi") end)
-        setMrStatus(msg or "Machine Rod: berhenti")
-        updateAllRows()
-    end
-
-    local function startMachine(mode)
-        if mrRunning then return end
-        if routeRunning or recording or playing or autoRunning then
-            toast("Hentikan rute/rekam/replay/auto grill-cook dulu", T.warn)
-            return
-        end
-        if mode == "full" and type(fireproximityprompt) ~= "function" and not autoSpots.machine then
-            toast("Atur Spot Machine Rod dulu", T.warn)
-        end
-        mrRunning = true
-        machineBusy = true
+    -- ambil alih setiap kali layar kalibrasi muncul; langkah 1-3 tetap manual
+    local function startWatcher()
         mrToken += 1
         local token = mrToken
-        updateAllRows()
-
         task.spawn(function()
-            local root = getAliveRoot()
-            local origin = root and root.CFrame
-            if mode == "solve" then
-                local ok, msg = calibrate(token)
-                if token == mrToken then
-                    local result = ok and finishRun(token) or ""
-                    setMrStatus((ok and "Kalibrasi: " or "Gagal: ") .. tostring(msg) .. (result ~= "" and (" => " .. result) or ""))
-                    toast(ok and "Kalibrasi selesai" or ("Kalibrasi gagal: " .. tostring(msg)), ok and T.ok or T.warn)
-                end
-            else
-                local total = math.max(mrCfg.repeatCount, 0)
-                local n = 0
-                while token == mrToken and (total == 0 or n < total) do
-                    n += 1
-                    local ok, msg = runOnceMachine(token)
+            setMrStatus("Menunggu layar kalibrasi... (pilih rod, ikan, konfirmasi secara manual)")
+            while token == mrToken and gui.Parent do
+                local step4, main = getStep4()
+                if step4 and guiVis(step4) then
+                    machineBusy = true
+                    local ok, msg = calibrate(token)
                     if token ~= mrToken then break end
-                    local label = string.format("Run %d%s: ", n, total > 0 and ("/" .. total) or "")
-                    setMrStatus(label .. tostring(msg))
-                    toast(label .. tostring(msg), ok and T.ok or T.warn)
-                    if not ok then break end
-                    if not mrWait(1.5, token) then break end
+                    setMrStatus((ok and "Kalibrasi: " or "Gagal: ") .. tostring(msg))
+
+                    -- baca hasil akhir (layar 5) tanpa menekan Selesai
+                    local step5 = main and main:FindFirstChild("Step5")
+                    local res = step5 and step5:FindFirstChild("Result")
+                    local text = ""
+                    mrWaitUntil(function()
+                        text = res and res.Text or ""
+                        return text ~= "" and not string.find(text, "Memproses", 1, true)
+                    end, 6, token)
+                    if token ~= mrToken then break end
+                    text = (string.gsub(text, "\n+", " · "))
+                    if text ~= "" then
+                        setMrStatus(tostring(msg) .. "\n=> " .. text)
+                    end
+                    toast(ok and "Kalibrasi selesai" or ("Kalibrasi gagal: " .. tostring(msg)), ok and T.ok or T.warn)
+                    machineBusy = false
+
+                    -- tunggu layar kalibrasi tertutup sebelum siaga lagi
+                    mrWaitUntil(function()
+                        local s4 = getStep4()
+                        return not (s4 and guiVis(s4))
+                    end, 600, token)
+                    if token ~= mrToken then break end
                 end
-                -- kembali ke posisi sebelum mulai (kalau pindah ke Spot Machine)
-                if token == mrToken and origin and autoSpots.machine then
-                    moveRoot(origin)
-                end
+                task.wait(0.1)
             end
-            if token == mrToken then
-                mrRunning = false
-                machineBusy = false
-                mrToken += 1
-                updateAllRows()
-            end
+            machineBusy = false
         end)
     end
 
     addFeature({
-        id = "machineAuto", name = "Auto Machine Rod (Kalibrasi Perfect)", page = "event", kind = "toggle", rowOrder = 72,
+        id = "machineAuto", name = "Auto Kalibrasi Perfect (Machine Rod)", page = "event", kind = "toggle", rowOrder = 72,
         key = nil,
-        get = function() return mrRunning end,
+        get = function() return mrOn end,
         run = function()
-            if mrRunning then
-                stopMachine("Machine Rod dihentikan")
+            mrOn = not mrOn
+            if mrOn then
+                startWatcher()
+                toast("Auto kalibrasi: ON · lakukan langkah 1-3 manual", T.ok)
             else
-                startMachine("full")
+                mrToken += 1
+                machineBusy = false
+                pcall(function() RunService:UnbindFromRenderStep("ArchHubKalibrasi") end)
+                setMrStatus("Auto kalibrasi: OFF")
+                toast("Auto kalibrasi: OFF", T.muted)
             end
-        end
-    })
-
-    addFeature({
-        id = "machineSolve", name = "Kalibrasi Saja (layar bar sudah terbuka)", page = "event", kind = "action", rowOrder = 73,
-        key = nil,
-        run = function()
-            if mrRunning then
-                toast("Machine Rod sedang berjalan", T.warn)
-                return
-            end
-            startMachine("solve")
-        end
-    })
-
-    addFeature({
-        id = "setMachineSpot", name = "Set Spot Machine Rod (posisi sekarang)", page = "event", kind = "action", rowOrder = 74,
-        key = nil,
-        run = function()
-            local root = getAliveRoot()
-            if not root then
-                toast("Karakter tidak ditemukan", T.warn)
-                return
-            end
-            autoSpots.machine = root.CFrame
-            toast("Spot Machine Rod disimpan", T.ok)
-            scheduleSave()
         end
     })
 
@@ -4497,7 +4219,6 @@ do
             cook = autoSpots.cook and encodeCF(autoSpots.cook) or nil,
             fish = autoSpots.fish and encodeCF(autoSpots.fish) or nil,
             toko = autoSpots.toko and encodeCF(autoSpots.toko) or nil,
-            machine = autoSpots.machine and encodeCF(autoSpots.machine) or nil,
             event = autoSpots.event and encodeCF(autoSpots.event) or nil,
             eventBack = autoSpots.eventBack and encodeCF(autoSpots.eventBack) or nil
         }
@@ -4519,9 +4240,6 @@ do
                 buyMax = autoCfg.buyMax
             },
             machine = {
-                rod = mrCfg.rod,
-                fishPick = mrCfg.fishPick,
-                repeatCount = mrCfg.repeatCount,
                 leadMs = mrCfg.leadMs,
                 fpsBoost = mrCfg.fpsBoost
             },
@@ -4616,13 +4334,12 @@ do
         recSelected = nil
 
         autoSpots.grill, autoSpots.cook, autoSpots.fish = nil, nil, nil
-        autoSpots.event, autoSpots.eventBack, autoSpots.toko, autoSpots.machine = nil, nil, nil, nil
+        autoSpots.event, autoSpots.eventBack, autoSpots.toko = nil, nil, nil
         if type(data.auto) == "table" then
             if allNumbers(data.auto.grill, 6) then autoSpots.grill = decodeCF(data.auto.grill) end
             if allNumbers(data.auto.cook, 6) then autoSpots.cook = decodeCF(data.auto.cook) end
             if allNumbers(data.auto.fish, 6) then autoSpots.fish = decodeCF(data.auto.fish) end
             if allNumbers(data.auto.toko, 6) then autoSpots.toko = decodeCF(data.auto.toko) end
-            if allNumbers(data.auto.machine, 6) then autoSpots.machine = decodeCF(data.auto.machine) end
             if allNumbers(data.auto.event, 6) then autoSpots.event = decodeCF(data.auto.event) end
             if allNumbers(data.auto.eventBack, 6) then autoSpots.eventBack = decodeCF(data.auto.eventBack) end
         end
@@ -4711,10 +4428,6 @@ do
 
         if type(data.machine) == "table" then
             local m = data.machine
-            if type(m.rod) == "string" then mrCfg.rod = string.sub(m.rod, 1, 40) end
-            if m.fishPick == "Potensi Tertinggi" or m.fishPick == "Pertama" then mrCfg.fishPick = m.fishPick end
-            local rc = tonumber(m.repeatCount)
-            if rc and rc == rc then mrCfg.repeatCount = math.clamp(math.floor(rc), 0, 999) end
             local lm = tonumber(m.leadMs)
             if lm and lm == lm then mrCfg.leadMs = math.clamp(lm, -100, 200) end
             if type(m.fpsBoost) == "boolean" then mrCfg.fpsBoost = m.fpsBoost end
@@ -5382,24 +5095,6 @@ do
 
     sectionTitle(ev, "MACHINE ROD · KALIBRASI MUTASI", 70)
     machineStatusLbl = noteLabel(ev, "Machine Rod: idle", 71, T.ok, 44)
-    buildInputRow("Nama Rod", 76, "kosong = pertama",
-        function() return mrCfg.rod end,
-        function(text)
-            mrCfg.rod = string.sub(string.match(text, "^%s*(.-)%s*$") or "", 1, 40)
-        end, ev)
-    buildCycleRow("Pilih Ikan", 77, {"Potensi Tertinggi", "Pertama"},
-        function() return mrCfg.fishPick end,
-        function(v) mrCfg.fishPick = v end, ev)
-    buildInputRow("Ulangi (0 = terus)", 78, "1",
-        function() return mrCfg.repeatCount end,
-        function(text)
-            local v = tonumber(text)
-            if v and v == v then
-                mrCfg.repeatCount = math.clamp(math.floor(v), 0, 999)
-            else
-                toast("Angka tidak valid", T.warn)
-            end
-        end, ev)
     buildInputRow("Tekan Lebih Awal (ms)", 79, "0",
         function() return mrCfg.leadMs end,
         function(text)
@@ -5410,7 +5105,7 @@ do
                 toast("Angka tidak valid (-100 - 200)", T.warn)
             end
         end, ev)
-    noteLabel(ev, "Alur: buka Machine Rod -> pilih rod -> pilih ikan Azure (potensi tertinggi) -> konfirmasi -> 4 bar ditekan saat paling dekat penuh. MISS = gagal tapi ikan aman. Mutasi berhasil bisa mengganti mutasi rod sebelumnya, jadi Ulangi default 1. Kalau grade sering GOOD karena lewat penuh, isi Tekan Lebih Awal 10-30 ms.", 80, T.muted, 72)
+    noteLabel(ev, "Nyalakan Auto Kalibrasi, lalu lakukan manual: buka Machine Rod -> pilih rod -> pilih ikan Azure -> Mulai Kalibrasi. Begitu layar bar muncul, 4 bar ditekan otomatis saat paling dekat penuh. Kalau grade sering GOOD karena lewat penuh, isi Tekan Lebih Awal 10-30 ms.", 80, T.muted, 58)
 end
 
 ---------------------------------------------------------------------
