@@ -2373,26 +2373,46 @@ do
         return nil
     end
 
-    -- pindah ke spot tersimpan; tanpa spot, cukup cek jarak ke prompt
-    local function goToSpot(kind, prompt, token)
+    -- pindah ke spot tersimpan lalu cari prompt-nya; tanpa spot, cukup cek jarak ke prompt.
+    -- Teleport DULU baru cari prompt: dengan StreamingEnabled, penggiling/kompor yang jauh
+    -- (misalnya saat karakter di spot event dalam gua) belum dimuat sehingga prompt-nya
+    -- belum ada di workspace sebelum karakter mendekat.
+    local function goToSpot(kind, promptName, notFoundMsg, token)
         local root = getAliveRoot()
         if not root then return false, "Karakter tidak ditemukan" end
 
         local spot = autoSpots[kind]
         if spot then
+            pcall(function()
+                player:RequestStreamAroundAsync(spot.Position, 5)
+            end)
+            root = getAliveRoot()
+            if not root then return false, "Karakter tidak ditemukan" end
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
             root.CFrame = spot + Vector3.new(0, 3, 0)
             autoMoved = true
             if not autoWait(0.5, token) then return false, "Dihentikan" end
-            return true
+
+            -- tunggu area di sekitar spot selesai dimuat
+            -- (cek tiap 0.5 detik, karena findPrompt menelusuri seluruh workspace)
+            local prompt = findPrompt(kind, promptName)
+            for _ = 1, 16 do
+                if prompt then break end
+                if not autoWait(0.5, token) then return false, "Dihentikan" end
+                prompt = findPrompt(kind, promptName)
+            end
+            if not prompt then return false, notFoundMsg .. " di spot" end
+            return true, prompt
         end
 
+        local prompt = findPrompt(kind, promptName)
+        if not prompt then return false, notFoundMsg .. " (dekati atau atur Spot)" end
         local pos = promptPosition(prompt)
         if pos and (root.Position - pos).Magnitude > prompt.MaxActivationDistance + 4 then
             return false, "Terlalu jauh dari prompt. Dekati dulu atau atur Spot"
         end
-        return true
+        return true, prompt
     end
 
     local function openMenu(prompt, uiName, token)
@@ -2487,13 +2507,8 @@ do
             end
         end
 
-        local prompt = findPrompt("grill", GRILL_PROMPT)
-        if not prompt then
-            return false, "Prompt penggiling tidak ditemukan (dekati penggiling)"
-        end
-
-        local okGo, why = goToSpot("grill", prompt, token)
-        if not okGo then return false, why end
+        local okGo, prompt = goToSpot("grill", GRILL_PROMPT, "Prompt penggiling tidak ditemukan", token)
+        if not okGo then return false, prompt end
 
         setAutoStatus("Grill: membuka menu giling...")
         if not openMenu(prompt, "GrinderMenuUI", token) then
@@ -2544,13 +2559,8 @@ do
             toast("Tas: " .. tostring(msgS), okS and T.ok or T.warn)
         end
 
-        local prompt = findPrompt("cook", COOK_PROMPT)
-        if not prompt then
-            return false, "Prompt kompor tidak ditemukan (dekati kompor)"
-        end
-
-        local okGo, why = goToSpot("cook", prompt, token)
-        if not okGo then return false, why end
+        local okGo, prompt = goToSpot("cook", COOK_PROMPT, "Prompt kompor tidak ditemukan", token)
+        if not okGo then return false, prompt end
 
         setAutoStatus("Cook: membuka menu resep...")
         if not openMenu(prompt, "RecipeMenuUI", token) then
