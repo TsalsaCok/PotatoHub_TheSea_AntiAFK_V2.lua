@@ -3994,9 +3994,10 @@ do
                 local s = slope(seg)
                 if s <= 0 then return end
                 local dEff = math.max(dtMin, lag)
-                -- minimal 2 probe di awal kalibrasi + 1 probe tiap bar sebelum tembakan
-                local wantProbe = (runProbes < 2 or probes < 1) and (os.clock() - barStart < 3)
-                local probing = wantProbe and v < 0.5
+                -- 1 probe tiap bar sebelum tembakan (maks 2 detik menunggu)
+                -- probe membidik 0.75, jadi bisa dilakukan selama isi bar masih di bawah ~0.74
+                local wantProbe = probes < 1 and (os.clock() - barStart < 2)
+                local probing = wantProbe and v < 0.74
                 if wantProbe and not probing then return end   -- tunggu putaran berikutnya
                 local target = probing and 0.75 or 0.997
                 local need = (target - v) / s - (probing and 0 or leadSec)
