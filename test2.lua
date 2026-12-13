@@ -3975,7 +3975,7 @@ do
             lastT, lastV = t, v
             if not rising or #seg < 2 then return end
 
-            local precise = mrCfg.precise and connOk and dtMin < 0.009
+            local precise = mrCfg.precise and connOk
             if precise then
                 local s = slope(seg)
                 if s <= 0 then return end
@@ -4023,11 +4023,14 @@ do
             local up = string.upper(g)
             if string.find(up, "PERFECT", 1, true) then
                 mrLearn.perfectMin = math.min(mrLearn.perfectMin, judged)
-            elseif string.find(up, "GOOD", 1, true) then
+            elseif string.find(up, "GOOD", 1, true) or string.find(up, "GREAT", 1, true) then
                 mrLearn.goodMax = math.max(mrLearn.goodMax, judged)
             end
         end
-        return g, judged, how
+        -- info diagnosa: cara tekan, FPS, kecepatan bar, lag
+        local info = string.format("%s, %dfps, %.1f/s%s", how, math.floor(1 / math.max(dtAvg, 0.001) + 0.5),
+            speed, connOk and "" or ", tanpa koneksi")
+        return g, judged, info
     end
 
     local function calibrate(token)
@@ -4053,7 +4056,7 @@ do
                 ok, err = false, "Bar " .. i .. ": " .. tostring(info)
                 break
             end
-            table.insert(grades, string.format("%s %.3f", g, v))
+            table.insert(grades, string.format("%s %.3f (%s)", g, v, tostring(info)))
             setMrStatus(string.format("Bar %d/4: %s (isi %.3f, %s, lag %.1fms)", i, g, v, tostring(info), mrCfg.lagMs))
         end
 
@@ -4063,7 +4066,7 @@ do
         scheduleSave()
         local th = ""
         if mrLearn.perfectMin < math.huge or mrLearn.goodMax > -math.huge then
-            th = string.format(" · ambang PERFECT: >%s, <=%s",
+            th = string.format(" · lag %.1fms · ambang PERFECT: >%s, <=%s", mrCfg.lagMs,
                 mrLearn.goodMax > -math.huge and string.format("%.3f", mrLearn.goodMax) or "?",
                 mrLearn.perfectMin < math.huge and string.format("%.3f", mrLearn.perfectMin) or "?")
         end
@@ -5221,7 +5224,7 @@ do
     noteLabel(ev, "Status event dibaca otomatis dari timer game (panel event atau papan timer di gua). Kalau belum terdeteksi, ketik sisa waktu yang tampil di panel ke kolom Sinkron, atau tekan Sinkron saat event baru mulai. Teleport ditunda selama rute/rekam/replay/siklus grill-cook berjalan.", 63, T.muted, 58)
 
     sectionTitle(ev, "MACHINE ROD · KALIBRASI MUTASI", 70)
-    machineStatusLbl = noteLabel(ev, "Machine Rod: idle", 71, T.ok, 44)
+    machineStatusLbl = noteLabel(ev, "Machine Rod: idle", 71, T.ok, 96)
     buildInputRow("Tekan Lebih Awal (ms)", 79, "0",
         function() return mrCfg.leadMs end,
         function(text)
