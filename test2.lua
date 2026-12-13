@@ -5,9 +5,12 @@
 -- Tab Route    : auto route antar waypoint (delay per waypoint, loop)
 -- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame) + storage + export/import
 -- Tab Auto     : Auto Grill (menu giling) + Auto Cook (menu resep) lewat prompt E dan klik tombol GUI
---                + Auto Teleport Event Amethyst Falls (Azure: 30m aktif / 30m istirahat)
+-- Tab Event    : Auto Teleport Event Amethyst Falls (Azure: 30m aktif / 30m istirahat)
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
 -- Tab Settings : pengaturan hotkey terpusat, minimize, teleport, animasi UI, Anti AFK, Auto-Save
+--                + info map yang sedang dimainkan (nama, PlaceId, GameId)
+-- DETEKSI MAP  : nama map dibaca otomatis (MarketplaceService) dan tampil di header.
+--                Fitur event bisa dibatasi hanya untuk map tertentu.
 --
 -- PENYIMPANAN  : waypoint + rekaman disimpan per map (map_<PlaceId>.json),
 --                hotkey / pin / pengaturan disimpan global (settings.json).
@@ -138,6 +141,21 @@ local eventAutoOn = false
 local eventHoldSpot = nil   -- CFrame spot event selama karakter dipindah ke sana
 local eventStatusLbl
 local eventSyncManual       -- diisi di bagian AUTO TELEPORT EVENT
+local eventMaps = {}        -- [tostring(PlaceId)] = true; kosong = fitur event boleh di semua map
+
+-- map yang sedang dimainkan (nama diisi async lewat MarketplaceService)
+local mapInfo = {
+    placeId = game.PlaceId,
+    gameId = game.GameId,
+    name = nil,          -- contoh "100 Days at Sea", "Mount Senadi"
+    onNameChanged = {}   -- callback saat nama map selesai dibaca
+}
+local function mapName()
+    return mapInfo.name or ("Place " .. tostring(mapInfo.placeId))
+end
+local function eventAllowedHere()
+    return next(eventMaps) == nil or eventMaps[tostring(mapInfo.placeId)] == true
+end
 
 -- modul penyimpanan (diisi di bagian PENYIMPANAN)
 local Storage = {}
@@ -456,16 +474,44 @@ make("TextLabel", header, {
     TextXAlignment = Enum.TextXAlignment.Left
 })
 
-make("TextLabel", header, {
-    Size = UDim2.fromOffset(220, 12),
+local headerMapLbl = make("TextLabel", header, {
+    Size = UDim2.fromOffset(260, 12),
     Position = UDim2.fromOffset(17, 28),
     BackgroundTransparency = 1,
-    Text = "WAYPOINT · ROUTE · RECORD · AUTO",
+    Text = "MAP: mendeteksi...",
     TextColor3 = T.muted,
     TextSize = 9,
     Font = Enum.Font.Code,
-    TextXAlignment = Enum.TextXAlignment.Left
+    TextXAlignment = Enum.TextXAlignment.Left,
+    TextTruncate = Enum.TextTruncate.AtEnd
 })
+
+-- DETEKSI MAP: nama place dari MarketplaceService (fallback: game.Name / PlaceId)
+local function setMapName(name)
+    if type(name) ~= "string" or name == "" then return end
+    mapInfo.name = name
+    headerMapLbl.Text = "MAP: " .. string.upper(name)
+    for _, cb in ipairs(mapInfo.onNameChanged) do
+        pcall(cb, name)
+    end
+end
+headerMapLbl.Text = "MAP: " .. mapName()
+task.spawn(function()
+    local MarketplaceService = game:GetService("MarketplaceService")
+    for _ = 1, 3 do
+        local ok, info = pcall(function()
+            return MarketplaceService:GetProductInfo(game.PlaceId)
+        end)
+        if ok and type(info) == "table" and type(info.Name) == "string" and info.Name ~= "" then
+            setMapName(info.Name)
+            return
+        end
+        task.wait(3)
+    end
+    if game.Name ~= "" and game.Name ~= "Game" then
+        setMapName(game.Name)
+    end
+end)
 
 local function headerButton(text, offsetFromRight, color)
     local b = make("TextButton", header, {
@@ -618,6 +664,7 @@ pages.rec = make("Frame", pageHost, {
     Visible = false
 })
 pages.auto = newScroll(pageHost)
+pages.event = newScroll(pageHost)
 pages.pinned = newScroll(pageHost)
 pages.settings = newScroll(pageHost)
 pages.search = newScroll(pageHost)
@@ -1987,6 +2034,21 @@ do
     })
 end
 
+addFeature({
+    id = "copyMapInfo", name = "Salin Info Map", page = "settings", kind = "action", rowOrder = 92,
+    key = nil,
+    run = function()
+        local text = string.format("%s | PlaceId %d | GameId %d", mapName(), mapInfo.placeId, mapInfo.gameId)
+        local clip = (type(setclipboard) == "function" and setclipboard)
+            or (type(toclipboard) == "function" and toclipboard) or nil
+        if clip and pcall(clip, text) then
+            toast("Disalin: " .. text, T.ok)
+        else
+            toast(text, T.accent)
+        end
+    end
+})
+
 ---------------------------------------------------------------------
 -- AUTO GRILL & AUTO COOK
 -- Membuka menu lewat ProximityPrompt (fireproximityprompt), lalu menekan
@@ -3119,6 +3181,15 @@ do
     end
 
     local function tick()
+        if not eventAllowedHere() then
+            if atSpot then
+                atSpot = false
+                eventHoldSpot = nil
+                backFallback = nil
+            end
+            setEventStatus("Fitur event dimatikan untuk map ini (" .. mapName() .. ").\nAktifkan dari map event lewat 'Event Hanya di Map Ini'.")
+            return
+        end
         local direct = pollSources()
         local active, remaining = scheduleState()
         if direct ~= nil then active = direct end
@@ -3133,7 +3204,7 @@ do
         end
 
         if not eventAutoOn then
-            table.insert(lines, "Auto teleport: OFF")
+            table.insert(lines, "Auto teleport: OFF · map " .. mapName())
             setEventStatus(table.concat(lines, "\n"))
             return
         end
@@ -3251,10 +3322,14 @@ do
     -- FITUR (tab Auto)
     ---------------------------------------------------------------
     addFeature({
-        id = "eventTeleport", name = "Auto Teleport Event Amethyst", page = "auto", kind = "toggle", rowOrder = 53,
+        id = "eventTeleport", name = "Auto Teleport Event Amethyst", page = "event", kind = "toggle", rowOrder = 53,
         key = nil,
         get = function() return eventAutoOn end,
         run = function()
+            if not eventAutoOn and not eventAllowedHere() then
+                toast("Fitur event tidak dipakai di map ini (" .. mapName() .. ")", T.warn)
+                return
+            end
             eventAutoOn = not eventAutoOn
             if eventAutoOn then
                 if not autoSpots.event then
@@ -3273,7 +3348,7 @@ do
     })
 
     addFeature({
-        id = "setEventSpot", name = "Set Spot Event (posisi sekarang)", page = "auto", kind = "action", rowOrder = 54,
+        id = "setEventSpot", name = "Set Spot Event (posisi sekarang)", page = "event", kind = "action", rowOrder = 54,
         key = nil,
         run = function()
             local root = getAliveRoot()
@@ -3289,7 +3364,7 @@ do
     })
 
     addFeature({
-        id = "setEventBack", name = "Set Spot Kembali (posisi sekarang)", page = "auto", kind = "action", rowOrder = 55,
+        id = "setEventBack", name = "Set Spot Kembali (posisi sekarang)", page = "event", kind = "action", rowOrder = 55,
         key = nil,
         run = function()
             local root = getAliveRoot()
@@ -3304,7 +3379,7 @@ do
     })
 
     addFeature({
-        id = "eventTestGo", name = "Test Teleport ke Spot Event", page = "auto", kind = "action", rowOrder = 56,
+        id = "eventTestGo", name = "Test Teleport ke Spot Event", page = "event", kind = "action", rowOrder = 56,
         key = nil,
         run = function()
             if not autoSpots.event then
@@ -3318,7 +3393,7 @@ do
     })
 
     addFeature({
-        id = "eventStartNow", name = "Sinkron: Event Mulai Sekarang", page = "auto", kind = "action", rowOrder = 57,
+        id = "eventStartNow", name = "Sinkron: Event Mulai Sekarang", page = "event", kind = "action", rowOrder = 57,
         key = nil,
         run = function()
             eventSyncManual(eventCfg.activeDur)
@@ -3327,13 +3402,30 @@ do
     })
 
     addFeature({
-        id = "eventScan", name = "Scan Timer Event", page = "auto", kind = "action", rowOrder = 58,
+        id = "eventScan", name = "Scan Timer Event", page = "event", kind = "action", rowOrder = 58,
         key = nil,
         run = scanEvent
     })
 
     addFeature({
-        id = "clearEventSpots", name = "Hapus Spot Event & Kembali", page = "auto", kind = "action", rowOrder = 59,
+        id = "eventMapOnly", name = "Event Hanya di Map Ini", page = "event", kind = "toggle", rowOrder = 64,
+        key = nil,
+        get = function() return eventMaps[tostring(mapInfo.placeId)] == true end,
+        run = function()
+            local id = tostring(mapInfo.placeId)
+            if eventMaps[id] then
+                eventMaps[id] = nil
+                toast(next(eventMaps) and ("Map " .. mapName() .. " dilepas dari daftar event") or "Fitur event aktif di semua map", T.muted)
+            else
+                eventMaps[id] = true
+                toast("Fitur event hanya di: " .. mapName() .. " (+ map lain yang ditandai)", T.ok)
+            end
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "clearEventSpots", name = "Hapus Spot Event & Kembali", page = "event", kind = "action", rowOrder = 59,
         key = nil,
         run = function()
             autoSpots.event, autoSpots.eventBack = nil, nil
@@ -3546,7 +3638,12 @@ do
             event = {
                 activeDur = eventCfg.activeDur,
                 breakDur = eventCfg.breakDur,
-                anchor = eventCfg.anchor
+                anchor = eventCfg.anchor,
+                maps = (function()
+                    local list = {}
+                    for id in pairs(eventMaps) do table.insert(list, id) end
+                    return list
+                end)()
             },
             hotkeys = {},
             pinned = {},
@@ -3722,6 +3819,14 @@ do
             if bd and bd == bd then eventCfg.breakDur = math.clamp(bd, 0, 86400) end
             local an = tonumber(data.event.anchor)
             if an and an == an then eventCfg.anchor = an end
+            if type(data.event.maps) == "table" then
+                eventMaps = {}
+                for _, id in ipairs(data.event.maps) do
+                    if type(id) == "string" or type(id) == "number" then
+                        eventMaps[tostring(id)] = true
+                    end
+                end
+            end
         end
 
         local sp = tonumber(data.speed)
@@ -4111,7 +4216,7 @@ end
 
 -- isi baris fitur ke tiap halaman
 do
-    local holders = {route = pages.route, rec = recRight, settings = pages.settings, auto = pages.auto}
+    local holders = {route = pages.route, rec = recRight, settings = pages.settings, auto = pages.auto, event = pages.event}
     for _, def in ipairs(features) do
         if holders[def.page] then
             buildFeatureRow(holders[def.page], def, def.rowOrder or def.order)
@@ -4123,8 +4228,8 @@ end
 do
     local page = pages.auto
 
-    local function buildCycleRow(label, order, options, get, set)
-        local row = make("Frame", page, {
+    local function buildCycleRow(label, order, options, get, set, parent)
+        local row = make("Frame", parent or page, {
             Size = UDim2.new(1, -6, 0, 40),
             LayoutOrder = order,
             BackgroundColor3 = T.panel
@@ -4175,8 +4280,8 @@ do
         update()
     end
 
-    local function buildInputRow(label, order, placeholder, get, set)
-        local row = make("Frame", page, {
+    local function buildInputRow(label, order, placeholder, get, set, parent)
+        local row = make("Frame", parent or page, {
             Size = UDim2.new(1, -6, 0, 40),
             LayoutOrder = order,
             BackgroundColor3 = T.panel
@@ -4294,10 +4399,12 @@ do
     sectionTitle(page, "TOOLS", 30)
     noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 40, T.muted, 44)
 
-    sectionTitle(page, "EVENT AMETHYST FALLS · AZURE", 50)
-    eventStatusLbl = noteLabel(page, "Event: mendeteksi...", 51, T.ok, 44)
+    -- PAGE EVENT (fungsi baris dipinjam dari tab Auto)
+    local ev = pages.event
+    sectionTitle(ev, "EVENT AMETHYST FALLS · AZURE", 50)
+    eventStatusLbl = noteLabel(ev, "Event: mendeteksi...", 51, T.ok, 44)
 
-    local eventSpotInfo = noteLabel(page, "", 52, T.muted, 32)
+    local eventSpotInfo = noteLabel(ev, "", 52, T.muted, 32)
     table.insert(rowUpdaters, {frame = eventSpotInfo, update = function()
         eventSpotInfo.Text = string.format(
             "Spot Event %s · Spot Kembali %s (kosong = kembali ke posisi sebelum teleport)",
@@ -4316,7 +4423,7 @@ do
             else
                 toast("Durasi tidak valid (contoh: 30m)", T.warn)
             end
-        end)
+        end, ev)
     buildInputRow("Durasi Istirahat", 61, "30m",
         function() return fmtDuration(eventCfg.breakDur) end,
         function(text)
@@ -4326,7 +4433,7 @@ do
             else
                 toast("Durasi tidak valid (contoh: 30m)", T.warn)
             end
-        end)
+        end, ev)
     buildInputRow("Sinkron: Sisa Event Aktif", 62, "3m32s",
         function() return "" end,
         function(text)
@@ -4338,14 +4445,26 @@ do
             else
                 toast("Waktu tidak valid (contoh: 3m32s)", T.warn)
             end
-        end)
-    noteLabel(page, "Status event dibaca otomatis dari timer game (panel event atau papan timer di gua). Kalau belum terdeteksi, ketik sisa waktu yang tampil di panel ke kolom Sinkron, atau tekan Sinkron saat event baru mulai. Teleport ditunda selama rute/rekam/replay/siklus grill-cook berjalan.", 63, T.muted, 58)
+        end, ev)
+    noteLabel(ev, "Status event dibaca otomatis dari timer game (panel event atau papan timer di gua). Kalau belum terdeteksi, ketik sisa waktu yang tampil di panel ke kolom Sinkron, atau tekan Sinkron saat event baru mulai. Teleport ditunda selama rute/rekam/replay/siklus grill-cook berjalan.", 63, T.muted, 58)
 end
 
 ---------------------------------------------------------------------
 -- PAGE SETTINGS: tombol, hotkey terpusat, catatan
 ---------------------------------------------------------------------
 sectionTitle(pages.settings, "SETTINGS", 0)
+
+-- INFO MAP
+do
+    sectionTitle(pages.settings, "MAP SAAT INI", 90)
+    local mapLbl = noteLabel(pages.settings, "", 91, T.text, 44)
+    local function updateMapLbl()
+        mapLbl.Text = string.format("%s\nPlaceId %d · GameId %d · data disimpan di map_%d.json",
+            mapName(), mapInfo.placeId, mapInfo.gameId, mapInfo.placeId)
+    end
+    updateMapLbl()
+    table.insert(mapInfo.onNameChanged, updateMapLbl)
+end
 
 do
     local resetBtn = styledButton(pages.settings, "RESET HOTKEYS", T.panel2, T.accent, 34, 100)
@@ -4418,7 +4537,7 @@ local currentTab = "wp"
 
 local function makeTab(id, text, order)
     local btn = make("TextButton", sidebar, {
-        Size = UDim2.new(1, 0, 0, 38),
+        Size = UDim2.new(1, 0, 0, 36),
         LayoutOrder = order,
         BackgroundColor3 = T.panel,
         Text = "",
@@ -4476,8 +4595,9 @@ makeTab("wp", "Waypoint", 1)
 makeTab("route", "Route", 2)
 makeTab("rec", "Record", 3)
 makeTab("auto", "Auto", 4)
-makeTab("pinned", "Pinned", 5)
-makeTab("settings", "Settings", 6)
+makeTab("event", "Event", 5)
+makeTab("pinned", "Pinned", 6)
+makeTab("settings", "Settings", 7)
 
 showTab = function(name)
     for id, page in pairs(pages) do
