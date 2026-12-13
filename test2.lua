@@ -4,6 +4,7 @@
 -- Tab Waypoint : simpan / rename / favorite / delete / teleport (tombol atau klik 2x), delay per waypoint
 -- Tab Route    : auto route antar waypoint (delay per waypoint, loop)
 -- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame) + storage + export/import
+-- Tab Auto     : Auto Grill (menu giling) + Auto Cook (menu resep) lewat prompt E dan klik tombol GUI
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
 -- Tab Settings : pengaturan hotkey terpusat, minimize, teleport, animasi UI, Anti AFK, Auto-Save
 --
@@ -105,12 +106,28 @@ local replayLoop = false
 local startMode = "start"     -- "start" | "nearest"
 local replaySpeed = 1
 
+-- auto grill / auto cook
+local RARITY_TABS = {"Common", "Uncommon", "Rare", "Epic", "Legendary", "Unknown", "Forgotten"}
+local autoCfg = {
+    grillTab = "Unknown",
+    grillInterval = 30,   -- detik antar siklus grill
+    cookTab = "Common",
+    cookRecipe = "",      -- kosong = kartu pertama
+    cookPlus = 0,         -- berapa kali klik tombol +
+    cookWait = 12         -- detik menunggu proses masak
+}
+local autoSpots = {grill = nil, cook = nil} -- CFrame, disimpan per map
+local autoRunning = false
+local autoMode = nil      -- "grill" | "cook"
+local autoToken = 0
+local autoStatusLbl
+
 -- modul penyimpanan (diisi di bagian PENYIMPANAN)
 local Storage = {}
 
 -- forward declaration
 local toast, updateAllRows, showTab, refresh, refreshRec, rebuildPinned
-local scheduleSave, saveNow, refreshHotkeyRows
+local scheduleSave, saveNow, refreshHotkeyRows, stopAuto
 
 ---------------------------------------------------------------------
 -- HELPER UI
@@ -379,7 +396,7 @@ do
         local color = T.accent
         if recording then
             color = T.danger
-        elseif routeRunning or playing then
+        elseif routeRunning or playing or autoRunning then
             color = T.ok
         end
         comet.Color = ColorSequence.new(color)
@@ -426,7 +443,7 @@ make("TextLabel", header, {
     Size = UDim2.fromOffset(220, 12),
     Position = UDim2.fromOffset(17, 28),
     BackgroundTransparency = 1,
-    Text = "WAYPOINT · ROUTE · RECORD",
+    Text = "WAYPOINT · ROUTE · RECORD · AUTO",
     TextColor3 = T.muted,
     TextSize = 9,
     Font = Enum.Font.Code,
@@ -583,6 +600,7 @@ pages.rec = make("Frame", pageHost, {
     BackgroundTransparency = 1,
     Visible = false
 })
+pages.auto = newScroll(pageHost)
 pages.pinned = newScroll(pageHost)
 pages.settings = newScroll(pageHost)
 pages.search = newScroll(pageHost)
@@ -1107,8 +1125,8 @@ end
 
 local function startRoute()
     if routeRunning then return end
-    if recording or playing then
-        toast("Hentikan rekaman/replay dulu", T.warn)
+    if recording or playing or autoRunning then
+        toast("Hentikan rekaman/replay/auto dulu", T.warn)
         return
     end
     if #waypoints == 0 then
@@ -1316,6 +1334,11 @@ local function startRecording()
         return
     end
 
+    if autoRunning then
+        toast("Hentikan Auto Grill/Cook dulu", T.warn)
+        return
+    end
+
     local hum = getHumanoid()
     if not getAliveRoot() or not hum then
         toast("Karakter tidak ditemukan", T.warn)
@@ -1405,6 +1428,11 @@ local function startPlayback()
     end
     if routeRunning then
         toast("Hentikan rute waypoint dulu", T.warn)
+        return
+    end
+
+    if autoRunning then
+        toast("Hentikan Auto Grill/Cook dulu", T.warn)
         return
     end
 
@@ -1785,6 +1813,7 @@ closeBtn.MouseButton1Click:Connect(function()
     routeToken += 1
     stopRecording("Tersimpan")
     stopPlayback("")
+    if stopAuto then stopAuto("") end
     if saveNow then saveNow() end
     for _, c in ipairs(connections) do
         c:Disconnect()
@@ -1936,6 +1965,591 @@ do
         run = function()
             antiAfkEnabled = not antiAfkEnabled
             toast(antiAfkEnabled and "Anti AFK: ON" or "Anti AFK: OFF", antiAfkEnabled and T.ok or T.warn)
+            scheduleSave()
+        end
+    })
+end
+
+---------------------------------------------------------------------
+-- AUTO GRILL & AUTO COOK
+-- Membuka menu lewat ProximityPrompt (fireproximityprompt), lalu menekan
+-- tombol GUI lewat getconnections (cadangan: klik virtual di tengah tombol).
+-- Semua berjalan di sisi client; tidak ada RemoteEvent yang dipanggil langsung.
+---------------------------------------------------------------------
+do
+    local GuiService = game:GetService("GuiService")
+    local VirtualInputManager = nil
+    pcall(function()
+        VirtualInputManager = game:GetService("VirtualInputManager")
+    end)
+
+    local GRILL_PROMPT = "GilingPrompt_EDIT"
+    local COOK_PROMPT = "KomporPrompt_EDIT"
+    local promptCache = {}
+
+    local function setAutoStatus(text)
+        if autoStatusLbl then
+            autoStatusLbl.Text = text
+        end
+    end
+
+    -- terlihat = semua induk Visible dan ScreenGui-nya Enabled
+    local function guiVisible(obj)
+        local o = obj
+        while o do
+            if o:IsA("GuiObject") and not o.Visible then return false end
+            if o:IsA("ScreenGui") then return o.Enabled end
+            o = o.Parent
+        end
+        return false
+    end
+
+    local function getMenu(name)
+        local sg = playerGui:FindFirstChild(name)
+        local main = sg and sg:FindFirstChild("Main")
+        return sg, main
+    end
+
+    local function menuOpen(name)
+        local _, main = getMenu(name)
+        return main ~= nil and guiVisible(main)
+    end
+
+    -- token == nil berarti tidak bisa dibatalkan (dipakai saat membersihkan)
+    local function autoWait(seconds, token)
+        local t = 0
+        while t < seconds do
+            if token and token ~= autoToken then return false end
+            task.wait(0.1)
+            t += 0.1
+        end
+        return (not token) or token == autoToken
+    end
+
+    local function waitUntil(cond, timeout, token)
+        local t = 0
+        while t < timeout do
+            if token and token ~= autoToken then return false end
+            if cond() then return true end
+            task.wait(0.1)
+            t += 0.1
+        end
+        return cond()
+    end
+
+    -- klik tombol GUI: pertama lewat koneksi event-nya, cadangan klik virtual
+    local function clickButton(btn)
+        if not btn or not btn.Parent or not btn:IsA("GuiButton") then return false end
+
+        if type(getconnections) == "function" then
+            for _, signalName in ipairs({"MouseButton1Click", "Activated"}) do
+                local okC, conns = pcall(getconnections, btn[signalName])
+                if okC and type(conns) == "table" and #conns > 0 then
+                    local fired = false
+                    for _, conn in ipairs(conns) do
+                        if conn.Enabled ~= false then
+                            local okF = pcall(function() conn:Fire() end)
+                            if not okF and type(conn.Function) == "function" then
+                                okF = pcall(conn.Function)
+                            end
+                            fired = fired or okF
+                        end
+                    end
+                    if fired then return true end
+                end
+            end
+        end
+
+        if VirtualInputManager then
+            local center = btn.AbsolutePosition + btn.AbsoluteSize / 2
+            local sg = btn:FindFirstAncestorWhichIsA("ScreenGui")
+            if not (sg and sg.IgnoreGuiInset) then
+                center = center + GuiService:GetGuiInset()
+            end
+            local okV = pcall(function()
+                VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 0)
+                task.wait(0.05)
+                VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 0)
+            end)
+            return okV
+        end
+
+        return false
+    end
+
+    local function findPrompt(key, name)
+        local cached = promptCache[key]
+        if cached and cached.Parent then return cached end
+        promptCache[key] = nil
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and d.Name == name then
+                promptCache[key] = d
+                return d
+            end
+        end
+        return nil
+    end
+
+    local function promptPosition(prompt)
+        local p = prompt.Parent
+        if p and p:IsA("BasePart") then return p.Position end
+        if p and p:IsA("Attachment") then return p.WorldPosition end
+        local model = prompt:FindFirstAncestorWhichIsA("Model")
+        if model then
+            local ok, cf = pcall(function() return model:GetPivot() end)
+            if ok then return cf.Position end
+        end
+        return nil
+    end
+
+    -- pindah ke spot tersimpan; tanpa spot, cukup cek jarak ke prompt
+    local function goToSpot(kind, prompt, token)
+        local root = getAliveRoot()
+        if not root then return false, "Karakter tidak ditemukan" end
+
+        local spot = autoSpots[kind]
+        if spot then
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            root.CFrame = spot + Vector3.new(0, 3, 0)
+            if not autoWait(0.5, token) then return false, "Dihentikan" end
+            return true
+        end
+
+        local pos = promptPosition(prompt)
+        if pos and (root.Position - pos).Magnitude > prompt.MaxActivationDistance + 4 then
+            return false, "Terlalu jauh dari prompt. Dekati dulu atau atur Spot"
+        end
+        return true
+    end
+
+    local function openMenu(prompt, uiName, token)
+        for _ = 1, 3 do
+            if token ~= autoToken then return false end
+            if menuOpen(uiName) then return true end
+
+            if type(fireproximityprompt) == "function" then
+                pcall(fireproximityprompt, prompt)
+            end
+            if waitUntil(function() return menuOpen(uiName) end, 2.5, token) then
+                return true
+            end
+
+            -- cadangan: tahan prompt manual selama HoldDuration
+            pcall(function()
+                prompt:InputHoldBegin()
+                task.wait(math.max(prompt.HoldDuration, 0) + 0.15)
+                prompt:InputHoldEnd()
+            end)
+            if waitUntil(function() return menuOpen(uiName) end, 2, token) then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function closeMenu(uiName, token)
+        local _, main = getMenu(uiName)
+        if not main or not guiVisible(main) then return end
+        local header = main:FindFirstChild("Header")
+        clickButton(header and header:FindFirstChild("CloseBtn"))
+        waitUntil(function() return not menuOpen(uiName) end, 2, token)
+    end
+
+    local function countVisible(container, name)
+        if not container then return 0 end
+        local n = 0
+        for _, d in ipairs(container:GetDescendants()) do
+            if d.Name == name and d:IsA("GuiObject") and guiVisible(d) then
+                n += 1
+            end
+        end
+        return n
+    end
+
+    -- judul kartu resep = label teks berukuran terbesar di luar Controls
+    local function cardTitle(card)
+        local controls = card:FindFirstChild("Controls")
+        local best, bestSize = nil, -1
+        for _, d in ipairs(card:GetDescendants()) do
+            if d:IsA("TextLabel") and d.Text ~= "" and not (controls and d:IsDescendantOf(controls)) then
+                if d.TextSize > bestSize then
+                    best, bestSize = d.Text, d.TextSize
+                end
+            end
+        end
+        return best
+    end
+
+    local function findCard(list, query)
+        if not list then return nil end
+
+        local cards = {}
+        for _, c in ipairs(list:GetChildren()) do
+            if c:IsA("GuiObject") and c:FindFirstChild("Controls") and guiVisible(c) then
+                table.insert(cards, c)
+            end
+        end
+        table.sort(cards, function(a, b)
+            if a.AbsolutePosition.Y ~= b.AbsolutePosition.Y then
+                return a.AbsolutePosition.Y < b.AbsolutePosition.Y
+            end
+            return a.AbsolutePosition.X < b.AbsolutePosition.X
+        end)
+
+        if query == "" then
+            return cards[1], cards[1] and cardTitle(cards[1])
+        end
+
+        local q = string.lower(query)
+        for _, c in ipairs(cards) do
+            local title = cardTitle(c)
+            if title and string.find(string.lower(title), q, 1, true) then
+                return c, title
+            end
+        end
+        return nil
+    end
+
+    ---------------------------------------------------------------
+    -- SATU SIKLUS GRILL
+    ---------------------------------------------------------------
+    local function grillCycle(token)
+        local prompt = findPrompt("grill", GRILL_PROMPT)
+        if not prompt then
+            return false, "Prompt penggiling tidak ditemukan (dekati penggiling)"
+        end
+
+        local okGo, why = goToSpot("grill", prompt, token)
+        if not okGo then return false, why end
+
+        setAutoStatus("Grill: membuka menu giling...")
+        if not openMenu(prompt, "GrinderMenuUI", token) then
+            return false, "Menu giling tidak terbuka"
+        end
+        if not autoWait(0.5, token) then return false, "Dihentikan" end
+
+        local _, main = getMenu("GrinderMenuUI")
+        local grid = main and main:FindFirstChild("RarityGrid")
+        local footer = main and main:FindFirstChild("Footer")
+        local tabBtn = grid and grid:FindFirstChild("Tab_" .. autoCfg.grillTab)
+        local selectAll = footer and footer:FindFirstChild("SelectAllBtn")
+        local grindBtn = footer and footer:FindFirstChild("GrindBtn")
+        if not (tabBtn and selectAll and grindBtn) then
+            closeMenu("GrinderMenuUI", token)
+            return false, "Tombol menu giling tidak lengkap"
+        end
+
+        setAutoStatus("Grill: kategori " .. autoCfg.grillTab)
+        clickButton(tabBtn)
+        if not autoWait(0.6, token) then return false, "Dihentikan" end
+
+        local body = main:FindFirstChild("Body")
+        local count = countVisible(body and body:FindFirstChild("List"), "SelectBtn")
+        if count == 0 then
+            closeMenu("GrinderMenuUI", token)
+            return true, "Tidak ada item " .. autoCfg.grillTab .. " untuk digiling"
+        end
+
+        setAutoStatus("Grill: pilih semua (" .. count .. " item)")
+        clickButton(selectAll)
+        if not autoWait(0.5, token) then return false, "Dihentikan" end
+
+        clickButton(grindBtn)
+        waitUntil(function() return not menuOpen("GrinderMenuUI") end, 6, token)
+        closeMenu("GrinderMenuUI", token) -- jaga-jaga kalau belum menutup sendiri
+
+        return true, string.format("Giling selesai (%d item %s)", count, autoCfg.grillTab)
+    end
+
+    ---------------------------------------------------------------
+    -- SATU SIKLUS COOK
+    ---------------------------------------------------------------
+    local function cookCycle(token)
+        local prompt = findPrompt("cook", COOK_PROMPT)
+        if not prompt then
+            return false, "Prompt kompor tidak ditemukan (dekati kompor)"
+        end
+
+        local okGo, why = goToSpot("cook", prompt, token)
+        if not okGo then return false, why end
+
+        setAutoStatus("Cook: membuka menu resep...")
+        if not openMenu(prompt, "RecipeMenuUI", token) then
+            return false, "Menu resep tidak terbuka"
+        end
+        if not autoWait(0.5, token) then return false, "Dihentikan" end
+
+        local _, main = getMenu("RecipeMenuUI")
+        local tabRow = main and main:FindFirstChild("TabRow")
+        local tabBtn = tabRow and tabRow:FindFirstChild("Tab_" .. autoCfg.cookTab)
+        if not tabBtn then
+            closeMenu("RecipeMenuUI", token)
+            return false, "Tombol kategori resep tidak ditemukan"
+        end
+
+        clickButton(tabBtn)
+        if not autoWait(0.6, token) then return false, "Dihentikan" end
+
+        local body = main:FindFirstChild("Body")
+        local card, title = findCard(body and body:FindFirstChild("List"), autoCfg.cookRecipe)
+        if not card then
+            closeMenu("RecipeMenuUI", token)
+            return false, "Resep \"" .. autoCfg.cookRecipe .. "\" tidak ditemukan di " .. autoCfg.cookTab
+        end
+
+        local controls = card:FindFirstChild("Controls")
+        local plus = controls and controls:FindFirstChild("PlusBtn")
+        local masak = controls and controls:FindFirstChild("MasakBtn")
+        if not masak then
+            closeMenu("RecipeMenuUI", token)
+            return false, "Tombol Masak tidak ditemukan"
+        end
+
+        for _ = 1, autoCfg.cookPlus do
+            clickButton(plus)
+            if not autoWait(0.15, token) then return false, "Dihentikan" end
+        end
+
+        setAutoStatus("Cook: masak " .. tostring(title or "resep"))
+        clickButton(masak)
+
+        -- tunggu proses masak seperti pemain biasa, lalu tutup menu kalau masih terbuka
+        local remaining = autoCfg.cookWait
+        while remaining > 0 do
+            setAutoStatus(string.format("Cook: %s · %s", tostring(title or "resep"), fmtDuration(math.ceil(remaining))))
+            local step = math.min(1, remaining)
+            if not autoWait(step, token) then return false, "Dihentikan" end
+            remaining -= step
+        end
+        closeMenu("RecipeMenuUI", token)
+
+        return true, "Masak selesai: " .. tostring(title or "resep")
+    end
+
+    ---------------------------------------------------------------
+    -- RUNNER
+    ---------------------------------------------------------------
+    stopAuto = function(message)
+        if not autoRunning then return end
+        autoRunning = false
+        autoMode = nil
+        autoToken += 1
+        setAutoStatus(message or "Auto dihentikan")
+        task.spawn(function()
+            closeMenu("GrinderMenuUI", nil)
+            closeMenu("RecipeMenuUI", nil)
+        end)
+        updateAllRows()
+    end
+
+    local function startAuto(kind, once)
+        if autoRunning then
+            toast("Auto sedang berjalan, hentikan dulu", T.warn)
+            return
+        end
+        if routeRunning or recording or playing then
+            toast("Hentikan rute/rekaman/replay lebih dulu", T.warn)
+            return
+        end
+        if type(fireproximityprompt) ~= "function" then
+            toast("Executor tidak mendukung fireproximityprompt", T.danger)
+            return
+        end
+
+        autoRunning = true
+        autoMode = kind
+        autoToken += 1
+        local token = autoToken
+        updateAllRows()
+
+        local label = (kind == "grill") and "Grill" or "Cook"
+        local cycle = (kind == "grill") and grillCycle or cookCycle
+
+        task.spawn(function()
+            local fails = 0
+
+            while autoRunning and token == autoToken do
+                setAutoStatus(label .. ": menunggu karakter...")
+                waitUntil(function() return getAliveRoot() ~= nil end, 20, token)
+                if token ~= autoToken then break end
+
+                local okRun, ok, msg = pcall(cycle, token)
+                if token ~= autoToken then break end
+                if not okRun then
+                    ok, msg = false, tostring(ok)
+                end
+
+                local lastMsg = tostring(msg)
+                if ok then
+                    fails = 0
+                    setAutoStatus(label .. ": " .. lastMsg)
+                else
+                    fails += 1
+                    setAutoStatus(string.format("%s: gagal (%d/3) %s", label, fails, lastMsg))
+                    if fails >= 3 then
+                        toast(label .. " dihentikan: " .. lastMsg, T.warn)
+                        break
+                    end
+                end
+                if once then break end
+
+                local remaining = ok and ((kind == "grill") and autoCfg.grillInterval or 2) or 3
+                while remaining > 0 and token == autoToken do
+                    if ok and kind == "grill" then
+                        setAutoStatus(string.format("%s: %s · ulang dalam %s", label, lastMsg, fmtDuration(math.ceil(remaining))))
+                    end
+                    local step = math.min(1, remaining)
+                    autoWait(step, token)
+                    remaining -= step
+                end
+            end
+
+            -- berhenti sendiri (sekali jalan / gagal beruntun), bukan dihentikan manual
+            if token == autoToken then
+                autoRunning = false
+                autoMode = nil
+                autoToken += 1
+                closeMenu("GrinderMenuUI", nil)
+                closeMenu("RecipeMenuUI", nil)
+                updateAllRows()
+            end
+        end)
+    end
+
+    ---------------------------------------------------------------
+    -- ALAT BANTU: SCAN MENU AKTIF (untuk laporan nama tombol)
+    ---------------------------------------------------------------
+    local function scanMenus()
+        local lines = {}
+        local found = false
+
+        for _, name in ipairs({"GrinderMenuUI", "RecipeMenuUI"}) do
+            local sg, main = getMenu(name)
+            if sg and main and guiVisible(main) then
+                found = true
+                table.insert(lines, "== " .. name .. " ==")
+                local seen = {}
+                for _, d in ipairs(sg:GetDescendants()) do
+                    if d:IsA("GuiObject") then
+                        local path = d:GetFullName()
+                        seen[path] = (seen[path] or 0) + 1
+                        if seen[path] <= 2 then
+                            local text = ""
+                            if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
+                                text = string.sub(d.Text, 1, 60)
+                            end
+                            table.insert(lines, string.format("%s [%s] size=%d text=%s",
+                                path, d.ClassName, d:IsA("TextLabel") and d.TextSize or d:IsA("TextButton") and d.TextSize or 0, text))
+                        end
+                    end
+                end
+            end
+        end
+
+        if not found then
+            toast("Buka menu giling/resep dulu, lalu jalankan Scan", T.warn)
+            return
+        end
+
+        local text = table.concat(lines, "\n")
+        local clip = (type(setclipboard) == "function" and setclipboard)
+            or (type(toclipboard) == "function" and toclipboard) or nil
+        local copied = clip and pcall(clip, text)
+        local saved = type(writefile) == "function" and pcall(writefile, "ArchHub_menu_dump.txt", text)
+
+        if copied then
+            toast("Scan: disalin ke clipboard" .. (saved and " + ArchHub_menu_dump.txt" or ""), T.ok)
+        elseif saved then
+            toast("Scan: disimpan di ArchHub_menu_dump.txt", T.ok)
+        else
+            toast("Scan gagal: clipboard dan writefile tidak tersedia", T.danger)
+        end
+    end
+
+    ---------------------------------------------------------------
+    -- FITUR (muncul di tab Auto, Pinned, Search, dan hotkey Settings)
+    ---------------------------------------------------------------
+    addFeature({
+        id = "autoGrill", name = "Auto Grill", page = "auto", kind = "toggle", rowOrder = 1,
+        key = nil,
+        get = function() return autoRunning and autoMode == "grill" end,
+        run = function()
+            if autoRunning and autoMode == "grill" then
+                stopAuto("Auto Grill dihentikan")
+            else
+                startAuto("grill", false)
+            end
+        end
+    })
+
+    addFeature({
+        id = "autoCook", name = "Auto Cook", page = "auto", kind = "toggle", rowOrder = 2,
+        key = nil,
+        get = function() return autoRunning and autoMode == "cook" end,
+        run = function()
+            if autoRunning and autoMode == "cook" then
+                stopAuto("Auto Cook dihentikan")
+            else
+                startAuto("cook", false)
+            end
+        end
+    })
+
+    addFeature({
+        id = "setGrillSpot", name = "Set Grill Spot (posisi sekarang)", page = "auto", kind = "action", rowOrder = 14,
+        key = nil,
+        run = function()
+            local root = getAliveRoot()
+            if not root then
+                toast("Karakter tidak ditemukan", T.warn)
+                return
+            end
+            autoSpots.grill = root.CFrame
+            toast("Grill spot disimpan", T.ok)
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "grillOnce", name = "Test Grill (1x)", page = "auto", kind = "action", rowOrder = 15,
+        key = nil,
+        run = function() startAuto("grill", true) end
+    })
+
+    addFeature({
+        id = "setCookSpot", name = "Set Cook Spot (posisi sekarang)", page = "auto", kind = "action", rowOrder = 25,
+        key = nil,
+        run = function()
+            local root = getAliveRoot()
+            if not root then
+                toast("Karakter tidak ditemukan", T.warn)
+                return
+            end
+            autoSpots.cook = root.CFrame
+            toast("Cook spot disimpan", T.ok)
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "cookOnce", name = "Test Cook (1x)", page = "auto", kind = "action", rowOrder = 26,
+        key = nil,
+        run = function() startAuto("cook", true) end
+    })
+
+    addFeature({
+        id = "scanMenus", name = "Scan Menu Aktif", page = "auto", kind = "action", rowOrder = 31,
+        key = nil,
+        run = scanMenus
+    })
+
+    addFeature({
+        id = "clearSpots", name = "Hapus Spot Grill & Cook", page = "auto", kind = "action", rowOrder = 32,
+        key = nil,
+        run = function()
+            autoSpots.grill, autoSpots.cook = nil, nil
+            toast("Spot dihapus (tidak teleport lagi)", T.muted)
             scheduleSave()
         end
     })
@@ -2120,8 +2734,21 @@ do
             mapData.recordings[i] = encodeRecording(rec)
         end
 
+        mapData.auto = {
+            grill = autoSpots.grill and encodeCF(autoSpots.grill) or nil,
+            cook = autoSpots.cook and encodeCF(autoSpots.cook) or nil
+        }
+
         local settings = {
             version = 1,
+            auto = {
+                grillTab = autoCfg.grillTab,
+                grillInterval = autoCfg.grillInterval,
+                cookTab = autoCfg.cookTab,
+                cookRecipe = autoCfg.cookRecipe,
+                cookPlus = autoCfg.cookPlus,
+                cookWait = autoCfg.cookWait
+            },
             hotkeys = {},
             pinned = {},
             anim = animEnabled,
@@ -2202,6 +2829,12 @@ do
         selected = nil
         recSelected = nil
 
+        autoSpots.grill, autoSpots.cook = nil, nil
+        if type(data.auto) == "table" then
+            if allNumbers(data.auto.grill, 6) then autoSpots.grill = decodeCF(data.auto.grill) end
+            if allNumbers(data.auto.cook, 6) then autoSpots.cook = decodeCF(data.auto.cook) end
+        end
+
         return true, #newWaypoints, #newRecordings
     end
 
@@ -2254,6 +2887,25 @@ do
         if type(data.routeLoop) == "boolean" then loopEnabled = data.routeLoop end
         if type(data.replayLoop) == "boolean" then replayLoop = data.replayLoop end
         if type(data.nearest) == "boolean" then startMode = data.nearest and "nearest" or "start" end
+
+        if type(data.auto) == "table" then
+            local a = data.auto
+            local function validTab(v)
+                for _, name in ipairs(RARITY_TABS) do
+                    if name == v then return true end
+                end
+                return false
+            end
+            if validTab(a.grillTab) then autoCfg.grillTab = a.grillTab end
+            if validTab(a.cookTab) then autoCfg.cookTab = a.cookTab end
+            if type(a.cookRecipe) == "string" then autoCfg.cookRecipe = string.sub(a.cookRecipe, 1, 40) end
+            local gi = tonumber(a.grillInterval)
+            if gi and gi == gi then autoCfg.grillInterval = math.clamp(gi, 5, 3600) end
+            local cw = tonumber(a.cookWait)
+            if cw and cw == cw then autoCfg.cookWait = math.clamp(cw, 3, 600) end
+            local cp = tonumber(a.cookPlus)
+            if cp and cp == cp then autoCfg.cookPlus = math.clamp(math.floor(cp), 0, 50) end
+        end
 
         local sp = tonumber(data.speed)
         if sp and sp == sp then
@@ -2448,8 +3100,8 @@ do
         id = "loadNow", name = "Load From File", page = "rec", kind = "action", rowOrder = 111,
         key = nil,
         run = function()
-            if routeRunning or recording or playing then
-                toast("Hentikan rute/rekaman/replay dulu", T.warn)
+            if routeRunning or recording or playing or autoRunning then
+                toast("Hentikan rute/rekaman/replay/auto dulu", T.warn)
                 return
             end
             local ok, a, b = Storage.loadMap()
@@ -2642,12 +3294,183 @@ end
 
 -- isi baris fitur ke tiap halaman
 do
-    local holders = {route = pages.route, rec = recRight, settings = pages.settings}
+    local holders = {route = pages.route, rec = recRight, settings = pages.settings, auto = pages.auto}
     for _, def in ipairs(features) do
         if holders[def.page] then
             buildFeatureRow(holders[def.page], def, def.rowOrder or def.order)
         end
     end
+end
+
+-- PAGE AUTO: status + pengaturan (nilai disimpan lewat sistem penyimpanan)
+do
+    local page = pages.auto
+
+    local function buildCycleRow(label, order, options, get, set)
+        local row = make("Frame", page, {
+            Size = UDim2.new(1, -6, 0, 40),
+            LayoutOrder = order,
+            BackgroundColor3 = T.panel
+        })
+        corner(row, 8)
+        stroke(row, T.line, 1, 0)
+
+        make("TextLabel", row, {
+            Size = UDim2.new(1, -140, 1, 0),
+            Position = UDim2.fromOffset(14, 0),
+            BackgroundTransparency = 1,
+            Text = label,
+            TextColor3 = T.text,
+            TextSize = 13,
+            Font = Enum.Font.Gotham,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd
+        })
+
+        local btn = make("TextButton", row, {
+            Size = UDim2.fromOffset(110, 24),
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -10, 0.5, 0),
+            BackgroundColor3 = T.panel2,
+            Text = "",
+            TextColor3 = T.accent,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11
+        })
+        corner(btn, 6)
+        stroke(btn, T.line, 1, 0)
+
+        local function update()
+            btn.Text = tostring(get())
+        end
+
+        btn.MouseButton1Click:Connect(function()
+            local current, index = get(), 1
+            for i, v in ipairs(options) do
+                if v == current then index = i end
+            end
+            set(options[index % #options + 1])
+            scheduleSave()
+            updateAllRows()
+        end)
+
+        table.insert(rowUpdaters, {frame = row, update = update})
+        update()
+    end
+
+    local function buildInputRow(label, order, placeholder, get, set)
+        local row = make("Frame", page, {
+            Size = UDim2.new(1, -6, 0, 40),
+            LayoutOrder = order,
+            BackgroundColor3 = T.panel
+        })
+        corner(row, 8)
+        stroke(row, T.line, 1, 0)
+
+        make("TextLabel", row, {
+            Size = UDim2.new(1, -140, 1, 0),
+            Position = UDim2.fromOffset(14, 0),
+            BackgroundTransparency = 1,
+            Text = label,
+            TextColor3 = T.text,
+            TextSize = 13,
+            Font = Enum.Font.Gotham,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd
+        })
+
+        local box = make("TextBox", row, {
+            Size = UDim2.fromOffset(110, 24),
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -10, 0.5, 0),
+            BackgroundColor3 = T.panel2,
+            PlaceholderText = placeholder,
+            PlaceholderColor3 = T.muted,
+            Text = "",
+            TextColor3 = T.text,
+            ClearTextOnFocus = false,
+            Font = Enum.Font.Code,
+            TextSize = 11
+        })
+        corner(box, 6)
+        stroke(box, T.line, 1, 0)
+
+        local function update()
+            if not box:IsFocused() then
+                box.Text = tostring(get())
+            end
+        end
+
+        box.FocusLost:Connect(function()
+            set(box.Text)
+            box.Text = tostring(get())
+            scheduleSave()
+        end)
+
+        table.insert(rowUpdaters, {frame = row, update = update})
+        update()
+    end
+
+    sectionTitle(page, "AUTO GRILL & COOK", 0)
+    autoStatusLbl = noteLabel(page, "Auto: idle", 3, T.ok, 32)
+
+    local spotInfo = noteLabel(page, "", 4, T.muted, 30)
+    table.insert(rowUpdaters, {frame = spotInfo, update = function()
+        spotInfo.Text = string.format(
+            "Spot Grill: %s · Spot Cook: %s\nTanpa spot, karakter tidak dipindah (berdiri dekat sendiri).",
+            autoSpots.grill and "tersimpan" or "kosong",
+            autoSpots.cook and "tersimpan" or "kosong"
+        )
+    end})
+    spotInfo.Text = "Spot Grill: kosong · Spot Cook: kosong"
+
+    sectionTitle(page, "GRILL", 10)
+    buildCycleRow("Kategori Grill", 11, RARITY_TABS,
+        function() return autoCfg.grillTab end,
+        function(v) autoCfg.grillTab = v end)
+    buildInputRow("Jeda Grill", 12, "30s / 1m",
+        function() return fmtDuration(autoCfg.grillInterval) end,
+        function(text)
+            local v = parseDuration(text)
+            if v then
+                autoCfg.grillInterval = math.clamp(v, 5, 3600)
+            else
+                toast("Jeda tidak valid (contoh: 30s, 1m)", T.warn)
+            end
+        end)
+
+    sectionTitle(page, "COOK", 20)
+    buildCycleRow("Kategori Cook", 21, RARITY_TABS,
+        function() return autoCfg.cookTab end,
+        function(v) autoCfg.cookTab = v end)
+    buildInputRow("Nama Resep", 22, "kosong = kartu pertama",
+        function() return autoCfg.cookRecipe end,
+        function(text)
+            autoCfg.cookRecipe = string.sub(string.match(text, "^%s*(.-)%s*$") or "", 1, 40)
+        end)
+    buildInputRow("Klik + (tambah jumlah)", 23, "0 - 50",
+        function() return autoCfg.cookPlus end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                autoCfg.cookPlus = math.clamp(math.floor(v), 0, 50)
+            else
+                toast("Angka tidak valid (0 - 50)", T.warn)
+            end
+        end)
+    buildInputRow("Tunggu Masak", 24, "12s",
+        function() return fmtDuration(autoCfg.cookWait) end,
+        function(text)
+            local v = parseDuration(text)
+            if v then
+                autoCfg.cookWait = math.clamp(v, 3, 600)
+            else
+                toast("Waktu tidak valid (contoh: 12s, 1m)", T.warn)
+            end
+        end)
+
+    sectionTitle(page, "TOOLS", 30)
+    noteLabel(page, "Test (1x) menjalankan satu siklus saja. Scan Menu Aktif menyalin struktur menu yang sedang terbuka ke clipboard.", 40, T.muted, 44)
 end
 
 ---------------------------------------------------------------------
@@ -2783,8 +3606,9 @@ end
 makeTab("wp", "Waypoint", 1)
 makeTab("route", "Route", 2)
 makeTab("rec", "Record", 3)
-makeTab("pinned", "Pinned", 4)
-makeTab("settings", "Settings", 5)
+makeTab("auto", "Auto", 4)
+makeTab("pinned", "Pinned", 5)
+makeTab("settings", "Settings", 6)
 
 showTab = function(name)
     for id, page in pairs(pages) do
