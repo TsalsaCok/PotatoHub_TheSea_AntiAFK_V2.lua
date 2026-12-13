@@ -149,6 +149,7 @@ local eventSyncManual       -- diisi di bagian AUTO TELEPORT EVENT
 
 -- Machine Rod (kalibrasi mutasi rod)
 local mrCfg = {
+    missOnFail = true,             -- kalau satu bar tidak PERFECT, bar berikutnya dibuat MISS
     precise = true,                -- Mode Presisi: perpanjang frame agar update bar jatuh di puncak
     lagMs = 3,                     -- jeda frame hasil belajar (otomatis)
     leadMs = 0,                    -- tekan STOP lebih awal (ms) kalau sering lewat penuh
@@ -3799,6 +3800,7 @@ do
     local mrToken = 0
     local mrOn = false
     local stopViaInput = false   -- true kalau STOP harus lewat input (ada jeda 1 frame)
+    local runProbes = 0          -- jumlah probe dalam satu kalibrasi (4 bar)
 
     local function setMrStatus(text)
         if machineStatusLbl then machineStatusLbl.Text = text end
@@ -3877,7 +3879,7 @@ do
     --   2) tembak: frame sebelum puncak diperpanjang agar update berikutnya tepat di
     --      ~0.997, lalu STOP ditekan di frame itu juga.
     -- Tanpa Mode Presisi: tekan di frame yang paling dekat dengan penuh.
-    local function solveBar(step4, barName, token)
+    local function solveBar(step4, barName, token, forceMiss)
         local bar = step4:FindFirstChild(barName)
         local fill = bar and bar:FindFirstChild("Fill")
         local grade = bar and bar:FindFirstChild("Grade")
@@ -3908,6 +3910,7 @@ do
         local mode, armTarget, sArm = "watch", 0, 0
         local probes = 0
         local stretchedPrev = false
+        local barStart = os.clock()
         local name = "ArchHubKalibrasi"
         local connOk = uiConnClick ~= nil and type(getconnections) == "function" and not stopViaInput
 
@@ -3939,6 +3942,15 @@ do
                 return
             end
 
+            -- MISS sengaja: tekan STOP saat bar hampir kosong (ikan kembali, tidak terpakai)
+            if forceMiss then
+                if v <= 0.12 and os.clock() - barStart > 0.15 then
+                    fire(v, "miss-sengaja")
+                end
+                lastT, lastV = t, v
+                return
+            end
+
             -- frame ini adalah update yang sudah diarahkan ke puncak: tekan sekarang
             if mode == "armed" then
                 fire(v, "presisi")
@@ -3947,8 +3959,10 @@ do
             -- hasil probe: pelajari jeda frame dari selisih target 0.75
             if mode == "probe" then
                 local err = (v - armTarget) / sArm
-                lag = math.clamp(lag + err, 0, 0.03)
+                -- probe pertama langsung koreksi penuh, berikutnya dirata-rata
+                lag = math.clamp(lag + err * ((runProbes == 0) and 1 or 0.6), 0, 0.03)
                 probes += 1
+                runProbes += 1
                 mode = "watch"
                 seg = {}
                 stretchedPrev = true
@@ -3980,7 +3994,10 @@ do
                 local s = slope(seg)
                 if s <= 0 then return end
                 local dEff = math.max(dtMin, lag)
-                local probing = probes < 1 and v < 0.5
+                -- minimal 2 probe di awal kalibrasi + 1 probe tiap bar sebelum tembakan
+                local wantProbe = (runProbes < 2 or probes < 1) and (os.clock() - barStart < 3)
+                local probing = wantProbe and v < 0.5
+                if wantProbe and not probing then return end   -- tunggu putaran berikutnya
                 local target = probing and 0.75 or 0.997
                 local need = (target - v) / s - (probing and 0 or leadSec)
                 if not probing and need < dEff then
@@ -4019,7 +4036,7 @@ do
         mrWaitUntil(function() return grade.Text ~= "" end, 2, token)
         local g = grade.Text ~= "" and grade.Text or nil
         local judged = vAfter or pressedAt
-        if g then
+        if g and not forceMiss then
             local up = string.upper(g)
             if string.find(up, "PERFECT", 1, true) then
                 mrLearn.perfectMin = math.min(mrLearn.perfectMin, judged)
@@ -4040,28 +4057,49 @@ do
             return false, "Layar kalibrasi tidak muncul"
         end
 
+        runProbes = 0
         local oldCap = nil
-        if mrCfg.fpsBoost and type(setfpscap) == "function" then
+        local setCap = (type(setfpscap) == "function" and setfpscap)
+            or (type(set_fps_cap) == "function" and set_fps_cap) or nil
+        if mrCfg.fpsBoost and setCap then
             if type(getfpscap) == "function" then pcall(function() oldCap = getfpscap() end) end
-            pcall(setfpscap, 240)
+            pcall(setCap, 240)
         end
 
         local grades = {}
         local ok, err = true, nil
+        local cancel = false   -- true = sisa bar dibuat MISS supaya ikan kembali
+        local main = step4.Parent
         for i, barName in ipairs(BAR_ORDER) do
-            setMrStatus(string.format("04/04 Kalibrasi bar %d/4 (%s)...", i, string.sub(barName, 4)))
-            local g, v, info = solveBar(step4, barName, token)
+            -- kalibrasi sudah berakhir (mis. setelah MISS) -> tidak ada bar lagi
+            local step5 = main and main:FindFirstChild("Step5")
+            if step5 and guiVis(step5) then break end
+
+            setMrStatus(string.format("04/04 Kalibrasi bar %d/4 (%s)%s...", i, string.sub(barName, 4),
+                cancel and " · MISS sengaja" or ""))
+            local g, v, info = solveBar(step4, barName, token, cancel)
             if token ~= mrToken then ok, err = false, "Dihentikan" break end
             if not g then
+                if cancel then break end   -- bar tidak muncul lagi karena kalibrasi sudah gagal
                 ok, err = false, "Bar " .. i .. ": " .. tostring(info)
                 break
             end
             table.insert(grades, string.format("%s %.3f (%s)", g, v, tostring(info)))
             setMrStatus(string.format("Bar %d/4: %s (isi %.3f, %s, lag %.1fms)", i, g, v, tostring(info), mrCfg.lagMs))
+
+            -- bar tidak PERFECT -> batalkan lewat MISS di bar berikutnya (ikan tetap aman)
+            if not cancel and mrCfg.missOnFail and i < #BAR_ORDER
+                and not string.find(string.upper(g), "PERFECT", 1, true) then
+                cancel = true
+                toast("Bar " .. i .. " " .. g .. " -> bar berikutnya dibuat MISS (ikan kembali)", T.warn)
+            end
+        end
+        if cancel then
+            table.insert(grades, "DIBATALKAN (MISS sengaja)")
         end
 
-        if mrCfg.fpsBoost and type(setfpscap) == "function" then
-            pcall(setfpscap, (type(oldCap) == "number" and oldCap > 0) and oldCap or 60)
+        if mrCfg.fpsBoost and setCap then
+            pcall(setCap, (type(oldCap) == "number" and oldCap > 0) and oldCap or 60)
         end
         scheduleSave()
         local th = ""
@@ -4132,6 +4170,17 @@ do
                 setMrStatus("Auto kalibrasi: OFF")
                 toast("Auto kalibrasi: OFF", T.muted)
             end
+        end
+    })
+
+    addFeature({
+        id = "machineMissOnFail", name = "Batalkan (MISS) Jika Ada Bar Tidak Perfect", page = "event", kind = "toggle", rowOrder = 73,
+        key = nil,
+        get = function() return mrCfg.missOnFail end,
+        run = function()
+            mrCfg.missOnFail = not mrCfg.missOnFail
+            toast(mrCfg.missOnFail and "Hanya terima 400/400: bar gagal -> MISS, ikan kembali" or "Terima hasil apa pun", T.muted)
+            scheduleSave()
         end
     })
 
@@ -4365,6 +4414,7 @@ do
                 buyMax = autoCfg.buyMax
             },
             machine = {
+                missOnFail = mrCfg.missOnFail,
                 precise = mrCfg.precise,
                 lagMs = mrCfg.lagMs,
                 leadMs = mrCfg.leadMs,
@@ -4556,6 +4606,7 @@ do
         if type(data.machine) == "table" then
             local m = data.machine
             if type(m.precise) == "boolean" then mrCfg.precise = m.precise end
+            if type(m.missOnFail) == "boolean" then mrCfg.missOnFail = m.missOnFail end
             local lg = tonumber(m.lagMs)
             if lg and lg == lg then mrCfg.lagMs = math.clamp(lg, 0, 30) end
             local lm = tonumber(m.leadMs)
