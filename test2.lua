@@ -134,21 +134,24 @@ local autoGrillOn, autoCookOn = false, false
 local autoMoved = false   -- true kalau siklus memindahkan karakter
 local autoToken = 0
 local autoStatusLbl
-local autoCycleBusy = false -- true selama satu siklus grill/cook sedang berjalan
+-- state fitur tambahan digabung dalam satu tabel supaya jumlah local top-level
+-- tetap jauh di bawah batas 200 (beberapa executor, mis. Delta, menambah local sendiri)
+local X = {}
+X.autoCycleBusy = false -- true selama satu siklus grill/cook sedang berjalan
 
 -- auto teleport event Amethyst Falls (Event Azure)
-local eventCfg = {
+X.eventCfg = {
     activeDur = 1800,  -- detik event aktif (30m)
     breakDur = 1800,   -- detik istirahat (30m)
     anchor = nil       -- os.time() saat event terakhir dimulai (sinkron jadwal)
 }
-local eventAutoOn = false
-local eventHoldSpot = nil   -- CFrame spot event selama karakter dipindah ke sana
-local eventStatusLbl
-local eventSyncManual       -- diisi di bagian AUTO TELEPORT EVENT
+X.eventAutoOn = false
+X.eventHoldSpot = nil   -- CFrame spot event selama karakter dipindah ke sana
+-- X.eventStatusLbl
+-- X.eventSyncManual       -- diisi di bagian AUTO TELEPORT EVENT
 
 -- Machine Rod (kalibrasi mutasi rod)
-local mrCfg = {
+X.mrCfg = {
     thr = 0.985,                   -- hanya tekan STOP kalau isi bar >= ambang ini (PERFECT)
     thrTimeout = 6,                -- detik; sesudah ini ambang turun ke 0.95 supaya tidak kehabisan waktu
     missOnFail = true,             -- kalau satu bar tidak PERFECT, bar berikutnya dibuat MISS
@@ -157,24 +160,24 @@ local mrCfg = {
     leadMs = 0,                    -- tekan STOP lebih awal (ms) kalau sering lewat penuh
     fpsBoost = true                -- setfpscap(240) selama kalibrasi supaya lebih presisi
 }
-local machineBusy = false
-local mrLearn = {perfectMin = math.huge, goodMax = -math.huge} -- ambang grade yang teramati
-local machineStatusLbl
-local uiClick, uiConnClick     -- diisi dari blok klik Auto (dipakai kalibrasi Machine Rod)
-local eventMaps = {}        -- [tostring(PlaceId)] = true; kosong = fitur event boleh di semua map
+X.machineBusy = false
+X.mrLearn = {perfectMin = math.huge, goodMax = -math.huge} -- ambang grade yang teramati
+-- X.machineStatusLbl
+-- X.uiClick, X.uiConnClick: diisi dari blok klik Auto (dipakai kalibrasi Machine Rod)
+X.eventMaps = {}        -- [tostring(PlaceId)] = true; kosong = fitur event boleh di semua map
 
 -- map yang sedang dimainkan (nama diisi async lewat MarketplaceService)
-local mapInfo = {
+X.mapInfo = {
     placeId = game.PlaceId,
     gameId = game.GameId,
     name = nil,          -- contoh "100 Days at Sea", "Mount Senadi"
     onNameChanged = {}   -- callback saat nama map selesai dibaca
 }
-local function mapName()
-    return mapInfo.name or ("Place " .. tostring(mapInfo.placeId))
+function X.mapName()
+    return X.mapInfo.name or ("Place " .. tostring(X.mapInfo.placeId))
 end
-local function eventAllowedHere()
-    return next(eventMaps) == nil or eventMaps[tostring(mapInfo.placeId)] == true
+function X.eventAllowedHere()
+    return next(X.eventMaps) == nil or X.eventMaps[tostring(X.mapInfo.placeId)] == true
 end
 
 -- modul penyimpanan (diisi di bagian PENYIMPANAN)
@@ -494,7 +497,7 @@ make("TextLabel", header, {
     TextXAlignment = Enum.TextXAlignment.Left
 })
 
-local headerMapLbl = make("TextLabel", header, {
+X.headerMapLbl = make("TextLabel", header, {
     Size = UDim2.fromOffset(260, 12),
     Position = UDim2.fromOffset(17, 28),
     BackgroundTransparency = 1,
@@ -507,15 +510,15 @@ local headerMapLbl = make("TextLabel", header, {
 })
 
 -- DETEKSI MAP: nama place dari MarketplaceService (fallback: game.Name / PlaceId)
-local function setMapName(name)
+function X.setMapName(name)
     if type(name) ~= "string" or name == "" then return end
-    mapInfo.name = name
-    headerMapLbl.Text = "MAP: " .. string.upper(name)
-    for _, cb in ipairs(mapInfo.onNameChanged) do
+    X.mapInfo.name = name
+    X.headerMapLbl.Text = "MAP: " .. string.upper(name)
+    for _, cb in ipairs(X.mapInfo.onNameChanged) do
         pcall(cb, name)
     end
 end
-headerMapLbl.Text = "MAP: " .. mapName()
+X.headerMapLbl.Text = "MAP: " .. X.mapName()
 task.spawn(function()
     local MarketplaceService = game:GetService("MarketplaceService")
     for _ = 1, 3 do
@@ -523,13 +526,13 @@ task.spawn(function()
             return MarketplaceService:GetProductInfo(game.PlaceId)
         end)
         if ok and type(info) == "table" and type(info.Name) == "string" and info.Name ~= "" then
-            setMapName(info.Name)
+            X.setMapName(info.Name)
             return
         end
         task.wait(3)
     end
     if game.Name ~= "" and game.Name ~= "Game" then
-        setMapName(game.Name)
+        X.setMapName(game.Name)
     end
 end)
 
@@ -2058,7 +2061,7 @@ addFeature({
     id = "copyMapInfo", name = "Salin Info Map", page = "settings", kind = "action", rowOrder = 92,
     key = nil,
     run = function()
-        local text = string.format("%s | PlaceId %d | GameId %d", mapName(), mapInfo.placeId, mapInfo.gameId)
+        local text = string.format("%s | PlaceId %d | GameId %d", X.mapName(), X.mapInfo.placeId, X.mapInfo.gameId)
         local clip = (type(setclipboard) == "function" and setclipboard)
             or (type(toclipboard) == "function" and toclipboard) or nil
         if clip and pcall(clip, text) then
@@ -2221,7 +2224,7 @@ do
         if connectionClick(btn) then return true end
         return virtualClick(btn)
     end
-    uiClick, uiConnClick = clickButton, connectionClick
+    X.uiClick, X.uiConnClick = clickButton, connectionClick
 
     end -- blok klik
 
@@ -2951,9 +2954,9 @@ do
     local function runCycle(kind, token)
         local root = getAliveRoot()
         -- saat event aktif dan karakter sedang di spot event, kembali ke sana
-        local origin = eventHoldSpot or autoSpots.fish or (root and root.CFrame)
+        local origin = X.eventHoldSpot or autoSpots.fish or (root and root.CFrame)
         autoMoved = false
-        autoCycleBusy = true
+        X.autoCycleBusy = true
 
         local cycle = ({
             grill = grillCycle,
@@ -2971,7 +2974,7 @@ do
         closeMenu("RecipeMenuUI", nil)
         cleanupBag()
         returnToOrigin(origin)
-        autoCycleBusy = false
+        X.autoCycleBusy = false
 
         return ok, msg
     end
@@ -3351,11 +3354,11 @@ do
     local atSpot = false         -- karakter sudah dipindah ke spot event
     local backFallback = nil     -- posisi sebelum teleport (kalau Spot Kembali kosong)
 
-    if eventCfg.anchor then syncedBy = "file" end
+    if X.eventCfg.anchor then syncedBy = "file" end
 
     local function setEventStatus(text)
-        if eventStatusLbl then
-            eventStatusLbl.Text = text
+        if X.eventStatusLbl then
+            X.eventStatusLbl.Text = text
         end
     end
 
@@ -3454,20 +3457,20 @@ do
 
     -- status menurut jadwal: aktif?, detik tersisa pada fase ini
     local function scheduleState()
-        if not eventCfg.anchor then return nil, 0 end
-        local period = eventCfg.activeDur + eventCfg.breakDur
-        local phase = (os.time() - eventCfg.anchor) % period
-        if phase < eventCfg.activeDur then
-            return true, eventCfg.activeDur - phase
+        if not X.eventCfg.anchor then return nil, 0 end
+        local period = X.eventCfg.activeDur + X.eventCfg.breakDur
+        local phase = (os.time() - X.eventCfg.anchor) % period
+        if phase < X.eventCfg.activeDur then
+            return true, X.eventCfg.activeDur - phase
         end
         return false, period - phase
     end
 
     local function syncFromTimer(active, remaining)
         if active then
-            eventCfg.anchor = os.time() + remaining - eventCfg.activeDur
+            X.eventCfg.anchor = os.time() + remaining - X.eventCfg.activeDur
         else
-            eventCfg.anchor = os.time() + remaining
+            X.eventCfg.anchor = os.time() + remaining
         end
         if syncedBy ~= "timer" then
             syncedBy = "timer"
@@ -3515,8 +3518,8 @@ do
         if routeRunning then return "rute berjalan" end
         if recording then return "sedang merekam" end
         if playing then return "replay berjalan" end
-        if autoCycleBusy then return "siklus grill/cook berjalan" end
-        if machineBusy then return "Machine Rod berjalan" end
+        if X.autoCycleBusy then return "siklus grill/cook berjalan" end
+        if X.machineBusy then return "Machine Rod berjalan" end
         return nil
     end
 
@@ -3530,13 +3533,13 @@ do
     end
 
     local function tick()
-        if not eventAllowedHere() then
+        if not X.eventAllowedHere() then
             if atSpot then
                 atSpot = false
-                eventHoldSpot = nil
+                X.eventHoldSpot = nil
                 backFallback = nil
             end
-            setEventStatus("Fitur event dimatikan untuk map ini (" .. mapName() .. ").\nAktifkan dari map event lewat 'Event Hanya di Map Ini'.")
+            setEventStatus("Fitur event dimatikan untuk map ini (" .. X.mapName() .. ").\nAktifkan dari map event lewat 'Event Hanya di Map Ini'.")
             return
         end
         local direct = pollSources()
@@ -3552,8 +3555,8 @@ do
             table.insert(lines, string.format("Event: %s%s (%s)", active and "AKTIF" or "ISTIRAHAT", timeTxt, src))
         end
 
-        if not eventAutoOn then
-            table.insert(lines, "Auto teleport: OFF · map " .. mapName())
+        if not X.eventAutoOn then
+            table.insert(lines, "Auto teleport: OFF · map " .. X.mapName())
             setEventStatus(table.concat(lines, "\n"))
             return
         end
@@ -3570,7 +3573,7 @@ do
                     backFallback = backFallback or root.CFrame
                     if moveTo(autoSpots.event) then
                         atSpot = true
-                        eventHoldSpot = autoSpots.event
+                        X.eventHoldSpot = autoSpots.event
                         toast("Event Azure aktif: teleport ke Spot Event", T.ok)
                     end
                 else
@@ -3584,7 +3587,7 @@ do
             elseif getAliveRoot() then
                 moveTo(target)
                 atSpot = false
-                eventHoldSpot = nil
+                X.eventHoldSpot = nil
                 backFallback = nil
                 toast("Event Azure selesai: kembali ke " .. (autoSpots.eventBack and "Spot Kembali" or "posisi awal"), T.ok)
             end
@@ -3602,7 +3605,7 @@ do
     table.insert(connections, player.CharacterAdded:Connect(function()
         if atSpot then
             atSpot = false
-            eventHoldSpot = nil
+            X.eventHoldSpot = nil
         end
     end))
 
@@ -3618,8 +3621,8 @@ do
     end)
 
     -- dipakai baris input "Sisa Event Aktif" di tab Auto
-    eventSyncManual = function(activeRemaining)
-        eventCfg.anchor = os.time() + activeRemaining - eventCfg.activeDur
+    X.eventSyncManual = function(activeRemaining)
+        X.eventCfg.anchor = os.time() + activeRemaining - X.eventCfg.activeDur
         syncedBy = "manual"
         scheduleSave()
     end
@@ -3673,14 +3676,14 @@ do
     addFeature({
         id = "eventTeleport", name = "Auto Teleport Event Amethyst", page = "event", kind = "toggle", rowOrder = 53,
         key = nil,
-        get = function() return eventAutoOn end,
+        get = function() return X.eventAutoOn end,
         run = function()
-            if not eventAutoOn and not eventAllowedHere() then
-                toast("Fitur event tidak dipakai di map ini (" .. mapName() .. ")", T.warn)
+            if not X.eventAutoOn and not X.eventAllowedHere() then
+                toast("Fitur event tidak dipakai di map ini (" .. X.mapName() .. ")", T.warn)
                 return
             end
-            eventAutoOn = not eventAutoOn
-            if eventAutoOn then
+            X.eventAutoOn = not X.eventAutoOn
+            if X.eventAutoOn then
                 if not autoSpots.event then
                     toast("Atur Spot Event dulu (berdiri di lokasi lalu Set Spot Event)", T.warn)
                 end
@@ -3689,7 +3692,7 @@ do
             else
                 -- matikan tanpa memindahkan karakter
                 atSpot = false
-                eventHoldSpot = nil
+                X.eventHoldSpot = nil
                 backFallback = nil
                 toast("Auto teleport event: OFF", T.muted)
             end
@@ -3706,7 +3709,7 @@ do
                 return
             end
             autoSpots.event = root.CFrame
-            if atSpot then eventHoldSpot = autoSpots.event end
+            if atSpot then X.eventHoldSpot = autoSpots.event end
             toast("Spot event disimpan", T.ok)
             scheduleSave()
         end
@@ -3745,7 +3748,7 @@ do
         id = "eventStartNow", name = "Sinkron: Event Mulai Sekarang", page = "event", kind = "action", rowOrder = 57,
         key = nil,
         run = function()
-            eventSyncManual(eventCfg.activeDur)
+            X.eventSyncManual(X.eventCfg.activeDur)
             toast("Jadwal event disinkronkan: mulai sekarang", T.ok)
         end
     })
@@ -3759,15 +3762,15 @@ do
     addFeature({
         id = "eventMapOnly", name = "Event Hanya di Map Ini", page = "event", kind = "toggle", rowOrder = 64,
         key = nil,
-        get = function() return eventMaps[tostring(mapInfo.placeId)] == true end,
+        get = function() return X.eventMaps[tostring(X.mapInfo.placeId)] == true end,
         run = function()
-            local id = tostring(mapInfo.placeId)
-            if eventMaps[id] then
-                eventMaps[id] = nil
-                toast(next(eventMaps) and ("Map " .. mapName() .. " dilepas dari daftar event") or "Fitur event aktif di semua map", T.muted)
+            local id = tostring(X.mapInfo.placeId)
+            if X.eventMaps[id] then
+                X.eventMaps[id] = nil
+                toast(next(X.eventMaps) and ("Map " .. X.mapName() .. " dilepas dari daftar event") or "Fitur event aktif di semua map", T.muted)
             else
-                eventMaps[id] = true
-                toast("Fitur event hanya di: " .. mapName() .. " (+ map lain yang ditandai)", T.ok)
+                X.eventMaps[id] = true
+                toast("Fitur event hanya di: " .. X.mapName() .. " (+ map lain yang ditandai)", T.ok)
             end
             scheduleSave()
         end
@@ -3805,7 +3808,7 @@ do
     local runProbes = 0          -- jumlah probe dalam satu kalibrasi (4 bar)
 
     local function setMrStatus(text)
-        if machineStatusLbl then machineStatusLbl.Text = text end
+        if X.machineStatusLbl then X.machineStatusLbl.Text = text end
     end
 
     local function guiVis(obj)
@@ -3836,13 +3839,13 @@ do
     end
 
     local function click(btn)
-        if uiClick then return uiClick(btn) end
+        if X.uiClick then return X.uiClick(btn) end
         return false
     end
 
     local function pressStop(stopBtn)
         -- koneksi langsung = tanpa jeda input (paling tepat waktu)
-        if uiConnClick and uiConnClick(stopBtn) then return "koneksi" end
+        if X.uiConnClick and X.uiConnClick(stopBtn) then return "koneksi" end
         if VirtualInputManager then
             local ok = pcall(function()
                 VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
@@ -3906,15 +3909,15 @@ do
         local vAfter, afterFrames = nil, 0
         local lastT, lastV = os.clock(), value()
         local dtAvg, dtMin, speed = 1 / 60, math.huge, 0
-        local leadSec = mrCfg.leadMs / 1000
-        local lag = math.clamp(mrCfg.lagMs / 1000, 0, 0.03)
+        local leadSec = X.mrCfg.leadMs / 1000
+        local lag = math.clamp(X.mrCfg.lagMs / 1000, 0, 0.03)
         local seg = {}
         local mode, armTarget, sArm = "watch", 0, 0
         local probes = 0
         local stretchedPrev = false
         local barStart = os.clock()
         local name = "ArchHubKalibrasi"
-        local connOk = uiConnClick ~= nil and type(getconnections) == "function" and not stopViaInput
+        local connOk = X.uiConnClick ~= nil and type(getconnections) == "function" and not stopViaInput
 
         local function fire(v, label)
             mode = "fired"
@@ -3956,7 +3959,7 @@ do
             -- ambang tembak: nilai yang dibaca di frame ini = nilai yang dinilai game
             -- (STOP lewat koneksi diproses langsung, sebelum bar di-update lagi)
             local barAge = os.clock() - barStart
-            local thr = (barAge > mrCfg.thrTimeout) and 0.95 or mrCfg.thr
+            local thr = (barAge > X.mrCfg.thrTimeout) and 0.95 or X.mrCfg.thr
 
             -- frame ini adalah update yang sudah diarahkan ke puncak
             if mode == "armed" then
@@ -4008,7 +4011,7 @@ do
             end
             if not rising or #seg < 2 then return end
 
-            local precise = mrCfg.precise and connOk
+            local precise = X.mrCfg.precise and connOk
             if precise then
                 local s = slope(seg)
                 if s <= 0 then return end
@@ -4049,7 +4052,7 @@ do
 
         -- simpan jeda frame hasil belajar untuk bar/sesi berikutnya
         if probes > 0 then
-            mrCfg.lagMs = math.floor(lag * 100000 + 0.5) / 100
+            X.mrCfg.lagMs = math.floor(lag * 100000 + 0.5) / 100
         end
 
         mrWaitUntil(function() return grade.Text ~= "" end, 2, token)
@@ -4058,9 +4061,9 @@ do
         if g and not forceMiss then
             local up = string.upper(g)
             if string.find(up, "PERFECT", 1, true) then
-                mrLearn.perfectMin = math.min(mrLearn.perfectMin, judged)
+                X.mrLearn.perfectMin = math.min(X.mrLearn.perfectMin, judged)
             elseif string.find(up, "GOOD", 1, true) or string.find(up, "GREAT", 1, true) then
-                mrLearn.goodMax = math.max(mrLearn.goodMax, judged)
+                X.mrLearn.goodMax = math.max(X.mrLearn.goodMax, judged)
             end
         end
         -- info diagnosa: cara tekan, FPS, kecepatan bar, lag
@@ -4080,7 +4083,7 @@ do
         local oldCap = nil
         local setCap = (type(setfpscap) == "function" and setfpscap)
             or (type(set_fps_cap) == "function" and set_fps_cap) or nil
-        if mrCfg.fpsBoost and setCap then
+        if X.mrCfg.fpsBoost and setCap then
             if type(getfpscap) == "function" then pcall(function() oldCap = getfpscap() end) end
             pcall(setCap, 240)
         end
@@ -4104,10 +4107,10 @@ do
                 break
             end
             table.insert(grades, string.format("%s %.3f (%s)", g, v, tostring(info)))
-            setMrStatus(string.format("Bar %d/4: %s (isi %.3f, %s, lag %.1fms)", i, g, v, tostring(info), mrCfg.lagMs))
+            setMrStatus(string.format("Bar %d/4: %s (isi %.3f, %s, lag %.1fms)", i, g, v, tostring(info), X.mrCfg.lagMs))
 
             -- bar tidak PERFECT -> batalkan lewat MISS di bar berikutnya (ikan tetap aman)
-            if not cancel and mrCfg.missOnFail and i < #BAR_ORDER
+            if not cancel and X.mrCfg.missOnFail and i < #BAR_ORDER
                 and not string.find(string.upper(g), "PERFECT", 1, true) then
                 cancel = true
                 toast("Bar " .. i .. " " .. g .. " -> bar berikutnya dibuat MISS (ikan kembali)", T.warn)
@@ -4117,15 +4120,15 @@ do
             table.insert(grades, "DIBATALKAN (MISS sengaja)")
         end
 
-        if mrCfg.fpsBoost and setCap then
+        if X.mrCfg.fpsBoost and setCap then
             pcall(setCap, (type(oldCap) == "number" and oldCap > 0) and oldCap or 60)
         end
         scheduleSave()
         local th = ""
-        if mrLearn.perfectMin < math.huge or mrLearn.goodMax > -math.huge then
-            th = string.format(" · lag %.1fms · ambang PERFECT: >%s, <=%s", mrCfg.lagMs,
-                mrLearn.goodMax > -math.huge and string.format("%.3f", mrLearn.goodMax) or "?",
-                mrLearn.perfectMin < math.huge and string.format("%.3f", mrLearn.perfectMin) or "?")
+        if X.mrLearn.perfectMin < math.huge or X.mrLearn.goodMax > -math.huge then
+            th = string.format(" · lag %.1fms · ambang PERFECT: >%s, <=%s", X.mrCfg.lagMs,
+                X.mrLearn.goodMax > -math.huge and string.format("%.3f", X.mrLearn.goodMax) or "?",
+                X.mrLearn.perfectMin < math.huge and string.format("%.3f", X.mrLearn.perfectMin) or "?")
         end
         return ok, (ok and table.concat(grades, " · ") or err) .. th
     end
@@ -4139,7 +4142,7 @@ do
             while token == mrToken and gui.Parent do
                 local step4, main = getStep4()
                 if step4 and guiVis(step4) then
-                    machineBusy = true
+                    X.machineBusy = true
                     local ok, msg = calibrate(token)
                     if token ~= mrToken then break end
                     setMrStatus((ok and "Kalibrasi: " or "Gagal: ") .. tostring(msg))
@@ -4158,7 +4161,7 @@ do
                         setMrStatus(tostring(msg) .. "\n=> " .. text)
                     end
                     toast(ok and "Kalibrasi selesai" or ("Kalibrasi gagal: " .. tostring(msg)), ok and T.ok or T.warn)
-                    machineBusy = false
+                    X.machineBusy = false
 
                     -- tunggu layar kalibrasi tertutup sebelum siaga lagi
                     mrWaitUntil(function()
@@ -4169,7 +4172,7 @@ do
                 end
                 task.wait(0.1)
             end
-            machineBusy = false
+            X.machineBusy = false
         end)
     end
 
@@ -4184,7 +4187,7 @@ do
                 toast("Auto kalibrasi: ON · lakukan langkah 1-3 manual", T.ok)
             else
                 mrToken += 1
-                machineBusy = false
+                X.machineBusy = false
                 pcall(function() RunService:UnbindFromRenderStep("ArchHubKalibrasi") end)
                 setMrStatus("Auto kalibrasi: OFF")
                 toast("Auto kalibrasi: OFF", T.muted)
@@ -4195,10 +4198,10 @@ do
     addFeature({
         id = "machineMissOnFail", name = "Batalkan (MISS) Jika Ada Bar Tidak Perfect", page = "event", kind = "toggle", rowOrder = 73,
         key = nil,
-        get = function() return mrCfg.missOnFail end,
+        get = function() return X.mrCfg.missOnFail end,
         run = function()
-            mrCfg.missOnFail = not mrCfg.missOnFail
-            toast(mrCfg.missOnFail and "Hanya terima 400/400: bar gagal -> MISS, ikan kembali" or "Terima hasil apa pun", T.muted)
+            X.mrCfg.missOnFail = not X.mrCfg.missOnFail
+            toast(X.mrCfg.missOnFail and "Hanya terima 400/400: bar gagal -> MISS, ikan kembali" or "Terima hasil apa pun", T.muted)
             scheduleSave()
         end
     })
@@ -4206,10 +4209,10 @@ do
     addFeature({
         id = "machinePrecise", name = "Mode Presisi (tekan di antara frame)", page = "event", kind = "toggle", rowOrder = 74,
         key = nil,
-        get = function() return mrCfg.precise end,
+        get = function() return X.mrCfg.precise end,
         run = function()
-            mrCfg.precise = not mrCfg.precise
-            toast(mrCfg.precise and "Mode Presisi: ON (butuh FPS tinggi + klik koneksi)" or "Mode Presisi: OFF (pilih frame terdekat)", T.muted)
+            X.mrCfg.precise = not X.mrCfg.precise
+            toast(X.mrCfg.precise and "Mode Presisi: ON (butuh FPS tinggi + klik koneksi)" or "Mode Presisi: OFF (pilih frame terdekat)", T.muted)
             scheduleSave()
         end
     })
@@ -4217,10 +4220,10 @@ do
     addFeature({
         id = "machineFps", name = "FPS Tinggi Saat Kalibrasi (lebih presisi)", page = "event", kind = "toggle", rowOrder = 75,
         key = nil,
-        get = function() return mrCfg.fpsBoost end,
+        get = function() return X.mrCfg.fpsBoost end,
         run = function()
-            mrCfg.fpsBoost = not mrCfg.fpsBoost
-            if mrCfg.fpsBoost and type(setfpscap) ~= "function" then
+            X.mrCfg.fpsBoost = not X.mrCfg.fpsBoost
+            if X.mrCfg.fpsBoost and type(setfpscap) ~= "function" then
                 toast("Executor tidak mendukung setfpscap; opsi ini tidak berpengaruh", T.warn)
             end
             scheduleSave()
@@ -4433,21 +4436,21 @@ do
                 buyMax = autoCfg.buyMax
             },
             machine = {
-                thr = mrCfg.thr,
-                thrTimeout = mrCfg.thrTimeout,
-                missOnFail = mrCfg.missOnFail,
-                precise = mrCfg.precise,
-                lagMs = mrCfg.lagMs,
-                leadMs = mrCfg.leadMs,
-                fpsBoost = mrCfg.fpsBoost
+                thr = X.mrCfg.thr,
+                thrTimeout = X.mrCfg.thrTimeout,
+                missOnFail = X.mrCfg.missOnFail,
+                precise = X.mrCfg.precise,
+                lagMs = X.mrCfg.lagMs,
+                leadMs = X.mrCfg.leadMs,
+                fpsBoost = X.mrCfg.fpsBoost
             },
             event = {
-                activeDur = eventCfg.activeDur,
-                breakDur = eventCfg.breakDur,
-                anchor = eventCfg.anchor,
+                activeDur = X.eventCfg.activeDur,
+                breakDur = X.eventCfg.breakDur,
+                anchor = X.eventCfg.anchor,
                 maps = (function()
                     local list = {}
-                    for id in pairs(eventMaps) do table.insert(list, id) end
+                    for id in pairs(X.eventMaps) do table.insert(list, id) end
                     return list
                 end)()
             },
@@ -4626,31 +4629,31 @@ do
 
         if type(data.machine) == "table" then
             local m = data.machine
-            if type(m.precise) == "boolean" then mrCfg.precise = m.precise end
-            if type(m.missOnFail) == "boolean" then mrCfg.missOnFail = m.missOnFail end
+            if type(m.precise) == "boolean" then X.mrCfg.precise = m.precise end
+            if type(m.missOnFail) == "boolean" then X.mrCfg.missOnFail = m.missOnFail end
             local th = tonumber(m.thr)
-            if th and th == th then mrCfg.thr = math.clamp(th, 0.9, 0.999) end
+            if th and th == th then X.mrCfg.thr = math.clamp(th, 0.9, 0.999) end
             local tt = tonumber(m.thrTimeout)
-            if tt and tt == tt then mrCfg.thrTimeout = math.clamp(tt, 1, 30) end
+            if tt and tt == tt then X.mrCfg.thrTimeout = math.clamp(tt, 1, 30) end
             local lg = tonumber(m.lagMs)
-            if lg and lg == lg then mrCfg.lagMs = math.clamp(lg, 0, 30) end
+            if lg and lg == lg then X.mrCfg.lagMs = math.clamp(lg, 0, 30) end
             local lm = tonumber(m.leadMs)
-            if lm and lm == lm then mrCfg.leadMs = math.clamp(lm, -100, 200) end
-            if type(m.fpsBoost) == "boolean" then mrCfg.fpsBoost = m.fpsBoost end
+            if lm and lm == lm then X.mrCfg.leadMs = math.clamp(lm, -100, 200) end
+            if type(m.fpsBoost) == "boolean" then X.mrCfg.fpsBoost = m.fpsBoost end
         end
 
         if type(data.event) == "table" then
             local ad = tonumber(data.event.activeDur)
-            if ad and ad == ad then eventCfg.activeDur = math.clamp(ad, 10, 86400) end
+            if ad and ad == ad then X.eventCfg.activeDur = math.clamp(ad, 10, 86400) end
             local bd = tonumber(data.event.breakDur)
-            if bd and bd == bd then eventCfg.breakDur = math.clamp(bd, 0, 86400) end
+            if bd and bd == bd then X.eventCfg.breakDur = math.clamp(bd, 0, 86400) end
             local an = tonumber(data.event.anchor)
-            if an and an == an then eventCfg.anchor = an end
+            if an and an == an then X.eventCfg.anchor = an end
             if type(data.event.maps) == "table" then
-                eventMaps = {}
+                X.eventMaps = {}
                 for _, id in ipairs(data.event.maps) do
                     if type(id) == "string" or type(id) == "number" then
-                        eventMaps[tostring(id)] = true
+                        X.eventMaps[tostring(id)] = true
                     end
                 end
             end
@@ -5253,7 +5256,7 @@ do
     -- PAGE EVENT (fungsi baris dipinjam dari tab Auto)
     local ev = pages.event
     sectionTitle(ev, "EVENT AMETHYST FALLS · AZURE", 50)
-    eventStatusLbl = noteLabel(ev, "Event: mendeteksi...", 51, T.ok, 44)
+    X.eventStatusLbl = noteLabel(ev, "Event: mendeteksi...", 51, T.ok, 44)
 
     local eventSpotInfo = noteLabel(ev, "", 52, T.muted, 32)
     table.insert(rowUpdaters, {frame = eventSpotInfo, update = function()
@@ -5266,21 +5269,21 @@ do
     eventSpotInfo.Text = "Spot Event kosong · Spot Kembali kosong"
 
     buildInputRow("Durasi Event Aktif", 60, "30m",
-        function() return fmtDuration(eventCfg.activeDur) end,
+        function() return fmtDuration(X.eventCfg.activeDur) end,
         function(text)
             local v = parseDuration(text)
             if v and v >= 10 then
-                eventCfg.activeDur = v
+                X.eventCfg.activeDur = v
             else
                 toast("Durasi tidak valid (contoh: 30m)", T.warn)
             end
         end, ev)
     buildInputRow("Durasi Istirahat", 61, "30m",
-        function() return fmtDuration(eventCfg.breakDur) end,
+        function() return fmtDuration(X.eventCfg.breakDur) end,
         function(text)
             local v = parseDuration(text)
             if v then
-                eventCfg.breakDur = v
+                X.eventCfg.breakDur = v
             else
                 toast("Durasi tidak valid (contoh: 30m)", T.warn)
             end
@@ -5290,8 +5293,8 @@ do
         function(text)
             if string.match(text, "^%s*$") then return end
             local v = parseDuration(text)
-            if v and eventSyncManual then
-                eventSyncManual(math.min(v, eventCfg.activeDur))
+            if v and X.eventSyncManual then
+                X.eventSyncManual(math.min(v, X.eventCfg.activeDur))
                 toast("Jadwal event disinkronkan: sisa " .. fmtDuration(v), T.ok)
             else
                 toast("Waktu tidak valid (contoh: 3m32s)", T.warn)
@@ -5300,33 +5303,33 @@ do
     noteLabel(ev, "Status event dibaca otomatis dari timer game (panel event atau papan timer di gua). Kalau belum terdeteksi, ketik sisa waktu yang tampil di panel ke kolom Sinkron, atau tekan Sinkron saat event baru mulai. Teleport ditunda selama rute/rekam/replay/siklus grill-cook berjalan.", 63, T.muted, 58)
 
     sectionTitle(ev, "MACHINE ROD · KALIBRASI MUTASI", 70)
-    machineStatusLbl = noteLabel(ev, "Machine Rod: idle", 71, T.ok, 96)
+    X.machineStatusLbl = noteLabel(ev, "Machine Rod: idle", 71, T.ok, 96)
     buildInputRow("Ambang PERFECT (isi bar)", 77, "0.985",
-        function() return mrCfg.thr end,
+        function() return X.mrCfg.thr end,
         function(text)
             local v = tonumber((string.gsub(text, ",", ".")))
             if v and v == v then
-                mrCfg.thr = math.clamp(v, 0.9, 0.999)
+                X.mrCfg.thr = math.clamp(v, 0.9, 0.999)
             else
                 toast("Angka tidak valid (0.9 - 0.999)", T.warn)
             end
         end, ev)
     buildInputRow("Batas Tunggu per Bar (detik)", 78, "6",
-        function() return mrCfg.thrTimeout end,
+        function() return X.mrCfg.thrTimeout end,
         function(text)
             local v = tonumber(text)
             if v and v == v then
-                mrCfg.thrTimeout = math.clamp(v, 1, 30)
+                X.mrCfg.thrTimeout = math.clamp(v, 1, 30)
             else
                 toast("Angka tidak valid (1 - 30)", T.warn)
             end
         end, ev)
     buildInputRow("Tekan Lebih Awal (ms)", 79, "0",
-        function() return mrCfg.leadMs end,
+        function() return X.mrCfg.leadMs end,
         function(text)
             local v = tonumber(text)
             if v and v == v then
-                mrCfg.leadMs = math.clamp(v, -100, 200)
+                X.mrCfg.leadMs = math.clamp(v, -100, 200)
             else
                 toast("Angka tidak valid (-100 - 200)", T.warn)
             end
@@ -5345,10 +5348,10 @@ do
     local mapLbl = noteLabel(pages.settings, "", 91, T.text, 44)
     local function updateMapLbl()
         mapLbl.Text = string.format("%s\nPlaceId %d · GameId %d · data disimpan di map_%d.json",
-            mapName(), mapInfo.placeId, mapInfo.gameId, mapInfo.placeId)
+            X.mapName(), X.mapInfo.placeId, X.mapInfo.gameId, X.mapInfo.placeId)
     end
     updateMapLbl()
-    table.insert(mapInfo.onNameChanged, updateMapLbl)
+    table.insert(X.mapInfo.onNameChanged, updateMapLbl)
 end
 
 do
@@ -5612,6 +5615,7 @@ end
 -- INIT
 ---------------------------------------------------------------------
 Storage.loadSettings()
+do
 local loadedOk, loadedA, loadedB = Storage.loadMap()
 local migrated = Storage.migrateLegacy()
 
@@ -5639,3 +5643,4 @@ updateAllRows()
 refresh()
 refreshRec()
 toast(initMsg, initColor)
+end
