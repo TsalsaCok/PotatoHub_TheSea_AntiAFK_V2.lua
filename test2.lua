@@ -149,6 +149,8 @@ local eventSyncManual       -- diisi di bagian AUTO TELEPORT EVENT
 
 -- Machine Rod (kalibrasi mutasi rod)
 local mrCfg = {
+    thr = 0.985,                   -- hanya tekan STOP kalau isi bar >= ambang ini (PERFECT)
+    thrTimeout = 6,                -- detik; sesudah ini ambang turun ke 0.95 supaya tidak kehabisan waktu
     missOnFail = true,             -- kalau satu bar tidak PERFECT, bar berikutnya dibuat MISS
     precise = true,                -- Mode Presisi: perpanjang frame agar update bar jatuh di puncak
     lagMs = 3,                     -- jeda frame hasil belajar (otomatis)
@@ -3951,10 +3953,20 @@ do
                 return
             end
 
-            -- frame ini adalah update yang sudah diarahkan ke puncak: tekan sekarang
+            -- ambang tembak: nilai yang dibaca di frame ini = nilai yang dinilai game
+            -- (STOP lewat koneksi diproses langsung, sebelum bar di-update lagi)
+            local barAge = os.clock() - barStart
+            local thr = (barAge > mrCfg.thrTimeout) and 0.95 or mrCfg.thr
+
+            -- frame ini adalah update yang sudah diarahkan ke puncak
             if mode == "armed" then
-                fire(v, "presisi")
-                return
+                if v >= thr then
+                    fire(v, "presisi")
+                    return
+                end
+                -- meleset dari ambang: lewati puncak ini, coba putaran berikutnya
+                mode = "watch"
+                stretchedPrev = true
             end
             -- hasil probe: pelajari jeda frame dari selisih target 0.75
             if mode == "probe" then
@@ -3987,6 +3999,13 @@ do
                 speed = (speed > 0) and (speed * 0.5 + s * 0.5) or s
             end
             lastT, lastV = t, v
+
+            -- hanya tekan kalau isi bar saat ini sudah di atas ambang PERFECT
+            -- (naik atau turun sama saja); kalau tidak, tunggu puncak berikutnya
+            if connOk and v >= thr and v >= 0.9 then
+                fire(v, rising and "ambang-naik" or "ambang-turun")
+                return
+            end
             if not rising or #seg < 2 then return end
 
             local precise = mrCfg.precise and connOk
@@ -4001,10 +4020,7 @@ do
                 if wantProbe and not probing then return end   -- tunggu putaran berikutnya
                 local target = probing and 0.75 or 0.997
                 local need = (target - v) / s - (probing and 0 or leadSec)
-                if not probing and need < dEff then
-                    -- sudah terlalu dekat untuk diperpanjang: pilih frame terdekat
-                    if need <= dEff - need then fire(v, "dekat") end
-                elseif need >= dEff and need < dEff + dtAvg then
+                if need >= dEff and need < dEff + dtAvg then
                     local spinEnd = t + need - lag
                     local cap = t + 0.05
                     while os.clock() < spinEnd and os.clock() < cap do end
@@ -4015,7 +4031,9 @@ do
                 return
             end
 
-            -- mode biasa: tekan di frame yang paling dekat dengan penuh
+            if connOk then return end   -- dengan koneksi cukup pakai ambang di atas
+
+            -- tanpa koneksi (STOP lewat input): tekan di frame yang paling dekat dengan penuh
             local lead = math.max(leadSec, 0)
             if not connOk then lead += dtAvg end
             local nowEff = reflect(v + speed * lead)
@@ -4415,6 +4433,8 @@ do
                 buyMax = autoCfg.buyMax
             },
             machine = {
+                thr = mrCfg.thr,
+                thrTimeout = mrCfg.thrTimeout,
                 missOnFail = mrCfg.missOnFail,
                 precise = mrCfg.precise,
                 lagMs = mrCfg.lagMs,
@@ -4608,6 +4628,10 @@ do
             local m = data.machine
             if type(m.precise) == "boolean" then mrCfg.precise = m.precise end
             if type(m.missOnFail) == "boolean" then mrCfg.missOnFail = m.missOnFail end
+            local th = tonumber(m.thr)
+            if th and th == th then mrCfg.thr = math.clamp(th, 0.9, 0.999) end
+            local tt = tonumber(m.thrTimeout)
+            if tt and tt == tt then mrCfg.thrTimeout = math.clamp(tt, 1, 30) end
             local lg = tonumber(m.lagMs)
             if lg and lg == lg then mrCfg.lagMs = math.clamp(lg, 0, 30) end
             local lm = tonumber(m.leadMs)
@@ -5277,6 +5301,26 @@ do
 
     sectionTitle(ev, "MACHINE ROD · KALIBRASI MUTASI", 70)
     machineStatusLbl = noteLabel(ev, "Machine Rod: idle", 71, T.ok, 96)
+    buildInputRow("Ambang PERFECT (isi bar)", 77, "0.985",
+        function() return mrCfg.thr end,
+        function(text)
+            local v = tonumber((string.gsub(text, ",", ".")))
+            if v and v == v then
+                mrCfg.thr = math.clamp(v, 0.9, 0.999)
+            else
+                toast("Angka tidak valid (0.9 - 0.999)", T.warn)
+            end
+        end, ev)
+    buildInputRow("Batas Tunggu per Bar (detik)", 78, "6",
+        function() return mrCfg.thrTimeout end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                mrCfg.thrTimeout = math.clamp(v, 1, 30)
+            else
+                toast("Angka tidak valid (1 - 30)", T.warn)
+            end
+        end, ev)
     buildInputRow("Tekan Lebih Awal (ms)", 79, "0",
         function() return mrCfg.leadMs end,
         function(text)
@@ -5287,7 +5331,7 @@ do
                 toast("Angka tidak valid (-100 - 200)", T.warn)
             end
         end, ev)
-    noteLabel(ev, "Nyalakan Auto Kalibrasi, lalu lakukan manual: buka Machine Rod -> pilih rod -> pilih ikan Azure -> Mulai Kalibrasi. Begitu layar bar muncul, 4 bar ditekan otomatis saat paling dekat penuh. Mode Presisi belajar jeda frame sendiri (probe di tengah putaran) lalu mengarahkan update bar tepat ke puncak; butuh FPS tinggi + metode klik Koneksi. Tekan Lebih Awal (ms) hanya untuk koreksi manual (boleh negatif).", 80, T.muted, 72)
+    noteLabel(ev, "Nyalakan Auto Kalibrasi, lalu lakukan manual: buka Machine Rod -> pilih rod -> pilih ikan Azure -> Mulai Kalibrasi. Begitu layar bar muncul, 4 bar ditekan otomatis saat paling dekat penuh. STOP hanya ditekan kalau isi bar saat itu >= Ambang PERFECT; kalau puncak ini meleset, script menunggu putaran berikutnya (bar terus bolak-balik). Sesudah Batas Tunggu, ambang turun ke 0.95. Mode Presisi membantu mengarahkan frame ke puncak; FPS tinggi menambah peluang per putaran.", 80, T.muted, 72)
 end
 
 ---------------------------------------------------------------------
