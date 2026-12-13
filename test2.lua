@@ -2157,9 +2157,9 @@ do
         local header = main:FindFirstChild("Header")
         local closeBtn = header and header:FindFirstChild("CloseBtn")
 
-        for attempt = 1, 3 do
-            -- percobaan pertama lewat koneksi event, berikutnya klik virtual
-            clickButton(closeBtn, attempt >= 2)
+        for _ = 1, 3 do
+            -- hanya klik virtual: memicu koneksi event langsung pernah membuat menu macet
+            clickButton(closeBtn, true)
             if waitUntil(function() return not menuOpen(uiName) end, 1.5, token) then
                 return true
             end
