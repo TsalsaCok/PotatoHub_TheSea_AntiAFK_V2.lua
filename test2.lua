@@ -114,11 +114,12 @@ local autoCfg = {
     cookTab = "Common",
     cookRecipe = "",      -- kosong = kartu pertama
     cookPlus = 0,         -- berapa kali klik tombol +
-    cookWait = 12         -- detik menunggu proses masak
+    cookWait = 450        -- detik sesi masak (7m30s); masak lagi baru bisa setelah sesi selesai
 }
-local autoSpots = {grill = nil, cook = nil} -- CFrame, disimpan per map
+local autoSpots = {grill = nil, cook = nil, fish = nil} -- CFrame, disimpan per map
 local autoRunning = false
-local autoMode = nil      -- "grill" | "cook"
+local autoGrillOn, autoCookOn = false, false
+local autoMoved = false   -- true kalau siklus memindahkan karakter
 local autoToken = 0
 local autoStatusLbl
 
@@ -2038,10 +2039,10 @@ do
     end
 
     -- klik tombol GUI: pertama lewat koneksi event-nya, cadangan klik virtual
-    local function clickButton(btn)
+    local function clickButton(btn, virtualOnly)
         if not btn or not btn.Parent or not btn:IsA("GuiButton") then return false end
 
-        if type(getconnections) == "function" then
+        if not virtualOnly and type(getconnections) == "function" then
             for _, signalName in ipairs({"MouseButton1Click", "Activated"}) do
                 local okC, conns = pcall(getconnections, btn[signalName])
                 if okC and type(conns) == "table" and #conns > 0 then
@@ -2112,6 +2113,7 @@ do
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
             root.CFrame = spot + Vector3.new(0, 3, 0)
+            autoMoved = true
             if not autoWait(0.5, token) then return false, "Dihentikan" end
             return true
         end
@@ -2148,12 +2150,22 @@ do
         return false
     end
 
+    -- return true kalau menu sudah tertutup
     local function closeMenu(uiName, token)
         local _, main = getMenu(uiName)
-        if not main or not guiVisible(main) then return end
+        if not main or not guiVisible(main) then return true end
         local header = main:FindFirstChild("Header")
-        clickButton(header and header:FindFirstChild("CloseBtn"))
-        waitUntil(function() return not menuOpen(uiName) end, 2, token)
+        local closeBtn = header and header:FindFirstChild("CloseBtn")
+
+        for attempt = 1, 3 do
+            -- percobaan pertama lewat koneksi event, berikutnya klik virtual
+            clickButton(closeBtn, attempt >= 2)
+            if waitUntil(function() return not menuOpen(uiName) end, 1.5, token) then
+                return true
+            end
+            if token and token ~= autoToken then return false end
+        end
+        return not menuOpen(uiName)
     end
 
     local function countVisible(container, name)
@@ -2314,26 +2326,62 @@ do
         setAutoStatus("Cook: masak " .. tostring(title or "resep"))
         clickButton(masak)
 
-        -- tunggu proses masak seperti pemain biasa, lalu tutup menu kalau masih terbuka
-        local remaining = autoCfg.cookWait
-        while remaining > 0 do
-            setAutoStatus(string.format("Cook: %s · %s", tostring(title or "resep"), fmtDuration(math.ceil(remaining))))
-            local step = math.min(1, remaining)
-            if not autoWait(step, token) then return false, "Dihentikan" end
-            remaining -= step
+        -- tutup menu langsung; sesi masak berjalan di server
+        if not autoWait(0.6, token) then return false, "Dihentikan" end
+        if not closeMenu("RecipeMenuUI", token) then
+            toast("Menu resep tidak bisa ditutup otomatis", T.warn)
         end
-        closeMenu("RecipeMenuUI", token)
 
-        return true, "Masak selesai: " .. tostring(title or "resep")
+        return true, string.format("Masak dimulai: %s (sesi %s)", tostring(title or "resep"), fmtDuration(autoCfg.cookWait))
     end
 
     ---------------------------------------------------------------
-    -- RUNNER
+    -- RUNNER: penjadwal Grill + Cook (bisa menyala bersamaan)
+    -- Tiap siklus: pindah ke spot -> kerjakan -> kembali ke posisi awal
+    -- (Spot Mancing, atau posisi karakter saat siklus dimulai).
     ---------------------------------------------------------------
+    local autoNext = {grill = 0, cook = 0}   -- os.clock() jadwal siklus berikutnya
+    local KIND_LABEL = {grill = "Grill", cook = "Cook"}
+
+    local function fmtClock(sec)
+        return fmtDuration(math.ceil(math.max(sec, 0)))
+    end
+
+    local function returnToOrigin(origin)
+        if not autoMoved then return end
+        autoMoved = false
+        local root = getAliveRoot()
+        if root and origin then
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            root.CFrame = origin + Vector3.new(0, 3, 0)
+        end
+    end
+
+    -- satu siklus + kembali ke tempat mancing
+    local function runCycle(kind, token)
+        local root = getAliveRoot()
+        local origin = autoSpots.fish or (root and root.CFrame)
+        autoMoved = false
+
+        local cycle = (kind == "grill") and grillCycle or cookCycle
+        local okRun, ok, msg = pcall(cycle, token)
+        if not okRun then
+            ok, msg = false, tostring(ok)
+        end
+
+        -- tutup menu yang mungkin tertinggal, lalu kembali
+        closeMenu("GrinderMenuUI", nil)
+        closeMenu("RecipeMenuUI", nil)
+        returnToOrigin(origin)
+
+        return ok, msg
+    end
+
     stopAuto = function(message)
         if not autoRunning then return end
         autoRunning = false
-        autoMode = nil
+        autoGrillOn, autoCookOn = false, false
         autoToken += 1
         setAutoStatus(message or "Auto dihentikan")
         task.spawn(function()
@@ -2343,75 +2391,131 @@ do
         updateAllRows()
     end
 
-    local function startAuto(kind, once)
-        if autoRunning then
-            toast("Auto sedang berjalan, hentikan dulu", T.warn)
-            return
-        end
+    local function canStartAuto()
         if routeRunning or recording or playing then
             toast("Hentikan rute/rekaman/replay lebih dulu", T.warn)
-            return
+            return false
         end
         if type(fireproximityprompt) ~= "function" then
             toast("Executor tidak mendukung fireproximityprompt", T.danger)
-            return
+            return false
         end
+        return true
+    end
 
+    local function startScheduler()
+        if autoRunning then return end
         autoRunning = true
-        autoMode = kind
         autoToken += 1
         local token = autoToken
         updateAllRows()
 
-        local label = (kind == "grill") and "Grill" or "Cook"
-        local cycle = (kind == "grill") and grillCycle or cookCycle
-
         task.spawn(function()
-            local fails = 0
+            local fails = {grill = 0, cook = 0}
 
-            while autoRunning and token == autoToken do
-                setAutoStatus(label .. ": menunggu karakter...")
-                waitUntil(function() return getAliveRoot() ~= nil end, 20, token)
-                if token ~= autoToken then break end
+            while token == autoToken and (autoGrillOn or autoCookOn) do
+                local now = os.clock()
 
-                local okRun, ok, msg = pcall(cycle, token)
-                if token ~= autoToken then break end
-                if not okRun then
-                    ok, msg = false, tostring(ok)
+                -- pilih siklus yang paling dulu jatuh tempo
+                local due, dueAt = nil, math.huge
+                for _, kind in ipairs({"grill", "cook"}) do
+                    local on = (kind == "grill") and autoGrillOn or autoCookOn
+                    if on and autoNext[kind] <= now and autoNext[kind] < dueAt then
+                        due, dueAt = kind, autoNext[kind]
+                    end
                 end
 
-                local lastMsg = tostring(msg)
-                if ok then
-                    fails = 0
-                    setAutoStatus(label .. ": " .. lastMsg)
+                if not due then
+                    local parts = {}
+                    if autoGrillOn then table.insert(parts, "Grill " .. fmtClock(autoNext.grill - now)) end
+                    if autoCookOn then table.insert(parts, "Cook " .. fmtClock(autoNext.cook - now)) end
+                    setAutoStatus("Menunggu · " .. table.concat(parts, " · "))
+                    autoWait(0.5, token)
                 else
-                    fails += 1
-                    setAutoStatus(string.format("%s: gagal (%d/3) %s", label, fails, lastMsg))
-                    if fails >= 3 then
-                        toast(label .. " dihentikan: " .. lastMsg, T.warn)
-                        break
-                    end
-                end
-                if once then break end
+                    local label = KIND_LABEL[due]
+                    setAutoStatus(label .. ": menunggu karakter...")
+                    waitUntil(function() return getAliveRoot() ~= nil end, 20, token)
+                    if token ~= autoToken then break end
 
-                local remaining = ok and ((kind == "grill") and autoCfg.grillInterval or 2) or 3
-                while remaining > 0 and token == autoToken do
-                    if ok and kind == "grill" then
-                        setAutoStatus(string.format("%s: %s · ulang dalam %s", label, lastMsg, fmtDuration(math.ceil(remaining))))
+                    local ok, msg = runCycle(due, token)
+                    if token ~= autoToken then break end
+
+                    if ok then
+                        fails[due] = 0
+                        setAutoStatus(label .. ": " .. tostring(msg))
+                        autoNext[due] = os.clock() + ((due == "grill") and autoCfg.grillInterval or autoCfg.cookWait)
+                    else
+                        fails[due] += 1
+                        setAutoStatus(string.format("%s: gagal (%d/3) %s", label, fails[due], tostring(msg)))
+                        if fails[due] >= 3 then
+                            toast(label .. " dimatikan: " .. tostring(msg), T.warn)
+                            if due == "grill" then autoGrillOn = false else autoCookOn = false end
+                            fails[due] = 0
+                            updateAllRows()
+                        else
+                            autoNext[due] = os.clock() + 5
+                        end
                     end
-                    local step = math.min(1, remaining)
-                    autoWait(step, token)
-                    remaining -= step
+                    autoWait(1, token)
                 end
             end
 
-            -- berhenti sendiri (sekali jalan / gagal beruntun), bukan dihentikan manual
+            -- semua auto mati (manual atau karena gagal beruntun)
             if token == autoToken then
                 autoRunning = false
-                autoMode = nil
                 autoToken += 1
-                closeMenu("GrinderMenuUI", nil)
-                closeMenu("RecipeMenuUI", nil)
+                updateAllRows()
+            end
+        end)
+    end
+
+    local function setKindEnabled(kind, on)
+        if on then
+            if autoRunning and not autoGrillOn and not autoCookOn then
+                toast("Tunggu uji coba 1x selesai dulu", T.warn)
+                return
+            end
+            if not canStartAuto() then return end
+            if kind == "grill" then autoGrillOn = true else autoCookOn = true end
+            autoNext[kind] = 0   -- jalankan segera
+            startScheduler()
+        else
+            if kind == "grill" then autoGrillOn = false else autoCookOn = false end
+            if not autoGrillOn and not autoCookOn then
+                stopAuto(KIND_LABEL[kind] .. " dihentikan")
+            end
+        end
+        updateAllRows()
+    end
+
+    -- satu siklus saja (untuk uji coba)
+    local function runOnce(kind)
+        if autoRunning then
+            toast("Matikan Auto Grill/Cook dulu", T.warn)
+            return
+        end
+        if not canStartAuto() then return end
+
+        autoRunning = true
+        autoToken += 1
+        local token = autoToken
+        updateAllRows()
+
+        task.spawn(function()
+            local label = KIND_LABEL[kind]
+            setAutoStatus(label .. ": menunggu karakter...")
+            waitUntil(function() return getAliveRoot() ~= nil end, 20, token)
+
+            if token == autoToken then
+                local ok, msg = runCycle(kind, token)
+                if token == autoToken then
+                    setAutoStatus(label .. (ok and ": " or ": gagal · ") .. tostring(msg))
+                end
+            end
+
+            if token == autoToken then
+                autoRunning = false
+                autoToken += 1
                 updateAllRows()
             end
         end)
@@ -2473,26 +2577,29 @@ do
     addFeature({
         id = "autoGrill", name = "Auto Grill", page = "auto", kind = "toggle", rowOrder = 1,
         key = nil,
-        get = function() return autoRunning and autoMode == "grill" end,
-        run = function()
-            if autoRunning and autoMode == "grill" then
-                stopAuto("Auto Grill dihentikan")
-            else
-                startAuto("grill", false)
-            end
-        end
+        get = function() return autoGrillOn end,
+        run = function() setKindEnabled("grill", not autoGrillOn) end
     })
 
     addFeature({
         id = "autoCook", name = "Auto Cook", page = "auto", kind = "toggle", rowOrder = 2,
         key = nil,
-        get = function() return autoRunning and autoMode == "cook" end,
+        get = function() return autoCookOn end,
+        run = function() setKindEnabled("cook", not autoCookOn) end
+    })
+
+    addFeature({
+        id = "setFishSpot", name = "Set Spot Mancing (posisi sekarang)", page = "auto", kind = "action", rowOrder = 5,
+        key = nil,
         run = function()
-            if autoRunning and autoMode == "cook" then
-                stopAuto("Auto Cook dihentikan")
-            else
-                startAuto("cook", false)
+            local root = getAliveRoot()
+            if not root then
+                toast("Karakter tidak ditemukan", T.warn)
+                return
             end
+            autoSpots.fish = root.CFrame
+            toast("Spot mancing disimpan", T.ok)
+            scheduleSave()
         end
     })
 
@@ -2514,7 +2621,7 @@ do
     addFeature({
         id = "grillOnce", name = "Test Grill (1x)", page = "auto", kind = "action", rowOrder = 15,
         key = nil,
-        run = function() startAuto("grill", true) end
+        run = function() runOnce("grill") end
     })
 
     addFeature({
@@ -2535,7 +2642,7 @@ do
     addFeature({
         id = "cookOnce", name = "Test Cook (1x)", page = "auto", kind = "action", rowOrder = 26,
         key = nil,
-        run = function() startAuto("cook", true) end
+        run = function() runOnce("cook") end
     })
 
     addFeature({
@@ -2545,10 +2652,10 @@ do
     })
 
     addFeature({
-        id = "clearSpots", name = "Hapus Spot Grill & Cook", page = "auto", kind = "action", rowOrder = 32,
+        id = "clearSpots", name = "Hapus Semua Spot", page = "auto", kind = "action", rowOrder = 32,
         key = nil,
         run = function()
-            autoSpots.grill, autoSpots.cook = nil, nil
+            autoSpots.grill, autoSpots.cook, autoSpots.fish = nil, nil, nil
             toast("Spot dihapus (tidak teleport lagi)", T.muted)
             scheduleSave()
         end
@@ -2736,7 +2843,8 @@ do
 
         mapData.auto = {
             grill = autoSpots.grill and encodeCF(autoSpots.grill) or nil,
-            cook = autoSpots.cook and encodeCF(autoSpots.cook) or nil
+            cook = autoSpots.cook and encodeCF(autoSpots.cook) or nil,
+            fish = autoSpots.fish and encodeCF(autoSpots.fish) or nil
         }
 
         local settings = {
@@ -2829,10 +2937,11 @@ do
         selected = nil
         recSelected = nil
 
-        autoSpots.grill, autoSpots.cook = nil, nil
+        autoSpots.grill, autoSpots.cook, autoSpots.fish = nil, nil, nil
         if type(data.auto) == "table" then
             if allNumbers(data.auto.grill, 6) then autoSpots.grill = decodeCF(data.auto.grill) end
             if allNumbers(data.auto.cook, 6) then autoSpots.cook = decodeCF(data.auto.cook) end
+            if allNumbers(data.auto.fish, 6) then autoSpots.fish = decodeCF(data.auto.fish) end
         end
 
         return true, #newWaypoints, #newRecordings
@@ -2902,7 +3011,7 @@ do
             local gi = tonumber(a.grillInterval)
             if gi and gi == gi then autoCfg.grillInterval = math.clamp(gi, 5, 3600) end
             local cw = tonumber(a.cookWait)
-            if cw and cw == cw then autoCfg.cookWait = math.clamp(cw, 3, 600) end
+            if cw and cw == cw then autoCfg.cookWait = math.clamp(cw, 3, 1800) end
             local cp = tonumber(a.cookPlus)
             if cp and cp == cp then autoCfg.cookPlus = math.clamp(math.floor(cp), 0, 50) end
         end
@@ -3414,15 +3523,16 @@ do
     sectionTitle(page, "AUTO GRILL & COOK", 0)
     autoStatusLbl = noteLabel(page, "Auto: idle", 3, T.ok, 32)
 
-    local spotInfo = noteLabel(page, "", 4, T.muted, 30)
+    local spotInfo = noteLabel(page, "", 4, T.muted, 58)
     table.insert(rowUpdaters, {frame = spotInfo, update = function()
         spotInfo.Text = string.format(
-            "Spot Grill: %s · Spot Cook: %s\nTanpa spot, karakter tidak dipindah (berdiri dekat sendiri).",
-            autoSpots.grill and "tersimpan" or "kosong",
-            autoSpots.cook and "tersimpan" or "kosong"
+            "Spot: Mancing %s · Grill %s · Cook %s\nSetelah grill/cook, karakter kembali ke Spot Mancing (tanpa itu: ke posisi saat siklus dimulai).",
+            autoSpots.fish and "ok" or "kosong",
+            autoSpots.grill and "ok" or "kosong",
+            autoSpots.cook and "ok" or "kosong"
         )
     end})
-    spotInfo.Text = "Spot Grill: kosong · Spot Cook: kosong"
+    spotInfo.Text = "Spot: Mancing kosong · Grill kosong · Cook kosong"
 
     sectionTitle(page, "GRILL", 10)
     buildCycleRow("Kategori Grill", 11, RARITY_TABS,
@@ -3458,19 +3568,19 @@ do
                 toast("Angka tidak valid (0 - 50)", T.warn)
             end
         end)
-    buildInputRow("Tunggu Masak", 24, "12s",
+    buildInputRow("Durasi Sesi Masak", 24, "7m30s",
         function() return fmtDuration(autoCfg.cookWait) end,
         function(text)
             local v = parseDuration(text)
             if v then
-                autoCfg.cookWait = math.clamp(v, 3, 600)
+                autoCfg.cookWait = math.clamp(v, 3, 1800)
             else
                 toast("Waktu tidak valid (contoh: 12s, 1m)", T.warn)
             end
         end)
 
     sectionTitle(page, "TOOLS", 30)
-    noteLabel(page, "Test (1x) menjalankan satu siklus saja. Scan Menu Aktif menyalin struktur menu yang sedang terbuka ke clipboard.", 40, T.muted, 44)
+    noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 40, T.muted, 44)
 end
 
 ---------------------------------------------------------------------
