@@ -5,6 +5,7 @@
 -- Tab Route    : auto route antar waypoint (delay per waypoint, loop)
 -- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame) + storage + export/import
 -- Tab Auto     : Auto Grill (menu giling) + Auto Cook (menu resep) lewat prompt E dan klik tombol GUI
+--                + Auto Beli Bahan di Toko Bahan (NPC) saat "Bahan kurang"; daging kurang = sesi dilewati
 -- Tab Event    : Auto Teleport Event Amethyst Falls (Azure: 30m aktif / 30m istirahat)
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
 -- Tab Settings : pengaturan hotkey terpusat, minimize, teleport, animasi UI, Anti AFK, Auto-Save
@@ -121,9 +122,12 @@ local autoCfg = {
     cookWait = 450,       -- detik sesi masak (7m30s); masak lagi baru bisa setelah sesi selesai
     clickMode = "Auto",   -- "Auto" | "Virtual" | "Koneksi" (cara menekan tombol GUI)
     bagRefresh = true,    -- buka tas + bolak-balik tab sebelum grill supaya daftar ikan ter-refresh
-    bagSell = false       -- jual makanan ke Token lewat tas sebelum tiap siklus Cook
+    bagSell = false,      -- jual makanan ke Token lewat tas sebelum tiap siklus Cook
+    autoBuy = false,      -- beli bahan toko (Bahan Roti, Bumbu Dapur, ...) saat bahan kurang
+    buyMinCoins = 0,      -- jangan beli kalau Coins sesudah beli di bawah angka ini
+    buyMax = 500          -- maksimal unit yang dibeli per bahan per siklus
 }
-local autoSpots = {grill = nil, cook = nil, fish = nil, event = nil, eventBack = nil} -- CFrame, disimpan per map
+local autoSpots = {grill = nil, cook = nil, fish = nil, toko = nil, event = nil, eventBack = nil} -- CFrame, disimpan per map
 local autoRunning = false
 local autoGrillOn, autoCookOn = false, false
 local autoMoved = false   -- true kalau siklus memindahkan karakter
@@ -2550,10 +2554,252 @@ do
     end
 
     ---------------------------------------------------------------
+    -- BAHAN MASAK: baca "Bahan kurang! Butuh: ...", lalu beli di Toko Bahan (NPC)
+    -- Alur beli lewat GUI: prompt E "Buka Toko Bahan" -> atur jumlah (< >) -> BELI.
+    -- Daging tidak dijual di toko: kalau daging kurang, sesi masak dilewati.
+    ---------------------------------------------------------------
+    local SHOP_UI = "TokoBahanGui"
+    local SHOP_PROMPT = "TokoPrompt"
+    local SHOP_STEP, SHOP_MAX = 5, 100   -- tombol < > naik/turun 5, maksimal 100 per beli
+
+    -- hasil masak dari server (hanya didengarkan, tidak dikirim)
+    local lastCookResult = nil  -- {ok, msg, at}
+    task.spawn(function()
+        local rs = game:GetService("ReplicatedStorage")
+        local cs = rs:WaitForChild("CookingSystem", 30)
+        local ev = cs and cs:WaitForChild("CookingResult", 30)
+        if ev and ev:IsA("RemoteEvent") then
+            table.insert(connections, ev.OnClientEvent:Connect(function(ok, msg)
+                lastCookResult = {ok = ok, msg = tostring(msg or ""), at = os.clock()}
+            end))
+        end
+    end)
+
+    local function cookStatusText()
+        local _, main = getMenu("RecipeMenuUI")
+        local lbl = main and main:FindFirstChild("StatusLabel")
+        return (lbl and lbl:IsA("TextLabel")) and lbl.Text or ""
+    end
+
+    -- tunggu hasil setelah klik Masak: {ok, msg} atau nil (tidak ada kabar)
+    local function waitCookResult(since, statusBefore, token)
+        local t = 0
+        while t < 3 do
+            if lastCookResult and lastCookResult.at >= since then
+                return lastCookResult
+            end
+            local st = cookStatusText()
+            if st ~= statusBefore and string.find(string.lower(st), "kurang", 1, true) then
+                return {ok = false, msg = st}
+            end
+            if not autoWait(0.1, token) then return nil end
+            t += 0.1
+        end
+        return nil
+    end
+
+    -- "Bahan kurang! Butuh: 100x Daging Forgotten, Bumbu Dapur x50" -> {{name, qty}, ...}
+    local function parseNeeds(msg)
+        local list = string.match(msg, "[Bb]utuh%s*:%s*(.+)$") or msg
+        local needs = {}
+        for part in string.gmatch(list, "[^,+]+") do
+            part = string.match(part, "^%s*(.-)%s*$")
+            local qty, name = string.match(part, "^(%d+)%s*[xX]%s*(.+)$")
+            if not qty then
+                name, qty = string.match(part, "^(.-)%s*[xX]%s*(%d+)$")
+            end
+            if qty and name and name ~= "" then
+                table.insert(needs, {name = name, qty = tonumber(qty)})
+            end
+        end
+        return needs
+    end
+
+    local function needsText(needs)
+        local parts = {}
+        for _, n in ipairs(needs) do
+            table.insert(parts, n.qty .. "x " .. n.name)
+        end
+        return table.concat(parts, ", ")
+    end
+
+    local function getCoins()
+        local v = player:GetAttribute("Coins")
+        if type(v) == "number" then return v end
+        local ls = player:FindFirstChild("leaderstats")
+        local c = ls and ls:FindFirstChild("Coins")
+        return c and tonumber(c.Value) or nil
+    end
+
+    local function fmtCoins(n)
+        local s = tostring(math.floor(n))
+        local out = s:reverse():gsub("(%d%d%d)", "%1."):reverse()
+        return (out:gsub("^%.", ""))
+    end
+
+    local function closeShop(token)
+        local _, main = getMenu(SHOP_UI)
+        if not main or not guiVisible(main) then return true end
+        local bar = main:FindFirstChild("TitleBar")
+        local closeBtn = bar and bar:FindFirstChild("CloseBtn")
+        for _ = 1, 3 do
+            clickButton(closeBtn, true)
+            if waitUntil(function() return not menuOpen(SHOP_UI) end, 1.5, token) then
+                return true
+            end
+            if token and token ~= autoToken then return false end
+        end
+        return not menuOpen(SHOP_UI)
+    end
+
+    -- pindah ke toko: Spot Toko kalau ada, kalau tidak ke samping NPC (jika prompt-nya termuat)
+    local function goToShop(token)
+        if autoSpots.toko then
+            return goToSpot("toko", SHOP_PROMPT, "Prompt Toko Bahan tidak ditemukan", token)
+        end
+        local prompt = findPrompt("toko", SHOP_PROMPT)
+        if not prompt then
+            return false, "Toko Bahan tidak ditemukan (atur Spot Toko)"
+        end
+        local root = getAliveRoot()
+        local pos = promptPosition(prompt)
+        if root and pos and (root.Position - pos).Magnitude > prompt.MaxActivationDistance - 2 then
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            root.CFrame = CFrame.new(pos + Vector3.new(0, 1, 4), pos)
+            autoMoved = true
+            if not autoWait(0.6, token) then return false, "Dihentikan" end
+        end
+        return true, prompt
+    end
+
+    -- set jumlah di toko lewat tombol < > ; return jumlah akhir
+    local function setShopQty(frame, target, token)
+        local lbl = frame:FindFirstChild("QtyLabel")
+        local left = frame:FindFirstChild("QtyLeft")
+        local right = frame:FindFirstChild("QtyRight")
+        if not (lbl and left and right) then return nil end
+        local stuck = 0
+        for _ = 1, 50 do
+            local cur = tonumber(string.match(lbl.Text, "%d+"))
+            if not cur then return nil end
+            if cur == target then return cur end
+            local before = lbl.Text
+            clickButton(cur < target and right or left)
+            if not autoWait(0.12, token) then return nil end
+            if lbl.Text == before then
+                stuck += 1
+                if stuck >= 4 then return cur end   -- sudah di batas min/maks
+            else
+                stuck = 0
+            end
+        end
+        return tonumber(string.match(lbl.Text, "%d+"))
+    end
+
+    -- beli satu bahan sampai stok >= need (stok dibaca dari teks "OK! x734 (100)")
+    local function buyOne(main, name, need, token)
+        local buyBtn = main:FindFirstChild("Beli_" .. name, true)
+        local frame = buyBtn and buyBtn.Parent
+        if not (buyBtn and frame) then
+            return false, name .. " tidak dijual di Toko Bahan"
+        end
+
+        local bought, stock = 0, nil
+        local cap = math.max(autoCfg.buyMax, SHOP_STEP)
+        while bought < cap do
+            local missing = stock and (need - stock) or (need - bought)
+            if missing <= 0 then break end
+            local chunk = math.clamp(math.ceil(missing / SHOP_STEP) * SHOP_STEP, SHOP_STEP, SHOP_MAX)
+            chunk = math.min(chunk, cap - bought)
+
+            local qty = setShopQty(frame, chunk, token)
+            if token ~= autoToken then return false, "Dihentikan" end
+            if not qty or qty <= 0 then return false, "Jumlah " .. name .. " tidak bisa diatur" end
+
+            local priceLbl = frame:FindFirstChild("PriceLabel")
+            local price = priceLbl and tonumber((string.gsub(priceLbl.Text, "%D", ""))) or 0
+            local coins = getCoins()
+            if coins and coins - price < autoCfg.buyMinCoins then
+                return false, string.format("Coins di bawah batas (%s)", fmtCoins(autoCfg.buyMinCoins))
+            end
+
+            local coinsBefore = coins
+            setAutoStatus(string.format("Beli: %s x%d (%s)", name, qty, fmtCoins(price)))
+            clickButton(buyBtn)
+            local okBuy = waitUntil(function()
+                if string.find(buyBtn.Text, "OK", 1, true) then return true end
+                local c = getCoins()
+                return coinsBefore ~= nil and c ~= nil and c < coinsBefore
+            end, 4, token)
+            if token ~= autoToken then return false, "Dihentikan" end
+            if not okBuy then
+                return false, "Beli " .. name .. " tidak berhasil (" .. buyBtn.Text .. ")"
+            end
+
+            bought += qty
+            local s = tonumber(string.match(buyBtn.Text, "[xX](%d+)"))
+            if s then stock = s end
+            toast(string.format("Beli %s x%d (-%s)%s", name, qty, fmtCoins(price),
+                stock and (" · stok " .. stock) or ""), T.ok)
+            -- tunggu tombol kembali "BELI" sebelum beli lagi
+            waitUntil(function() return not string.find(buyBtn.Text, "OK", 1, true) end, 2, token)
+            if not autoWait(0.3, token) then return false, "Dihentikan" end
+        end
+        return true, bought
+    end
+
+    -- beli semua bahan toko yang kurang, lalu kembali ke posisi sebelum ke toko
+    local function buyIngredients(needs, token)
+        local root = getAliveRoot()
+        local backTo = root and root.CFrame
+
+        local okGo, prompt = goToShop(token)
+        if not okGo then return false, prompt end
+
+        setAutoStatus("Beli: membuka Toko Bahan...")
+        if not openMenu(prompt, SHOP_UI, token) then
+            return false, "Toko Bahan tidak terbuka"
+        end
+        if not autoWait(0.6, token) then return false, "Dihentikan" end
+
+        local _, main = getMenu(SHOP_UI)
+        local bar = main and main:FindFirstChild("TabBar")
+        local tokoTab = bar and bar:FindFirstChild("TabToko")
+        if tokoTab then
+            clickButton(tokoTab)
+            autoWait(0.4, token)
+        end
+
+        local ok, msg = true, nil
+        local done = {}
+        for _, n in ipairs(needs) do
+            local okOne, res = buyOne(main, n.name, n.qty, token)
+            if not okOne then
+                ok, msg = false, res
+                break
+            end
+            table.insert(done, n.name .. " +" .. tostring(res))
+        end
+
+        closeShop(token)
+        if backTo and token == autoToken then
+            local r = getAliveRoot()
+            if r then
+                r.AssemblyLinearVelocity = Vector3.zero
+                r.AssemblyAngularVelocity = Vector3.zero
+                r.CFrame = backTo
+                autoWait(0.6, token)
+            end
+        end
+        return ok, msg or ("dibeli: " .. table.concat(done, ", "))
+    end
+
+    ---------------------------------------------------------------
     -- SATU SIKLUS COOK
     ---------------------------------------------------------------
-    cookCycle = function(token)
-        if autoCfg.bagSell then
+    local function cookOnce(token, allowBuy)
+        if autoCfg.bagSell and allowBuy then
             local okS, msgS = bagRoutine(true, token)
             if token ~= autoToken then return false, "Dihentikan" end
             toast("Tas: " .. tostring(msgS), okS and T.ok or T.warn)
@@ -2600,15 +2846,63 @@ do
         end
 
         setAutoStatus("Cook: masak " .. tostring(title or "resep"))
+        local statusBefore = cookStatusText()
+        local clickedAt = os.clock()
         clickButton(masak)
 
-        -- tutup menu langsung; sesi masak berjalan di server
-        if not autoWait(0.6, token) then return false, "Dihentikan" end
+        -- cek apakah server menolak karena bahan kurang
+        local result = waitCookResult(clickedAt, statusBefore, token)
+        if token ~= autoToken then return false, "Dihentikan" end
+        local shortMsg = result and result.ok == false and string.find(string.lower(result.msg), "kurang", 1, true) and result.msg
+
+        -- tutup menu; sesi masak berjalan di server
+        if not autoWait(0.3, token) then return false, "Dihentikan" end
         if not closeMenu("RecipeMenuUI", token) then
             toast("Menu resep tidak bisa ditutup otomatis", T.warn)
         end
 
+        if shortMsg then
+            toast(shortMsg, T.warn)
+            local needs = parseNeeds(shortMsg)
+            local meat, shop = {}, {}
+            for _, n in ipairs(needs) do
+                if string.find(string.lower(n.name), "daging", 1, true) then
+                    table.insert(meat, n)
+                else
+                    table.insert(shop, n)
+                end
+            end
+            if #meat > 0 then
+                return true, "Skip sesi: daging kurang (" .. needsText(meat) .. ")"
+            end
+            if #shop == 0 then
+                return true, "Skip sesi: " .. shortMsg
+            end
+            if not autoCfg.autoBuy then
+                return true, "Skip sesi: bahan kurang (" .. needsText(shop) .. ") · Auto Beli OFF"
+            end
+            if not allowBuy then
+                return true, "Skip sesi: bahan masih kurang setelah beli (" .. needsText(shop) .. ")"
+            end
+
+            local okBuy, buyMsg = buyIngredients(shop, token)
+            if token ~= autoToken then return false, "Dihentikan" end
+            if not okBuy then
+                toast("Auto Beli gagal: " .. tostring(buyMsg), T.danger)
+                return true, "Skip sesi: " .. tostring(buyMsg)
+            end
+            toast("Bahan " .. tostring(buyMsg) .. " · masak ulang", T.ok)
+            return cookOnce(token, false)
+        end
+
+        if result and result.ok == false then
+            return true, "Masak ditolak: " .. result.msg
+        end
         return true, string.format("Masak dimulai: %s (sesi %s)", tostring(title or "resep"), fmtDuration(autoCfg.cookWait))
+    end
+
+    cookCycle = function(token)
+        return cookOnce(token, true)
     end
 
     end -- blok siklus
@@ -2971,16 +3265,43 @@ do
     })
 
     addFeature({
-        id = "scanMenus", name = "Scan Menu Aktif", page = "auto", kind = "action", rowOrder = 31,
+        id = "autoBuy", name = "Auto Beli Bahan (Toko NPC)", page = "auto", kind = "toggle", rowOrder = 32,
+        key = nil,
+        get = function() return autoCfg.autoBuy end,
+        run = function()
+            autoCfg.autoBuy = not autoCfg.autoBuy
+            toast(autoCfg.autoBuy and "Auto Beli Bahan: ON (memakai Coins)" or "Auto Beli Bahan: OFF",
+                autoCfg.autoBuy and T.warn or T.muted)
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "setTokoSpot", name = "Set Spot Toko (posisi sekarang)", page = "auto", kind = "action", rowOrder = 33,
+        key = nil,
+        run = function()
+            local root = getAliveRoot()
+            if not root then
+                toast("Karakter tidak ditemukan", T.warn)
+                return
+            end
+            autoSpots.toko = root.CFrame
+            toast("Spot toko disimpan", T.ok)
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "scanMenus", name = "Scan Menu Aktif", page = "auto", kind = "action", rowOrder = 46,
         key = nil,
         run = scanMenus
     })
 
     addFeature({
-        id = "clearSpots", name = "Hapus Semua Spot", page = "auto", kind = "action", rowOrder = 32,
+        id = "clearSpots", name = "Hapus Semua Spot", page = "auto", kind = "action", rowOrder = 47,
         key = nil,
         run = function()
-            autoSpots.grill, autoSpots.cook, autoSpots.fish = nil, nil, nil
+            autoSpots.grill, autoSpots.cook, autoSpots.fish, autoSpots.toko = nil, nil, nil, nil
             toast("Spot dihapus (tidak teleport lagi)", T.muted)
             scheduleSave()
         end
@@ -3628,6 +3949,7 @@ do
             grill = autoSpots.grill and encodeCF(autoSpots.grill) or nil,
             cook = autoSpots.cook and encodeCF(autoSpots.cook) or nil,
             fish = autoSpots.fish and encodeCF(autoSpots.fish) or nil,
+            toko = autoSpots.toko and encodeCF(autoSpots.toko) or nil,
             event = autoSpots.event and encodeCF(autoSpots.event) or nil,
             eventBack = autoSpots.eventBack and encodeCF(autoSpots.eventBack) or nil
         }
@@ -3643,7 +3965,10 @@ do
                 cookWait = autoCfg.cookWait,
                 clickMode = autoCfg.clickMode,
                 bagRefresh = autoCfg.bagRefresh,
-                bagSell = autoCfg.bagSell
+                bagSell = autoCfg.bagSell,
+                autoBuy = autoCfg.autoBuy,
+                buyMinCoins = autoCfg.buyMinCoins,
+                buyMax = autoCfg.buyMax
             },
             event = {
                 activeDur = eventCfg.activeDur,
@@ -3736,11 +4061,12 @@ do
         recSelected = nil
 
         autoSpots.grill, autoSpots.cook, autoSpots.fish = nil, nil, nil
-        autoSpots.event, autoSpots.eventBack = nil, nil
+        autoSpots.event, autoSpots.eventBack, autoSpots.toko = nil, nil, nil
         if type(data.auto) == "table" then
             if allNumbers(data.auto.grill, 6) then autoSpots.grill = decodeCF(data.auto.grill) end
             if allNumbers(data.auto.cook, 6) then autoSpots.cook = decodeCF(data.auto.cook) end
             if allNumbers(data.auto.fish, 6) then autoSpots.fish = decodeCF(data.auto.fish) end
+            if allNumbers(data.auto.toko, 6) then autoSpots.toko = decodeCF(data.auto.toko) end
             if allNumbers(data.auto.event, 6) then autoSpots.event = decodeCF(data.auto.event) end
             if allNumbers(data.auto.eventBack, 6) then autoSpots.eventBack = decodeCF(data.auto.eventBack) end
         end
@@ -3814,6 +4140,11 @@ do
             end
             if type(a.bagRefresh) == "boolean" then autoCfg.bagRefresh = a.bagRefresh end
             if type(a.bagSell) == "boolean" then autoCfg.bagSell = a.bagSell end
+            if type(a.autoBuy) == "boolean" then autoCfg.autoBuy = a.autoBuy end
+            local bmc = tonumber(a.buyMinCoins)
+            if bmc and bmc == bmc then autoCfg.buyMinCoins = math.max(0, math.floor(bmc)) end
+            local bm = tonumber(a.buyMax)
+            if bm and bm == bm then autoCfg.buyMax = math.clamp(math.floor(bm), 5, 5000) end
             local gi = tonumber(a.grillInterval)
             if gi and gi == gi then autoCfg.grillInterval = math.clamp(gi, 5, 3600) end
             local cw = tonumber(a.cookWait)
@@ -4349,10 +4680,11 @@ do
     local spotInfo = noteLabel(page, "", 4, T.muted, 58)
     table.insert(rowUpdaters, {frame = spotInfo, update = function()
         spotInfo.Text = string.format(
-            "Spot: Mancing %s · Grill %s · Cook %s\nSetelah grill/cook, karakter kembali ke Spot Mancing (tanpa itu: ke posisi saat siklus dimulai).",
+            "Spot: Mancing %s · Grill %s · Cook %s · Toko %s\nSetelah grill/cook, karakter kembali ke Spot Mancing (tanpa itu: ke posisi saat siklus dimulai).",
             autoSpots.fish and "ok" or "kosong",
             autoSpots.grill and "ok" or "kosong",
-            autoSpots.cook and "ok" or "kosong"
+            autoSpots.cook and "ok" or "kosong",
+            autoSpots.toko and "ok" or "kosong"
         )
     end})
     spotInfo.Text = "Spot: Mancing kosong · Grill kosong · Cook kosong"
@@ -4406,8 +4738,31 @@ do
             end
         end)
 
-    sectionTitle(page, "TOOLS", 30)
-    noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 40, T.muted, 44)
+    sectionTitle(page, "BELI BAHAN", 30)
+    noteLabel(page, "Saat muncul 'Bahan kurang': daging kurang = sesi masak dilewati; bahan toko (Bahan Roti, Bumbu Dapur, Sayuran, Buah, Susu) dibeli di NPC lalu masak diulang sekali.", 31, T.muted, 44)
+    buildInputRow("Coins Minimum (sisa)", 34, "0",
+        function() return autoCfg.buyMinCoins end,
+        function(text)
+            local v = tonumber((string.gsub(text, "[%.,%s]", "")))
+            if v and v == v then
+                autoCfg.buyMinCoins = math.max(0, math.floor(v))
+            else
+                toast("Angka tidak valid", T.warn)
+            end
+        end)
+    buildInputRow("Maks Beli per Bahan", 35, "500",
+        function() return autoCfg.buyMax end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                autoCfg.buyMax = math.clamp(math.floor(v), 5, 5000)
+            else
+                toast("Angka tidak valid (5 - 5000)", T.warn)
+            end
+        end)
+
+    sectionTitle(page, "TOOLS", 45)
+    noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 48, T.muted, 44)
 
     -- PAGE EVENT (fungsi baris dipinjam dari tab Auto)
     local ev = pages.event
