@@ -2657,20 +2657,45 @@ do
         return (out:gsub("^%.", ""))
     end
 
-    local function closeShop(token)
+    -- tutup Toko Bahan. Selalu jalan sampai selesai (tidak ikut dibatalkan token),
+    -- supaya menu tidak tertinggal walau Auto dimatikan di tengah pembelian.
+    -- return ok, caraTutup / alasanGagal
+    local function closeShop()
+        if not menuOpen(SHOP_UI) then return true, "sudah tertutup" end
         local _, main = getMenu(SHOP_UI)
-        if not main or not guiVisible(main) then return true end
-        local bar = main:FindFirstChild("TitleBar")
-        local closeBtn = bar and bar:FindFirstChild("CloseBtn")
-        for _ = 1, 3 do
-            clickButton(closeBtn, true)
-            if waitUntil(function() return not menuOpen(SHOP_UI) end, 1.5, token) then
-                return true
-            end
-            if token and token ~= autoToken then return false end
+        local bar = main and main:FindFirstChild("TitleBar")
+        local closeBtn = (bar and bar:FindFirstChild("CloseBtn")) or (main and main:FindFirstChild("CloseBtn", true))
+        if not (closeBtn and closeBtn:IsA("GuiButton")) then
+            closeBtn = nil
         end
-        return not menuOpen(SHOP_UI)
+        local closed = function() return not menuOpen(SHOP_UI) end
+
+        if closeBtn then
+            -- 1) klik virtual (mouse) di tombol X
+            for _ = 1, 2 do
+                X.uiClick(closeBtn, true)
+                if waitUntil(closed, 1.2, nil) then return true, "klik virtual" end
+            end
+            -- 2) klik koneksi: jalankan fungsi tombol X langsung (cara yang sama dengan tombol BELI)
+            for _ = 1, 2 do
+                X.uiConnClick(closeBtn)
+                if waitUntil(closed, 1.2, nil) then return true, "klik koneksi (klik virtual tidak mempan)" end
+            end
+        end
+
+        -- 3) cadangan terakhir: sembunyikan menu di sisi klien
+        pcall(function()
+            main.Visible = false
+            local dim = main.Parent and main.Parent:FindFirstChild("DimBackground")
+            if dim and dim:IsA("GuiObject") then dim.Visible = false end
+        end)
+        if closed() then
+            return true, closeBtn and "disembunyikan paksa (tombol X tidak merespons)"
+                or "disembunyikan paksa (tombol X tidak ditemukan)"
+        end
+        return false, closeBtn and "tombol X tidak merespons" or "tombol X tidak ditemukan"
     end
+    X.closeShop = closeShop
 
     -- pindah ke toko: Spot Toko kalau ada, kalau tidak ke samping NPC (jika prompt-nya termuat)
     local function goToShop(token)
@@ -2779,9 +2804,15 @@ do
 
         setAutoStatus("Beli: membuka Toko Bahan...")
         if not openMenu(prompt, SHOP_UI, token) then
+            -- menu bisa saja terbuka terlambat: pastikan tidak tertinggal
+            task.wait(0.5)
+            closeShop()
             return false, "Toko Bahan tidak terbuka"
         end
-        if not autoWait(0.6, token) then return false, "Dihentikan" end
+        if not autoWait(0.6, token) then
+            closeShop()
+            return false, "Dihentikan"
+        end
 
         local _, main = getMenu(SHOP_UI)
         local bar = main and main:FindFirstChild("TabBar")
@@ -2793,16 +2824,30 @@ do
 
         local ok, msg = true, nil
         local done = {}
-        for _, n in ipairs(needs) do
-            local okOne, res = buyOne(main, n.name, n.qty, token)
-            if not okOne then
-                ok, msg = false, res
-                break
+        -- dibungkus pcall: kalau ada error di tengah beli, toko tetap ditutup
+        local okRun, err = pcall(function()
+            for _, n in ipairs(needs) do
+                local okOne, res = buyOne(main, n.name, n.qty, token)
+                if not okOne then
+                    ok, msg = false, res
+                    break
+                end
+                table.insert(done, n.name .. " +" .. tostring(res))
             end
-            table.insert(done, n.name .. " +" .. tostring(res))
+        end)
+        if not okRun then
+            ok, msg = false, "Error saat beli: " .. tostring(err)
         end
 
-        closeShop(token)
+        setAutoStatus("Beli: menutup Toko Bahan...")
+        local okClose, how = closeShop()
+        if okClose then
+            if how ~= "klik virtual" and how ~= "sudah tertutup" then
+                toast("Toko ditutup lewat " .. how, T.warn)
+            end
+        else
+            toast("Toko gagal ditutup: " .. how, T.danger)
+        end
         if backTo and token == autoToken then
             local r = getAliveRoot()
             if r then
@@ -2972,6 +3017,7 @@ do
         -- tutup menu yang mungkin tertinggal, lalu kembali
         closeMenu("GrinderMenuUI", nil)
         closeMenu("RecipeMenuUI", nil)
+        if X.closeShop then X.closeShop() end
         cleanupBag()
         returnToOrigin(origin)
         X.autoCycleBusy = false
@@ -2988,6 +3034,7 @@ do
         task.spawn(function()
             closeMenu("GrinderMenuUI", nil)
             closeMenu("RecipeMenuUI", nil)
+            if X.closeShop then X.closeShop() end
             cleanupBag()
         end)
         updateAllRows()
