@@ -8,6 +8,7 @@
 -- Tab Amethyst : Auto Teleport Event Amethyst Falls (Azure: 30m aktif / 30m istirahat)
 --                + Auto Kalibrasi Perfect Machine Rod (langkah 1-3 manual, 4 bar otomatis)
 -- Tab Christmas: Auto Antar Kado ke Rumah (+ bungkus kado otomatis)
+-- Tab Pet      : Auto Pasang Pet per Lokasi (Gua Event Amethyst / Pulau Natal / lain)
 -- Tab Notif    : Notifikasi Luck Server (in-game + webhook Discord opsional)
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
 -- Tab Settings : pengaturan hotkey terpusat, minimize, teleport, animasi UI, Anti AFK, Auto-Save
@@ -174,6 +175,17 @@ X.giftCfg = {
     colors = {Common = true, Uncommon = true, Rare = true, Epic = true, Legendary = true, Unknown = true, Forgotten = true}
 }
 X.giftBusy = false      -- true selama satu langkah antar/bungkus kado berjalan
+
+-- Auto Pasang Pet per Lokasi (nama pet dipisah koma, maks 2)
+X.petCfg = {
+    enabled = false,
+    presets = {
+        amethyst = "Big Evo Penguin, Evo Azure",
+        natal = "Big Evo Penguin, Big Evo Arctic Fox",
+        other = ""   -- kosong = pet tidak diubah
+    }
+}
+X.petBusy = false
 
 -- Notifikasi Luck Server
 X.luckCfg = {
@@ -721,6 +733,7 @@ pages.auto = newScroll(pageHost)
 pages.amethyst = newScroll(pageHost)
 pages.xmas = newScroll(pageHost)
 pages.notif = newScroll(pageHost)
+pages.pet = newScroll(pageHost)
 pages.pinned = newScroll(pageHost)
 pages.settings = newScroll(pageHost)
 pages.search = newScroll(pageHost)
@@ -5549,6 +5562,440 @@ end)()
 end)()
 
 ---------------------------------------------------------------------
+-- AUTO PASANG PET PER LOKASI
+-- Alur sama seperti manual: pegang tool pet -> popup PET.MenuFrame muncul ->
+-- tekan Equip / Unequip -> tutup popup. Pet terpasang dibaca dari atribut
+-- FollowPetTool / FollowPetTool2 (maks 2). Tidak memanggil RemoteEvent sendiri.
+---------------------------------------------------------------------
+;(function()
+    local petOn = false
+    local petToken = 0
+    local lastApplied = nil       -- kunci lokasi yang presetnya sudah terpasang
+    local LOC_LABEL = {amethyst = "Gua Event Amethyst", natal = "Pulau Natal", other = "Lokasi lain"}
+    local NATAL_ANCHOR = Vector3.new(-8800, 2235, 23250)
+
+    local function setPetStatus(text)
+        if X.petStatusLbl then X.petStatusLbl.Text = text end
+    end
+
+    local function pWait(sec, token)
+        local t0 = os.clock()
+        while os.clock() - t0 < sec do
+            if token and token ~= petToken then return false end
+            task.wait(0.05)
+        end
+        return true
+    end
+
+    local function pUntil(cond, timeout, token)
+        local t0 = os.clock()
+        while os.clock() - t0 < timeout do
+            if token and token ~= petToken then return false end
+            local ok, r = pcall(cond)
+            if ok and r then return true end
+            task.wait(0.05)
+        end
+        return false
+    end
+
+    ---------------------------------------------------------------
+    -- LOKASI
+    ---------------------------------------------------------------
+    local areaParts, areaScanAt = {}, 0
+    local function refreshAreas()
+        if os.clock() - areaScanAt < 30 and #areaParts > 0 then return end
+        areaScanAt = os.clock()
+        areaParts = {}
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("BasePart") and string.sub(d.Name, 1, 5) == "Area " then
+                table.insert(areaParts, d)
+            end
+        end
+    end
+
+    local function zoneNameAt(pos)
+        refreshAreas()
+        local best, bestVol = nil, math.huge
+        for _, p in ipairs(areaParts) do
+            if p.Parent then
+                local rel = p.CFrame:PointToObjectSpace(pos)
+                local s = p.Size
+                if math.abs(rel.X) <= s.X / 2 and math.abs(rel.Z) <= s.Z / 2
+                    and rel.Y >= -s.Y / 2 - 60 and rel.Y <= s.Y / 2 + 250 then
+                    local vol = s.X * s.Z
+                    if vol < bestVol then best, bestVol = string.sub(p.Name, 6), vol end
+                end
+            end
+        end
+        return best
+    end
+
+    local function classify(text)
+        local t = string.lower(text or "")
+        if t:find("amethyst", 1, true) or t:find("azure", 1, true) or t:find("gua", 1, true) or t:find("cave", 1, true) then
+            return "amethyst"
+        end
+        if t:find("natal", 1, true) or t:find("christmas", 1, true) or t:find("xmas", 1, true)
+            or t:find("frost", 1, true) or t:find("salju", 1, true) then
+            return "natal"
+        end
+        return nil
+    end
+
+    -- mengembalikan kunci preset + teks lokasi untuk status
+    local function detectLocation()
+        local root = getAliveRoot()
+        if not root then return nil end
+        local pos = root.Position
+        local ev = autoSpots.event
+        if ev and (pos - ev.Position).Magnitude <= 150 then
+            return "amethyst", "Gua Event (dekat Spot Event)"
+        end
+        local zone = zoneNameAt(pos)
+        local key = zone and classify(zone)
+        if key then return key, "Area " .. zone end
+        if (pos - NATAL_ANCHOR).Magnitude <= 500 then
+            return "natal", "Pulau Natal (jarak)"
+        end
+        return "other", zone and ("Area " .. zone) or "di luar area yang dikenal"
+    end
+    X.petDetectLocation = detectLocation
+
+    ---------------------------------------------------------------
+    -- PET
+    ---------------------------------------------------------------
+    local function parseList(text)
+        local list = {}
+        for part in string.gmatch(text or "", "[^,;/+]+") do
+            local name = part:gsub("^%s+", ""):gsub("%s+$", "")
+            if name ~= "" and #list < 2 then table.insert(list, name) end
+        end
+        return list
+    end
+
+    local function equippedPets()
+        local list = {}
+        for _, a in ipairs({"FollowPetTool", "FollowPetTool2"}) do
+            local v = player:GetAttribute(a)
+            if type(v) == "string" and v ~= "" then table.insert(list, v) end
+        end
+        return list
+    end
+
+    local function isEquipped(name)
+        local low = string.lower(name)
+        for _, v in ipairs(equippedPets()) do
+            if string.lower(v) == low then return true end
+        end
+        return false
+    end
+
+    local function sameSet(a, b)
+        if #a ~= #b then return false end
+        local seen = {}
+        for _, v in ipairs(a) do seen[string.lower(v)] = (seen[string.lower(v)] or 0) + 1 end
+        for _, v in ipairs(b) do
+            local k = string.lower(v)
+            if not seen[k] or seen[k] == 0 then return false end
+            seen[k] -= 1
+        end
+        return true
+    end
+
+    local function ownedPets()
+        local names = {}
+        local bp = player:FindFirstChildOfClass("Backpack")
+        for _, holder in ipairs({bp, player.Character}) do
+            if holder then
+                for _, t in ipairs(holder:GetChildren()) do
+                    if t:IsA("Tool") and t:GetAttribute("IsPet") == true then table.insert(names, t.Name) end
+                end
+            end
+        end
+        table.sort(names)
+        return names
+    end
+    X.petOwnedList = ownedPets
+
+    local function findPetTool(name)
+        local low = string.lower(name)
+        local bp = player:FindFirstChildOfClass("Backpack")
+        for _, holder in ipairs({player.Character, bp}) do
+            if holder then
+                for _, t in ipairs(holder:GetChildren()) do
+                    if t:IsA("Tool") and string.lower(t.Name) == low then return t end
+                end
+            end
+        end
+        return nil
+    end
+
+    local function menuFrame()
+        local pg = player:FindFirstChild("PlayerGui")
+        local sg = pg and pg:FindFirstChild("PET")
+        local mf = sg and sg:FindFirstChild("MenuFrame")
+        if mf and mf:IsA("GuiObject") and mf.Visible and (not sg:IsA("LayerCollector") or sg.Enabled) then
+            return mf
+        end
+        return nil
+    end
+
+    local function menuTitle()
+        local mf = menuFrame()
+        local h = mf and mf:FindFirstChild("Header")
+        local t = h and h:FindFirstChild("Title")
+        return t and t:IsA("TextLabel") and t.Text or nil
+    end
+
+    local function equipButton()
+        local mf = menuFrame()
+        local bc = mf and mf:FindFirstChild("ButtonContainer")
+        local b = bc and bc:FindFirstChild("EquipButton")
+        if b and b:IsA("GuiButton") and b.Visible then return b end
+        return nil
+    end
+
+    local function closeButton()
+        local mf = menuFrame()
+        local h = mf and mf:FindFirstChild("Header")
+        local b = h and h:FindFirstChild("CloseButton")
+        if b and b:IsA("GuiButton") then return b end
+        return nil
+    end
+
+    local CLICK = {
+        function(b) return X.uiClick and X.uiClick(b) end,
+        function(b) return X.fireSignal and X.fireSignal(b, "Activated") end,
+        function(b) return X.fireSignal and X.fireSignal(b, "MouseButton1Click") end,
+        function(b) return X.uiClick and X.uiClick(b, true) end,
+    }
+    local preferred = nil
+
+    local function clickUntil(getBtn, done, token)
+        if done() then return true end
+        local order = {}
+        if preferred then table.insert(order, preferred) end
+        for i = 1, #CLICK do if i ~= preferred then table.insert(order, i) end end
+        for _, i in ipairs(order) do
+            if token ~= petToken then return false end
+            local b = getBtn()
+            if not b then return done() end
+            local ok, fired = pcall(CLICK[i], b)
+            if ok and fired and pUntil(done, 1.5, token) then
+                preferred = i
+                return true
+            end
+        end
+        return done()
+    end
+
+    local function closeMenu(token)
+        if not menuFrame() then return true end
+        if clickUntil(closeButton, function() return menuFrame() == nil end, token) then return true end
+        pcall(function() player.PlayerGui.PET.MenuFrame.Visible = false end)
+        return menuFrame() == nil
+    end
+
+    -- pegang tool pet -> popup -> tekan tombol sampai status sesuai wantOn
+    local function setPet(name, wantOn, token)
+        if isEquipped(name) == wantOn then return true end
+        local hum = getHumanoid()
+        local tool = findPetTool(name)
+        if not hum then return false, "karakter belum siap" end
+        if not tool then return false, "pet '" .. name .. "' tidak ada di tas" end
+        for attempt = 1, 3 do
+            if token ~= petToken then return false, "dihentikan" end
+            closeMenu(token)
+            pcall(function() hum:UnequipTools() end)
+            pWait(0.2, token)
+            pcall(function() hum:EquipTool(tool) end)
+            local shown = pUntil(function()
+                local t = menuTitle()
+                return t ~= nil and string.lower(t) == string.lower(name) and equipButton() ~= nil
+            end, 3, token)
+            if shown then
+                local want = wantOn and "equip" or "unequip"
+                pUntil(function()
+                    local b = equipButton()
+                    return b and b:IsA("TextButton") and string.lower(b.Text) == want
+                end, 1, token)
+                if clickUntil(equipButton, function() return isEquipped(name) == wantOn end, token) then
+                    return true
+                end
+            end
+            pWait(0.4 * attempt, token)
+        end
+        return isEquipped(name) == wantOn, "tombol " .. (wantOn and "Equip" or "Unequip") .. " tidak berhasil untuk " .. name
+    end
+
+    local function applyPreset(key, token)
+        local target = parseList(X.petCfg.presets[key] or "")
+        if #target == 0 then return true, "preset kosong, pet tidak diubah" end
+        for _, n in ipairs(target) do
+            if not findPetTool(n) then return false, "pet '" .. n .. "' tidak ada di tas (cek ejaan)" end
+        end
+        local current = equippedPets()
+        if sameSet(current, target) then return true, "sudah terpasang" end
+
+        X.petBusy = true
+        local hum = getHumanoid()
+        local held = player.Character and player.Character:FindFirstChildOfClass("Tool")
+        if held and held:GetAttribute("IsPet") == true then held = nil end
+
+        local ok, msg = true, nil
+        -- game mengharuskan lepas semua pet dulu baru pasang yang baru
+        for _, n in ipairs(current) do
+            local okU, m = setPet(n, false, token)
+            if not okU then ok, msg = false, m break end
+        end
+        if ok then
+            for _, n in ipairs(target) do
+                local okE, m = setPet(n, true, token)
+                if not okE then ok, msg = false, m break end
+            end
+        end
+        closeMenu(token)
+        pcall(function() if hum then hum:UnequipTools() end end)
+        if held and held.Parent and hum then
+            task.wait(0.15)
+            pcall(function() hum:EquipTool(held) end)
+        end
+        X.petBusy = false
+        if ok then return true, "terpasang: " .. table.concat(target, " + ") end
+        return false, msg or "gagal"
+    end
+
+    local function busyReason()
+        if recording then return "sedang merekam" end
+        if playing then return "replay berjalan" end
+        if X.autoCycleBusy then return "siklus grill/cook" end
+        if X.machineBusy then return "Machine Rod" end
+        if X.giftBusy then return "antar kado" end
+        if X.petBusy then return "pet sedang diganti" end
+        return nil
+    end
+
+    local function petLoop(token)
+        local lastKey, sameCount = nil, 0
+        local failAt = {}
+        while petOn and token == petToken and gui.Parent do
+            local key, where = detectLocation()
+            if key then
+                if key == lastKey then sameCount += 1 else lastKey, sameCount = key, 1 end
+                local eq = equippedPets()
+                local eqText = #eq > 0 and table.concat(eq, " + ") or "tidak ada"
+                if sameCount >= 2 then
+                    local target = parseList(X.petCfg.presets[key] or "")
+                    local busy = busyReason()
+                    if #target == 0 or sameSet(eq, target) then
+                        lastApplied = key
+                        setPetStatus(string.format("Lokasi: %s (%s)\nPet: %s", LOC_LABEL[key], where, eqText))
+                    elseif busy then
+                        setPetStatus(string.format("Lokasi: %s · ditunda (%s)\nPet: %s", LOC_LABEL[key], busy, eqText))
+                    elseif failAt[key] and os.clock() - failAt[key] < 60 then
+                        setPetStatus(string.format("Lokasi: %s · gagal, coba lagi %ds\nPet: %s", LOC_LABEL[key], math.ceil(60 - (os.clock() - failAt[key])), eqText))
+                    else
+                        setPetStatus(string.format("Lokasi: %s · memasang %s...", LOC_LABEL[key], table.concat(target, " + ")))
+                        local okRun, ok, msg = pcall(applyPreset, key, token)
+                        if not okRun then ok, msg = false, tostring(ok) X.petBusy = false end
+                        if token ~= petToken then break end
+                        if ok then
+                            lastApplied = key
+                            failAt[key] = nil
+                            toast("Pet " .. LOC_LABEL[key] .. ": " .. tostring(msg), T.ok)
+                        else
+                            failAt[key] = os.clock()
+                            toast("Pet: " .. tostring(msg), T.warn)
+                        end
+                        local eq2 = equippedPets()
+                        setPetStatus(string.format("Lokasi: %s · %s\nPet: %s", LOC_LABEL[key], tostring(msg), #eq2 > 0 and table.concat(eq2, " + ") or "tidak ada"))
+                    end
+                else
+                    setPetStatus(string.format("Lokasi: %s (%s) · memastikan...\nPet: %s", LOC_LABEL[key], where, eqText))
+                end
+            else
+                setPetStatus("Lokasi: karakter belum siap")
+            end
+            pWait(1.5, token)
+        end
+    end
+
+    local function startPet()
+        petOn = true
+        petToken += 1
+        lastApplied = nil
+        local token = petToken
+        task.spawn(function() petLoop(token) end)
+    end
+
+    addFeature({
+        id = "petAuto", name = "Auto Pasang Pet per Lokasi", page = "pet", kind = "toggle", rowOrder = 2,
+        key = nil,
+        get = function() return petOn end,
+        run = function()
+            if petOn then
+                petOn = false
+                petToken += 1
+                X.petBusy = false
+                setPetStatus("Auto Pet: OFF")
+                toast("Auto Pet: OFF", T.muted)
+            else
+                startPet()
+                toast("Auto Pet: ON", T.ok)
+            end
+            X.petCfg.enabled = petOn
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "petApplyNow", name = "Pasang Pet Lokasi Ini Sekarang", page = "pet", kind = "action", rowOrder = 6,
+        key = nil,
+        run = function()
+            if X.petBusy then toast("Pet sedang diganti", T.warn) return end
+            task.spawn(function()
+                local key, where = detectLocation()
+                if not key then toast("Karakter belum siap", T.warn) return end
+                local wasOn = petOn
+                if not wasOn then petToken += 1 end
+                local token = petToken
+                local okRun, ok, msg = pcall(applyPreset, key, token)
+                if not okRun then ok, msg = false, tostring(ok) X.petBusy = false end
+                toast(LOC_LABEL[key] .. " (" .. where .. "): " .. tostring(msg), ok and T.ok or T.warn)
+                if not petOn then
+                    local eq = equippedPets()
+                    setPetStatus(string.format("Lokasi: %s · %s\nPet: %s", LOC_LABEL[key], tostring(msg), #eq > 0 and table.concat(eq, " + ") or "tidak ada"))
+                end
+            end)
+        end
+    })
+
+    addFeature({
+        id = "petWhere", name = "Cek Lokasi & Daftar Pet", page = "pet", kind = "action", rowOrder = 7,
+        key = nil,
+        run = function()
+            local key, where = detectLocation()
+            local owned = ownedPets()
+            local eq = equippedPets()
+            local text = string.format("Lokasi: %s (%s) · Terpasang: %s",
+                key and LOC_LABEL[key] or "?", tostring(where), #eq > 0 and table.concat(eq, " + ") or "tidak ada")
+            toast(text, T.accent)
+            if X.petListLbl then
+                X.petListLbl.Text = "Pet di tas: " .. (#owned > 0 and table.concat(owned, ", ") or "(tidak ada)")
+            end
+        end
+    })
+
+    task.defer(function()
+        task.wait(2.5)
+        if X.petCfg.enabled and not petOn then
+            startPet()
+            updateAllRows()
+        end
+    end)
+end)()
+
+---------------------------------------------------------------------
 -- AUTO BUKA CRATE BAIT (Inventory -> tab Bait)
 -- Menekan tombol "BUKA CRATE" lalu "SKIP" seperti pemain biasa, berulang.
 -- Tombol dicari dari teksnya (bukan nama objek) supaya tahan perubahan GUI.
@@ -6085,6 +6532,10 @@ end)()
                 maxOpen = X.crateCfg.maxOpen,
                 keep = X.crateCfg.keep
             },
+            pet = {
+                enabled = X.petCfg.enabled,
+                presets = X.petCfg.presets
+            },
             luck = {
                 enabled = X.luckCfg.enabled,
                 threshold = X.luckCfg.threshold,
@@ -6299,6 +6750,15 @@ end)()
             local kp = tonumber(data.crate.keep)
             if kp and kp == kp then X.crateCfg.keep = math.clamp(math.floor(kp), 0, 100000) end
             if type(data.crate.stopOn) == "string" then X.crateCfg.stopOn = data.crate.stopOn end
+        end
+
+        if type(data.pet) == "table" then
+            if type(data.pet.enabled) == "boolean" then X.petCfg.enabled = data.pet.enabled end
+            if type(data.pet.presets) == "table" then
+                for k in pairs(X.petCfg.presets) do
+                    if type(data.pet.presets[k]) == "string" then X.petCfg.presets[k] = data.pet.presets[k] end
+                end
+            end
         end
 
         if type(data.luck) == "table" then
@@ -6726,7 +7186,7 @@ end
 -- isi baris fitur ke tiap halaman
 do
     local holders = {route = pages.route, rec = recRight, settings = pages.settings, auto = pages.auto,
-        amethyst = pages.amethyst, xmas = pages.xmas, notif = pages.notif}
+        amethyst = pages.amethyst, xmas = pages.xmas, notif = pages.notif, pet = pages.pet}
     for _, def in ipairs(features) do
         if holders[def.page] then
             buildFeatureRow(holders[def.page], def, def.rowOrder or def.order)
@@ -7054,6 +7514,28 @@ end
         end, ev)
     noteLabel(ev, "Cek tiap 10 detik. Notifikasi muncul sekali tiap kali luck naik melewati ambang (muncul lagi kalau sempat turun lalu naik). Kalau tulisan 'belum terbaca', buka Pengaturan -> Statistik sekali. Webhook Discord dipakai supaya notif sampai ke HP walau kamu tidak sedang melihat layar; kosongkan kalau tidak perlu.", 106, T.muted, 72)
 
+    ev = pages.pet
+    sectionTitle(ev, "AUTO PASANG PET PER LOKASI", 0)
+    X.petStatusLbl = noteLabel(ev, "Auto Pet: OFF", 1, T.ok, 44)
+    local function petInput(label, key, order)
+        buildInputRow(label, order, "Pet A, Pet B",
+            function() return X.petCfg.presets[key] end,
+            function(text)
+                local list = {}
+                for part in string.gmatch(text, "[^,;/+]+") do
+                    local n = part:gsub("^%s+", ""):gsub("%s+$", "")
+                    if n ~= "" then table.insert(list, n) end
+                end
+                if #list > 2 then toast("Maksimal 2 pet, sisanya diabaikan", T.warn) end
+                X.petCfg.presets[key] = table.concat(list, ", ", 1, math.min(2, #list))
+            end, ev)
+    end
+    petInput("Gua Event Amethyst", "amethyst", 3)
+    petInput("Pulau Natal", "natal", 4)
+    petInput("Lokasi Lain (kosong = biarkan)", "other", 5)
+    X.petListLbl = noteLabel(ev, "Pet di tas: tekan 'Cek Lokasi & Daftar Pet' untuk melihat nama yang benar.", 8, T.muted, 44)
+    noteLabel(ev, "Tulis nama pet persis seperti di tas, pisahkan dengan koma (maks 2). Lokasi dicek tiap 1,5 detik; pet diganti setelah 3 detik di lokasi baru. Caranya sama seperti manual: pegang pet -> popup -> Unequip semua -> Equip pet preset -> tutup popup, lalu alat yang tadi dipegang (rod) dipegang lagi. Ditunda saat grill/cook, Machine Rod, antar kado, rekam, atau replay berjalan. Gua Event dikenali dari Spot Event yang tersimpan di tab Amethyst Falls.", 9, T.muted, 86)
+
     ev = pages.amethyst
     sectionTitle(ev, "MACHINE ROD · KALIBRASI MUTASI", 70)
     X.machineStatusLbl = noteLabel(ev, "Machine Rod: idle", 71, T.ok, 96)
@@ -7237,9 +7719,10 @@ makeTab("rec", "Record", 3)
 makeTab("auto", "Cook & Grill", 4)
 makeTab("amethyst", "Amethyst Falls", 5)
 makeTab("xmas", "Christmas", 6)
-makeTab("notif", "Notifikasi", 7)
-makeTab("pinned", "Pinned", 8)
-makeTab("settings", "Settings", 9)
+makeTab("pet", "Pet", 7)
+makeTab("notif", "Notifikasi", 8)
+makeTab("pinned", "Pinned", 9)
+makeTab("settings", "Settings", 10)
 
 showTab = function(name)
     for id, page in pairs(pages) do
