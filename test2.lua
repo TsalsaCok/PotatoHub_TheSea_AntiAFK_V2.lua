@@ -178,7 +178,8 @@ X.giftBusy = false      -- true selama satu langkah antar/bungkus kado berjalan
 X.crateCfg = {
     maxOpen = 0,   -- 0 = tanpa batas (sampai crate habis)
     keep = 0,      -- berhenti kalau sisa crate <= angka ini
-    delay = 0.3    -- jeda antar buka (detik)
+    delay = 0.3,   -- jeda antar buka (detik)
+    stopOn = "Storm Bait" -- berhenti kalau dapat bait ini (kosong = tidak berhenti)
 }
 
 -- map yang sedang dimainkan (nama diisi async lewat MarketplaceService)
@@ -820,12 +821,15 @@ end
 local renameBtn = halfButton(wpActionRow, "RENAME", 1, T.panel2)
 local favBtn = halfButton(wpActionRow, "FAVORITE", 2, T.panel2)
 
-local deleteBtn = styledButton(wpRight, "DELETE", T.panel, T.danger, 30, 5)
+X.islandBtn = styledButton(wpRight, "+ LOKASI PULAU", T.panel2, T.ok, 30, 5)
+stroke(X.islandBtn, T.ok, 1, 0.55)
+
+local deleteBtn = styledButton(wpRight, "DELETE", T.panel, T.danger, 30, 6)
 stroke(deleteBtn, T.danger, 1, 0.55)
 
 local wpInfo = make("TextLabel", wpRight, {
     Size = UDim2.new(1, 0, 0, 60),
-    LayoutOrder = 6,
+    LayoutOrder = 7,
     BackgroundTransparency = 1,
     Text = "Selected: none",
     TextColor3 = T.muted,
@@ -1211,6 +1215,95 @@ deleteBtn.MouseButton1Click:Connect(function()
     refresh()
     scheduleSave()
 end)
+
+---------------------------------------------------------------------
+-- LOKASI PULAU: tambah waypoint siap pakai per pulau
+--   1. titik tetap dari data dump map Gunung Senadi (Summit, Pulau Natal)
+--   2. dipindai dari dunia: area memancing ("Area ..."), portal, spot event tersimpan
+-- Hanya menambah waypoint lokal; yang namanya sudah ada tidak diduplikat.
+---------------------------------------------------------------------
+do
+    local SENADI_PLACE = 96058414266541
+    -- {nama, posisi berdiri, titik yang dihadap}
+    local PRESETS = {
+        {"[Summit] Area Masak & Toko Bahan", Vector3.new(-6958.0, 2238.1, 22437.0), Vector3.new(-6963.7, 2238.1, 22441.1)},
+        {"[Summit] Meja Bungkus Kado", Vector3.new(-6920.5, 2238.2, 22433.2), Vector3.new(-6915.0, 2238.2, 22433.1)},
+        {"[Summit] Papan Leaderboard", Vector3.new(-6937.0, 2236.0, 22470.0), Vector3.new(-6937.0, 2236.0, 22483.3)},
+        {"[Pulau Natal] Rumah Kado (tengah)", Vector3.new(-8945.0, 2232.0, 23275.0), Vector3.new(-8963.8, 2235.0, 23289.2)},
+        {"[Pulau Natal] Toko Santa", Vector3.new(-8680.0, 2230.0, 23178.0), Vector3.new(-8672.2, 2233.3, 23171.0)},
+        {"[Pulau Natal] Gua Frostfin", Vector3.new(-8622.0, 2235.5, 23158.0), Vector3.new(-8612.0, 2235.5, 23151.2)},
+        {"[Pulau Natal] Portal ke Summit", Vector3.new(-8818.0, 2238.7, 23332.0), Vector3.new(-8810.1, 2238.7, 23342.2)},
+    }
+
+    local function hasName(name)
+        for _, wp in ipairs(waypoints) do
+            if wp.name == name then return true end
+        end
+        return false
+    end
+
+    local function ground(pos)
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = {player.Character}
+        local hit = workspace:Raycast(pos + Vector3.new(0, 30, 0), Vector3.new(0, -200, 0), params)
+        return hit and hit.Position or pos
+    end
+
+    local function add(list, name, pos, look)
+        if hasName(name) then return end
+        local cf
+        if look and (Vector3.new(look.X, 0, look.Z) - Vector3.new(pos.X, 0, pos.Z)).Magnitude > 0.5 then
+            cf = CFrame.lookAt(pos, Vector3.new(look.X, pos.Y, look.Z))
+        else
+            cf = CFrame.new(pos)
+        end
+        table.insert(waypoints, {name = name, cframe = cf, favorite = false, delay = DEFAULT_DELAY})
+        table.insert(list, name)
+    end
+
+    local function scanWorld(list)
+        for _, d in ipairs(workspace:GetDescendants()) do
+            -- area memancing (mis. "Area Pulau Natal", "Area Amethyst Falls")
+            if d:IsA("BasePart") and string.sub(d.Name, 1, 5) == "Area " then
+                local zone = string.sub(d.Name, 6)
+                local top = d.Position + Vector3.new(0, d.Size.Y / 2, 0)
+                add(list, "[" .. zone .. "] Area Memancing", ground(top), nil)
+            -- portal antar pulau: berdiri 8 stud di depannya (tidak masuk portal)
+            elseif d:IsA("Model") and string.find(string.lower(d.Name), "portal", 1, true) then
+                local ok, cf = pcall(function() return d:GetPivot() end)
+                if ok then
+                    local p = cf.Position
+                    local stand = ground(p + cf.LookVector * 8)
+                    add(list, "[Portal] " .. d.Name, stand, p)
+                end
+            end
+        end
+    end
+
+    X.islandBtn.MouseButton1Click:Connect(function()
+        local added = {}
+        if game.PlaceId == SENADI_PLACE then
+            for _, p in ipairs(PRESETS) do add(added, p[1], p[2], p[3]) end
+        end
+        pcall(scanWorld, added)
+        if autoSpots.event then
+            if not hasName("[Gua Event] Spot Event (tersimpan)") then
+                table.insert(waypoints, {name = "[Gua Event] Spot Event (tersimpan)", cframe = autoSpots.event,
+                    favorite = false, delay = DEFAULT_DELAY})
+                table.insert(added, "[Gua Event] Spot Event (tersimpan)")
+            end
+        end
+        if #added == 0 then
+            toast("Tidak ada lokasi baru (semua sudah ada di daftar)", T.muted)
+            return
+        end
+        toast("Ditambah " .. #added .. " lokasi pulau", T.ok)
+        setInfo("Lokasi baru:\n" .. table.concat(added, "\n"))
+        refresh()
+        scheduleSave()
+    end)
+end
 
 ---------------------------------------------------------------------
 -- AUTO ROUTE (WAYPOINT)
@@ -5314,6 +5407,20 @@ do
             function() return not visible(root) end, token, 1.5)
     end
 
+    -- jumlah label bertuliskan nama bait target di luar popup (kartu bait di inventory)
+    local function targetCount(exclude)
+        local target = string.upper(X.crateCfg.stopOn or "")
+        if target == "" then return 0 end
+        local n = 0
+        for _, d in ipairs(playerGui:GetDescendants()) do
+            if d:IsA("TextLabel") and not d:IsDescendantOf(gui) and not (exclude and d:IsDescendantOf(exclude))
+                and visible(d) and string.find(string.upper(d.Text), target, 1, true) then
+                n += 1
+            end
+        end
+        return n
+    end
+
     local function openOne(token)
         local before = crateCount()
         if before == 0 then return false, "Crate habis" end
@@ -5374,10 +5481,22 @@ do
                 setCrateStatus("Crate: buka Inventory -> tab Bait (tombol BUKA CRATE harus terlihat)")
                 cWait(1, token)
             else
+                local targetBefore = targetCount()
                 local ok, info = openOne(token)
                 if not alive(token) then break end
                 if ok then
                     fails = 0
+                    local target = X.crateCfg.stopOn or ""
+                    if target ~= "" then
+                        cWait(0.4, token)
+                        local hitText = info and string.find(string.upper(info), string.upper(target), 1, true)
+                        if hitText or targetCount() > targetBefore then
+                            crateOn = false
+                            setCrateStatus(string.format("Crate: DAPAT %s setelah %d buka! Berhenti.", target, opened))
+                            toast("Dapat " .. target .. "! Auto Buka Crate berhenti", T.ok)
+                            break
+                        end
+                    end
                     local left = crateCount()
                     setCrateStatus(string.format("Crate: dibuka %d · sisa %s%s", opened,
                         left and tostring(left) or "?", info and (" · " .. info) or ""))
@@ -5642,6 +5761,7 @@ do
                 fpsBoost = X.mrCfg.fpsBoost
             },
             crate = {
+                stopOn = X.crateCfg.stopOn,
                 maxOpen = X.crateCfg.maxOpen,
                 keep = X.crateCfg.keep
             },
@@ -5853,6 +5973,7 @@ do
             if mo and mo == mo then X.crateCfg.maxOpen = math.clamp(math.floor(mo), 0, 100000) end
             local kp = tonumber(data.crate.keep)
             if kp and kp == kp then X.crateCfg.keep = math.clamp(math.floor(kp), 0, 100000) end
+            if type(data.crate.stopOn) == "string" then X.crateCfg.stopOn = data.crate.stopOn end
         end
 
         if type(data.gift) == "table" then
@@ -6497,7 +6618,13 @@ do
                 toast("Angka tidak valid", T.warn)
             end
         end)
-    noteLabel(page, "Buka Inventory -> tab Bait dulu, lalu nyalakan. Script menekan BUKA CRATE lalu SKIP berulang sampai crate habis / batas tercapai. Hasil tetap diundi game.", 43, T.muted, 44)
+    buildInputRow("Berhenti Kalau Dapat", 43, "Storm Bait",
+        function() return X.crateCfg.stopOn end,
+        function(text)
+            X.crateCfg.stopOn = string.match(text, "^%s*(.-)%s*$") or ""
+            toast(X.crateCfg.stopOn ~= "" and ("Berhenti kalau dapat: " .. X.crateCfg.stopOn) or "Tidak berhenti di bait tertentu", T.muted)
+        end)
+    noteLabel(page, "Buka Inventory -> tab Bait dulu, lalu nyalakan. Script menekan BUKA CRATE lalu SKIP berulang sampai crate habis / batas tercapai. Hasil tetap diundi game.", 44, T.muted, 44)
 
     sectionTitle(page, "TOOLS", 45)
     noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 48, T.muted, 44)
