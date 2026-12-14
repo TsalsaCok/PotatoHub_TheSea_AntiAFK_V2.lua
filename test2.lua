@@ -3015,13 +3015,17 @@ do
         task.spawn(function()
             local fails = {grill = 0, cook = 0}
 
-            while token == autoToken and (autoGrillOn or autoCookOn) do
+            while token == autoToken and (autoGrillOn or autoCookOn) and gui.Parent do
                 local now = os.clock()
 
                 -- pilih siklus yang paling dulu jatuh tempo
                 local due, dueAt = nil, math.huge
                 for _, kind in ipairs({"grill", "cook"}) do
-                    local on = (kind == "grill") and autoGrillOn or autoCookOn
+                    -- catatan: jangan pakai "(kind == 'grill') and autoGrillOn or autoCookOn";
+                    -- kalau autoGrillOn = false, ekspresi itu jatuh ke autoCookOn sehingga
+                    -- Grill tetap jalan walau sudah OFF selama Cook masih ON.
+                    local on
+                    if kind == "grill" then on = autoGrillOn else on = autoCookOn end
                     if on and autoNext[kind] <= now and autoNext[kind] < dueAt then
                         due, dueAt = kind, autoNext[kind]
                     end
