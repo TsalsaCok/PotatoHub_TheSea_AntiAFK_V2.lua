@@ -5316,7 +5316,6 @@ end)()
     -- label "Luck server" di menu Statistik; nilai = label lain di kartu yang sama.
     -- Bisa ada beberapa label "Luck server" (HUD lain / template tersembunyi), jadi semua
     -- kandidat dikumpulkan lalu dipilih: yang terlihat > teks berawalan "x" > angka terbesar.
-    local cachedValueLbl = nil
 
     local function isShown(obj)
         local o = obj
@@ -5373,22 +5372,40 @@ end)()
     end
     X.luckCollectGui = collectGui
 
-    local function readFromGui()
-        -- label nilai yang terakhir terbukti benar (dibaca saat menu terlihat)
-        if cachedValueLbl and cachedValueLbl.Parent then
-            local v = parseLuck(cachedValueLbl.Text)
-            if v and v >= 1 then return v, "menu Statistik" end
+    local function findPath(root, ...)
+        local o = root
+        for _, n in ipairs({...}) do
+            o = o and o:FindFirstChild(n)
         end
-        local list = collectGui()
-        if #list == 0 then return nil end
-        table.sort(list, function(a, b)
-            if a.shown ~= b.shown then return a.shown end
-            if a.xPrefix ~= b.xPrefix then return a.xPrefix end
-            return a.value > b.value
-        end)
-        local best = list[1]
-        if best.shown then cachedValueLbl = best.valueLbl end
-        return best.value, (best.shown and "menu Statistik" or "menu Statistik (tersembunyi)") .. (#list > 1 and (" · " .. #list .. " kandidat") or "")
+        return o
+    end
+
+    -- sumber pasti (hasil scan): menu Statistik & Luck Generator. Toko item luck diabaikan.
+    local function readFromGui()
+        local pg = player:FindFirstChild("PlayerGui")
+        if not pg then return nil end
+        local statVal = findPath(pg, "UnifiedMenu", "MainFrame", "StatistikPage", "LuckGrid", "ServerBonus", "Value")
+        local statV = statVal and statVal:IsA("GuiObject") and parseLuck(statVal.Text)
+        if statV and isShown(statVal) then return statV, "menu Statistik" end
+
+        local multLbl = findPath(pg, "LuckGeneratorGui", "MainFrame", "StatusFrame", "MultiplierLabel")
+        if multLbl and multLbl:IsA("GuiObject") then
+            local t = string.lower(multLbl.Text or "")
+            local after = t:match("x%s*([%d%.,]+[kmbt]?[a-z]*)")
+            local v = after and parseLuck(after)
+            if v then return v, "Luck Generator" end
+            if not t:find("%d") then return 1, "Luck Generator (tidak aktif)" end
+        end
+
+        if statV then return statV, "menu Statistik (terakhir dibuka)" end
+
+        -- cadangan umum: hanya label yang sedang terlihat, bukan di toko
+        for _, c in ipairs(collectGui()) do
+            if c.shown and not fullPath(c.label):find("Shop", 1, true) then
+                return c.value, "label: " .. c.label.Name
+            end
+        end
+        return nil
     end
 
     local function readLuck()
@@ -5502,6 +5519,12 @@ end)()
                 table.insert(lines, string.format("%d) %s | terlihat=%s | label=%s | nilai=%s",
                     i, tostring(c.text), tostring(c.shown), fullPath(c.label), fullPath(c.valueLbl)))
             end
+            pcall(function()
+                local m = player.PlayerGui.LuckGeneratorGui.MainFrame.StatusFrame.MultiplierLabel
+                table.insert(lines, "MultiplierLabel: " .. tostring(m.Text))
+            end)
+            local okR, rv, rs = pcall(readLuck)
+            table.insert(lines, "Dipakai: " .. (okR and rv and (tostring(rv) .. " dari " .. tostring(rs)) or "tidak terbaca"))
             local out = table.concat(lines, "\n")
             local clip = (type(setclipboard) == "function" and setclipboard) or (type(toclipboard) == "function" and toclipboard)
             if clip then pcall(clip, out) end
