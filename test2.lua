@@ -176,6 +176,16 @@ X.giftCfg = {
 }
 X.giftBusy = false      -- true selama satu langkah antar/bungkus kado berjalan
 
+-- Favorite Ikan (filter berlaku untuk Favorite All / Unfavorite All & saring tampilan)
+X.fishCfg = {
+    name = "",            -- cari nama (sebagian), kosong = semua
+    mut = "Semua",        -- "Semua" | "Bermutasi" | "Tidak Bermutasi"
+    minW = 0,             -- berat minimal kg (0 = bebas)
+    maxW = 0,             -- berat maksimal kg (0 = bebas)
+    filterView = false,   -- sembunyikan kartu yang tidak cocok di tas
+    favTop = false        -- ikan favorit dikelompokkan di atas
+}
+
 -- Auto Pasang Pet per Lokasi (nama pet dipisah koma, maks 2)
 X.petCfg = {
     enabled = false,
@@ -6049,6 +6059,361 @@ end)()
 end)()
 
 ---------------------------------------------------------------------
+-- FAVORITE IKAN (tas -> tab Ikan)
+-- Membaca kartu ikan milik game (FishContent.FishCard.Face: FishName, FishWeight,
+-- FishMutation, RarityPill.FishRarity, FavoriteButton ☆/⭐). Favorite / Unfavorite
+-- dilakukan dengan menekan tombol bintang di kartu, sama seperti manual.
+-- Saring tampilan & "favorit di atas" hanya mengubah tampilan di layarmu.
+---------------------------------------------------------------------
+;(function()
+    local favToken = 0
+    local favRunning = false
+
+    local function setFishStatus(text)
+        if X.fishStatusLbl then X.fishStatusLbl.Text = text end
+    end
+
+    local function fWait(sec, token)
+        local t0 = os.clock()
+        while os.clock() - t0 < sec do
+            if token and token ~= favToken then return false end
+            task.wait(0.05)
+        end
+        return true
+    end
+
+    local function fUntil(cond, timeout, token)
+        local t0 = os.clock()
+        while os.clock() - t0 < timeout do
+            if token and token ~= favToken then return false end
+            local ok, r = pcall(cond)
+            if ok and r then return true end
+            task.wait(0.05)
+        end
+        return false
+    end
+
+    local function shown(o)
+        while o and o ~= game do
+            if o:IsA("GuiObject") and not o.Visible then return false end
+            if o:IsA("LayerCollector") then return o.Enabled end
+            o = o.Parent
+        end
+        return o ~= nil
+    end
+
+    local function invFrame()
+        local pg = player:FindFirstChild("PlayerGui")
+        local g = pg and pg:FindFirstChild("CustomInventoryGui")
+        return g and g:FindFirstChild("MainInventoryFrame"), g
+    end
+
+    local function fishContent()
+        local mf = invFrame()
+        local cf = mf and mf:FindFirstChild("ContentFrame")
+        return cf and cf:FindFirstChild("FishContent")
+    end
+
+    local function fishTabOpen()
+        local fc = fishContent()
+        return fc ~= nil and shown(fc)
+    end
+
+    local function click(btn)
+        if not btn then return false end
+        if X.fireSignal and (X.fireSignal(btn, "Activated") or X.fireSignal(btn, "MouseButton1Click")) then return true end
+        if X.uiClick then return X.uiClick(btn) end
+        return false
+    end
+
+    local function openFishTab(token)
+        if fishTabOpen() then return true end
+        local mf, g = invFrame()
+        if not g then return false end
+        if not (mf and shown(mf)) then
+            local hb = g:FindFirstChild("HotbarFrame")
+            local bag = hb and hb:FindFirstChild("BagButton")
+            if bag then click(bag) end
+            fUntil(function() local m = invFrame() return m and shown(m) end, 2, token)
+        end
+        mf = invFrame()
+        local tabs = mf and mf:FindFirstChild("TabsFrame")
+        local holder = tabs and tabs:FindFirstChild("FishTabButtonHolder")
+        local tb = holder and holder:FindFirstChild("FishTabButton")
+        if tb then click(tb) end
+        return fUntil(fishTabOpen, 2.5, token)
+    end
+
+    -- data satu kartu
+    local function readCard(card)
+        local face = card:FindFirstChild("Face")
+        if not face then return nil end
+        local nameL = face:FindFirstChild("FishName")
+        local wL = face:FindFirstChild("FishWeight")
+        local mL = face:FindFirstChild("FishMutation")
+        local fav = face:FindFirstChild("FavoriteButton")
+        local rp = face:FindFirstChild("RarityPill")
+        local rL = rp and rp:FindFirstChild("FishRarity")
+        if not (nameL and fav) then return nil end
+        local wText = (wL and wL.Text or ""):gsub(",", "")
+        local num = tonumber(wText:match("([%d%.]+)")) or 0
+        local low = string.lower(wText)
+        if low:find("ton", 1, true) or low:match("[%d%.]+%s*t$") then num = num * 1000 end
+        local mut = nil
+        if mL and mL:IsA("TextLabel") and mL.Visible then
+            local t = mL.Text:gsub("^%s+", ""):gsub("%s+$", "")
+            local tl = string.lower(t)
+            if t ~= "" and tl ~= "none" and tl ~= "-" and tl ~= "normal" then mut = t end
+        end
+        local favText = fav:IsA("TextButton") and fav.Text or ""
+        return {
+            card = card, face = face, favBtn = fav,
+            name = nameL.Text, weight = num, mutation = mut,
+            rarity = rL and rL.Text or "",
+            fav = favText:find("⭐", 1, true) ~= nil or favText:find("★", 1, true) ~= nil,
+            key = nameL.Text .. "|" .. (wL and wL.Text or "") .. "|" .. tostring(mut)
+        }
+    end
+
+    local function isFav(info)
+        local t = info.favBtn:IsA("TextButton") and info.favBtn.Text or ""
+        return t:find("⭐", 1, true) ~= nil or t:find("★", 1, true) ~= nil
+    end
+
+    local function matches(info)
+        local c = X.fishCfg
+        local q = string.lower(((c.name or ""):gsub("^%s+", ""):gsub("%s+$", "")))
+        if q ~= "" and not string.find(string.lower(info.name), q, 1, true) then return false end
+        if c.mut == "Bermutasi" and not info.mutation then return false end
+        if c.mut == "Tidak Bermutasi" and info.mutation then return false end
+        if (c.minW or 0) > 0 and info.weight < c.minW then return false end
+        if (c.maxW or 0) > 0 and info.weight > c.maxW then return false end
+        return true
+    end
+    X.fishMatches = matches
+
+    local function cards()
+        local fc = fishContent()
+        local list = {}
+        if not fc then return list end
+        for _, c in ipairs(fc:GetChildren()) do
+            if c:IsA("GuiObject") and c.Name == "FishCard" then table.insert(list, c) end
+        end
+        return list
+    end
+
+    ---------------------------------------------------------------
+    -- tampilan: saring kartu + favorit di atas (lokal saja)
+    ---------------------------------------------------------------
+    local function restoreView()
+        for _, c in ipairs(cards()) do
+            if c:GetAttribute("ArchHidden") then
+                c:SetAttribute("ArchHidden", nil)
+                c.Visible = true
+            end
+            local orig = c:GetAttribute("ArchOrigOrder")
+            if orig ~= nil then
+                c.LayoutOrder = orig
+                c:SetAttribute("ArchOrigOrder", nil)
+                c:SetAttribute("ArchSetOrder", nil)
+            end
+        end
+    end
+
+    local function applyView()
+        local c = X.fishCfg
+        for _, card in ipairs(cards()) do
+            local info = readCard(card)
+            if info then
+                -- saring
+                if c.filterView then
+                    local ok = matches(info)
+                    if not ok and card.Visible then
+                        card:SetAttribute("ArchHidden", true)
+                        card.Visible = false
+                    elseif ok and card:GetAttribute("ArchHidden") then
+                        card:SetAttribute("ArchHidden", nil)
+                        card.Visible = true
+                    end
+                elseif card:GetAttribute("ArchHidden") then
+                    card:SetAttribute("ArchHidden", nil)
+                    card.Visible = true
+                end
+                -- favorit di atas
+                if c.favTop then
+                    local setO = card:GetAttribute("ArchSetOrder")
+                    if setO == nil or card.LayoutOrder ~= setO then
+                        card:SetAttribute("ArchOrigOrder", card.LayoutOrder)
+                    end
+                    local orig = card:GetAttribute("ArchOrigOrder") or 0
+                    local want = info.fav and (orig - 10000000) or orig
+                    if card.LayoutOrder ~= want then card.LayoutOrder = want end
+                    card:SetAttribute("ArchSetOrder", want)
+                elseif card:GetAttribute("ArchOrigOrder") ~= nil then
+                    card.LayoutOrder = card:GetAttribute("ArchOrigOrder")
+                    card:SetAttribute("ArchOrigOrder", nil)
+                    card:SetAttribute("ArchSetOrder", nil)
+                end
+            end
+        end
+    end
+    X.fishRestoreView = restoreView
+
+    -- jalan terus di latar: hanya bekerja saat tab Ikan terbuka & salah satu opsi tampilan aktif
+    task.spawn(function()
+        local wasActive = false
+        while gui.Parent do
+            local active = X.fishCfg.filterView or X.fishCfg.favTop
+            if active and fishTabOpen() then
+                pcall(applyView)
+                wasActive = true
+            elseif wasActive and not active then
+                pcall(restoreView)
+                wasActive = false
+            end
+            task.wait(0.4)
+        end
+    end)
+
+    ---------------------------------------------------------------
+    -- FAVORITE ALL / UNFAVORITE ALL (hanya ikan yang lolos filter)
+    ---------------------------------------------------------------
+    local function setFavAll(wantFav, token)
+        if not openFishTab(token) then return false, "tab Ikan di tas tidak bisa dibuka" end
+        local fc = fishContent()
+        local changed, failed, matched = 0, 0, 0
+        local seen = {}
+        local stuck = 0
+        if fc:IsA("ScrollingFrame") then fc.CanvasPosition = Vector2.new(0, 0) end
+        fWait(0.3, token)
+        while token == favToken do
+            local progressed = false
+            for _, card in ipairs(cards()) do
+                if token ~= favToken then break end
+                if shown(card) or card:GetAttribute("ArchHidden") then
+                    local info = readCard(card)
+                    if info and matches(info) then
+                        local sig = info.key .. "#" .. tostring(card)
+                        if not seen[sig] then
+                            seen[sig] = true
+                            matched += 1
+                            progressed = true
+                            if isFav(info) ~= wantFav then
+                                local okC = false
+                                for _ = 1, 3 do
+                                    click(info.favBtn)
+                                    if fUntil(function() return isFav(info) == wantFav end, 1.5, token) then
+                                        okC = true
+                                        break
+                                    end
+                                end
+                                if okC then changed += 1 else failed += 1 end
+                                setFishStatus(string.format("Ikan: %s %d · cocok %d · gagal %d",
+                                    wantFav and "favorite" or "unfavorite", changed, matched, failed))
+                                fWait(0.12, token)
+                            end
+                        end
+                    end
+                end
+            end
+            -- gulir ke bawah supaya kartu berikutnya dimuat
+            if fc:IsA("ScrollingFrame") then
+                local maxY = math.max(0, fc.AbsoluteCanvasSize.Y - fc.AbsoluteWindowSize.Y)
+                local y = fc.CanvasPosition.Y
+                if y >= maxY - 2 then
+                    if progressed then stuck = 0 else stuck += 1 end
+                    if stuck >= 2 then break end
+                else
+                    fc.CanvasPosition = Vector2.new(0, math.min(maxY, y + math.max(100, fc.AbsoluteWindowSize.Y * 0.8)))
+                end
+                fWait(0.35, token)
+            else
+                break
+            end
+        end
+        if token ~= favToken then return false, "dihentikan" end
+        return true, string.format("%s %d ikan (cocok filter %d%s)", wantFav and "Difavoritkan" or "Favorit dilepas",
+            changed, matched, failed > 0 and (", gagal " .. failed) or "")
+    end
+
+    local function runFav(wantFav)
+        if favRunning then
+            favToken += 1
+            favRunning = false
+            setFishStatus("Ikan: dihentikan")
+            toast("Favorite ikan dihentikan", T.muted)
+            return
+        end
+        favRunning = true
+        favToken += 1
+        local token = favToken
+        task.spawn(function()
+            local okRun, ok, msg = pcall(setFavAll, wantFav, token)
+            if not okRun then ok, msg = false, tostring(ok) end
+            if token == favToken then
+                favRunning = false
+                setFishStatus("Ikan: " .. tostring(msg))
+                toast(tostring(msg), ok and T.ok or T.warn)
+            end
+        end)
+    end
+
+    addFeature({
+        id = "fishFavAll", name = "Favorite All (ikan terfilter)", page = "auto", kind = "action", rowOrder = 208,
+        key = nil,
+        run = function() runFav(true) end
+    })
+    addFeature({
+        id = "fishUnfavAll", name = "Unfavorite All (ikan terfilter)", page = "auto", kind = "action", rowOrder = 209,
+        key = nil,
+        run = function() runFav(false) end
+    })
+    addFeature({
+        id = "fishFilterView", name = "Saring Tampilan Tas Sesuai Filter", page = "auto", kind = "toggle", rowOrder = 206,
+        key = nil,
+        get = function() return X.fishCfg.filterView end,
+        run = function()
+            X.fishCfg.filterView = not X.fishCfg.filterView
+            scheduleSave()
+        end
+    })
+    addFeature({
+        id = "fishFavTop", name = "Ikan Favorit Dipisah di Atas", page = "auto", kind = "toggle", rowOrder = 207,
+        key = nil,
+        get = function() return X.fishCfg.favTop end,
+        run = function()
+            X.fishCfg.favTop = not X.fishCfg.favTop
+            scheduleSave()
+        end
+    })
+    addFeature({
+        id = "fishCount", name = "Hitung Ikan Terfilter", page = "auto", kind = "action", rowOrder = 210,
+        key = nil,
+        run = function()
+            task.spawn(function()
+                favToken += 1
+                local token = favToken
+                if not openFishTab(token) then toast("Tab Ikan tidak bisa dibuka", T.warn) return end
+                fWait(0.4, token)
+                local m, f = 0, 0
+                for _, card in ipairs(cards()) do
+                    if shown(card) or card:GetAttribute("ArchHidden") then
+                        local info = readCard(card)
+                        if info and matches(info) then
+                            m += 1
+                            if info.fav then f += 1 end
+                        end
+                    end
+                end
+                local msg = string.format("Terlihat di tas: %d ikan cocok filter, %d sudah favorit", m, f)
+                setFishStatus("Ikan: " .. msg)
+                toast(msg, T.accent)
+            end)
+        end
+    })
+end)()
+
+---------------------------------------------------------------------
 -- AUTO BUKA CRATE BAIT (Inventory -> tab Bait)
 -- Menekan tombol "BUKA CRATE" lalu "SKIP" seperti pemain biasa, berulang.
 -- Tombol dicari dari teksnya (bukan nama objek) supaya tahan perubahan GUI.
@@ -6585,6 +6950,11 @@ end)()
                 maxOpen = X.crateCfg.maxOpen,
                 keep = X.crateCfg.keep
             },
+            fish = {
+                name = X.fishCfg.name, mut = X.fishCfg.mut,
+                minW = X.fishCfg.minW, maxW = X.fishCfg.maxW,
+                filterView = X.fishCfg.filterView, favTop = X.fishCfg.favTop
+            },
             pet = {
                 enabled = X.petCfg.enabled,
                 autoRod = X.petCfg.autoRod,
@@ -6804,6 +7174,17 @@ end)()
             local kp = tonumber(data.crate.keep)
             if kp and kp == kp then X.crateCfg.keep = math.clamp(math.floor(kp), 0, 100000) end
             if type(data.crate.stopOn) == "string" then X.crateCfg.stopOn = data.crate.stopOn end
+        end
+
+        if type(data.fish) == "table" then
+            local fcfg = data.fish
+            if type(fcfg.name) == "string" then X.fishCfg.name = fcfg.name end
+            if fcfg.mut == "Semua" or fcfg.mut == "Bermutasi" or fcfg.mut == "Tidak Bermutasi" then X.fishCfg.mut = fcfg.mut end
+            local a, b = tonumber(fcfg.minW), tonumber(fcfg.maxW)
+            if a and a == a and a >= 0 then X.fishCfg.minW = a end
+            if b and b == b and b >= 0 then X.fishCfg.maxW = b end
+            if type(fcfg.filterView) == "boolean" then X.fishCfg.filterView = fcfg.filterView end
+            if type(fcfg.favTop) == "boolean" then X.fishCfg.favTop = fcfg.favTop end
         end
 
         if type(data.pet) == "table" then
@@ -7474,6 +7855,26 @@ end
             toast(X.crateCfg.stopOn ~= "" and ("Berhenti kalau dapat: " .. X.crateCfg.stopOn) or "Tidak berhenti di bait tertentu", T.muted)
         end)
     noteLabel(page, "Buka Inventory -> tab Bait dulu, lalu nyalakan. Script menekan BUKA CRATE lalu SKIP berulang sampai crate habis / batas tercapai. Hasil tetap diundi game.", 44, T.muted, 44)
+
+    sectionTitle(page, "FAVORITE IKAN", 200)
+    X.fishStatusLbl = noteLabel(page, "Ikan: siap", 201, T.ok, 20)
+    buildInputRow("Cari Nama Ikan", 202, "Azure Serpent",
+        function() return X.fishCfg.name end,
+        function(text) X.fishCfg.name = (text:gsub("^%s+", ""):gsub("%s+$", "")) end)
+    buildCycleRow("Mutasi", 203, {"Semua", "Bermutasi", "Tidak Bermutasi"},
+        function() return X.fishCfg.mut end,
+        function(v) X.fishCfg.mut = v end)
+    local function kgSetter(field)
+        return function(text)
+            local t = (text:gsub("[%s,]", ""):gsub("kg$", ""))
+            if t == "" then X.fishCfg[field] = 0 return end
+            local v = tonumber(t)
+            if v and v == v and v >= 0 then X.fishCfg[field] = v else toast("Berat tidak valid (contoh: 1000)", T.warn) end
+        end
+    end
+    buildInputRow("Berat Min (kg, 0 = bebas)", 204, "0", function() return X.fishCfg.minW end, kgSetter("minW"))
+    buildInputRow("Berat Max (kg, 0 = bebas)", 205, "0", function() return X.fishCfg.maxW end, kgSetter("maxW"))
+    noteLabel(page, "Contoh: nama 'Azure' + Bermutasi -> Favorite All hanya memfavoritkan Azure yang bermutasi. Tas dibuka otomatis ke tab Ikan, lalu tombol bintang tiap kartu ditekan sambil menggulir ke bawah. Tekan lagi untuk berhenti. Saring Tampilan & Favorit di Atas hanya mengubah tampilan di layarmu. Filter rarity/sort bawaan game tetap bisa dipakai bersamaan.", 211, T.muted, 72)
 
     sectionTitle(page, "TOOLS", 45)
     noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 48, T.muted, 44)
