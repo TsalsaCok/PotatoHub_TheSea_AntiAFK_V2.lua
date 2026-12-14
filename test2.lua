@@ -5313,29 +5313,82 @@ end)()
         return nil
     end
 
-    -- label "Luck server" di menu Statistik; nilai = label lain di kartu yang sama
-    local function readFromGui()
+    -- label "Luck server" di menu Statistik; nilai = label lain di kartu yang sama.
+    -- Bisa ada beberapa label "Luck server" (HUD lain / template tersembunyi), jadi semua
+    -- kandidat dikumpulkan lalu dipilih: yang terlihat > teks berawalan "x" > angka terbesar.
+    local cachedValueLbl = nil
+
+    local function isShown(obj)
+        local o = obj
+        while o and o ~= game do
+            if o:IsA("GuiObject") and not o.Visible then return false end
+            if o:IsA("LayerCollector") then return o.Enabled end
+            o = o.Parent
+        end
+        return true
+    end
+
+    local function fullPath(o)
+        local ok, n = pcall(function() return o:GetFullName() end)
+        return ok and n or tostring(o)
+    end
+
+    local function collectGui()
+        local list = {}
         local pg = player:FindFirstChild("PlayerGui")
-        if not pg then return nil end
+        if not pg then return list end
         for _, d in ipairs(pg:GetDescendants()) do
             if d:IsA("TextLabel") and not d:IsDescendantOf(gui) then
                 local txt = string.lower(d.Text or "")
                 if txt:find("luck server", 1, true) or txt:find("server luck", 1, true) then
                     local card = d.Parent
+                    local found = nil
+                    local function better(a, b)
+                        if not b then return true end
+                        if a.shown ~= b.shown then return a.shown end
+                        if a.xPrefix ~= b.xPrefix then return a.xPrefix end
+                        return a.value > b.value
+                    end
                     for _ = 1, 2 do
-                        if not card then break end
+                        if not card or found then break end
                         for _, c in ipairs(card:GetDescendants()) do
                             if c ~= d and (c:IsA("TextLabel") or c:IsA("TextBox")) then
-                                local v = parseLuck(c.Text)
-                                if v and v >= 1 then return v, "menu Statistik" end
+                                local t = c.Text or ""
+                                local v = parseLuck(t)
+                                if v and v >= 1 then
+                                    local cand = {label = d, valueLbl = c, value = v, text = t,
+                                        shown = isShown(c),
+                                        xPrefix = string.match(string.lower(t), "^%s*x%s*%d") ~= nil}
+                                    if better(cand, found) then found = cand end
+                                end
                             end
                         end
                         card = card.Parent
                     end
+                    if found then table.insert(list, found) end
                 end
             end
         end
-        return nil
+        return list
+    end
+    X.luckCollectGui = collectGui
+
+    local function readFromGui()
+        -- label nilai yang terakhir terbukti benar (dibaca saat menu terlihat)
+        if cachedValueLbl and cachedValueLbl.Parent then
+            local v = parseLuck(cachedValueLbl.Text)
+            if v and v >= 1 then return v, "menu Statistik" end
+        end
+        local list = collectGui()
+        if #list == 0 then return nil end
+        table.sort(list, function(a, b)
+            if a.shown ~= b.shown then return a.shown end
+            if a.xPrefix ~= b.xPrefix then return a.xPrefix end
+            return a.value > b.value
+        end)
+        local best = list[1]
+        if best.shown then cachedValueLbl = best.valueLbl end
+        return best.value, (best.shown and "menu Statistik" or "menu Statistik (tersembunyi)") .. (#list > 1 and (" · " .. #list .. " kandidat") or "")
     end
 
     local function readLuck()
@@ -5433,6 +5486,26 @@ end)()
                 toast("Notifikasi Luck Server: OFF", T.muted)
             end
             scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "luckScan", name = "Scan Sumber Luck (salin hasil)", page = "event", kind = "action", rowOrder = 107,
+        key = nil,
+        run = function()
+            local lines = {"ArchHub scan luck server"}
+            local okA, v, src = pcall(readFromAttributes)
+            table.insert(lines, "Atribut: " .. (okA and v and (tostring(v) .. " @ " .. tostring(src)) or "tidak ada"))
+            local okG, list = pcall(collectGui)
+            list = okG and list or {}
+            for i, c in ipairs(list) do
+                table.insert(lines, string.format("%d) %s | terlihat=%s | label=%s | nilai=%s",
+                    i, tostring(c.text), tostring(c.shown), fullPath(c.label), fullPath(c.valueLbl)))
+            end
+            local out = table.concat(lines, "\n")
+            local clip = (type(setclipboard) == "function" and setclipboard) or (type(toclipboard) == "function" and toclipboard)
+            if clip then pcall(clip, out) end
+            toast(string.format("%d kandidat label luck%s", #list, clip and " · hasil disalin" or ""), T.accent)
         end
     })
 
