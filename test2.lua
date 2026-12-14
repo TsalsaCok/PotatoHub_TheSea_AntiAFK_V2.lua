@@ -174,6 +174,14 @@ X.giftCfg = {
 }
 X.giftBusy = false      -- true selama satu langkah antar/bungkus kado berjalan
 
+-- Notifikasi Luck Server
+X.luckCfg = {
+    enabled = false,
+    threshold = 10000000, -- notif kalau luck server >= angka ini
+    interval = 10,        -- detik antar cek
+    webhook = ""          -- URL webhook Discord (opsional, untuk notif ke HP)
+}
+
 -- Auto Buka Crate Bait
 X.crateCfg = {
     maxOpen = 0,   -- 0 = tanpa batas (sampai crate habis)
@@ -1909,7 +1917,7 @@ minBtn.MouseButton1Click:Connect(toggleMinimize)
 
 -- Ikon dapat di-drag dengan mouse maupun touch. Batas drag mengikuti tepi fisik layar,
 -- bukan area aman ScreenGui, sehingga bagian atas dan bawah tidak menyisakan celah.
-do
+;(function()
     local iconDragging = false
     local iconMoved = false
     local iconDragStart
@@ -1991,7 +1999,7 @@ do
             applyMode("normal")
         end
     end)
-end
+end)()
 
 -- maximize: toggle antara maximize dan normal (kalau sedang minimize -> normal)
 maxBtn.MouseButton1Click:Connect(function()
@@ -2124,7 +2132,7 @@ addFeature({
 -- Anti AFK
 -- Roblox mengeluarkan player yang idle ~20 menit. player.Idled terpicu sekitar
 -- 2 menit idle; kita balas dengan input virtual agar timer idle direset.
-do
+;(function()
     local VirtualUser = game:GetService("VirtualUser")
     local ANTI_AFK_INTERVAL = 300 -- detik; pulse cadangan tiap 5 menit
 
@@ -2163,7 +2171,7 @@ do
             scheduleSave()
         end
     })
-end
+end)()
 
 addFeature({
     id = "copyMapInfo", name = "Salin Info Map", page = "settings", kind = "action", rowOrder = 92,
@@ -2186,7 +2194,7 @@ addFeature({
 -- tombol GUI lewat getconnections (cadangan: klik virtual di tengah tombol).
 -- Semua berjalan di sisi client; tidak ada RemoteEvent yang dipanggil langsung.
 ---------------------------------------------------------------------
-do
+;(function()
     local GuiService = game:GetService("GuiService")
     local VirtualInputManager = nil
     pcall(function()
@@ -3491,7 +3499,7 @@ do
             scheduleSave()
         end
     })
-end
+end)()
 
 ---------------------------------------------------------------------
 -- AUTO TELEPORT EVENT AMETHYST FALLS (Event Azure Serpent)
@@ -3503,7 +3511,7 @@ end
 -- Event selesai -> teleport ke Spot Kembali (tanpa itu: posisi sebelum teleport).
 -- Hanya membaca GUI + memindahkan karakter sendiri; tidak memanggil RemoteEvent.
 ---------------------------------------------------------------------
-do
+;(function()
     local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
     local SCAN_INTERVAL = 30     -- detik; cari ulang label timer kalau belum ada
@@ -3951,7 +3959,7 @@ do
             scheduleSave()
         end
     })
-end
+end)()
 
 ---------------------------------------------------------------------
 -- AUTO KALIBRASI PERFECT (Machine Rod · Amethyst Falls)
@@ -3962,7 +3970,7 @@ end
 -- frame lalu menekan STOP pada frame yang paling dekat dengan penuh.
 -- Hanya membaca GUI + menekan tombol STOP; tidak memanggil RemoteEvent sendiri.
 ---------------------------------------------------------------------
-do
+;(function()
     local MR_UI = "MechineRodGui"
     local BAR_ORDER = {"BarATAS", "BarKANAN", "BarBAWAH", "BarKIRI"}
     local VirtualInputManager = nil
@@ -4395,7 +4403,7 @@ do
             scheduleSave()
         end
     })
-end
+end)()
 
 ---------------------------------------------------------------------
 -- AUTO ANTAR KADO NATAL (event XmasGift · Pulau Natal)
@@ -4407,7 +4415,7 @@ end
 --   -> tekan E (DeliverPrompt) di pintu. Permintaan rumah langsung berganti.
 -- Semua lewat prompt + tombol GUI game (tidak memanggil RemoteEvent sendiri).
 ---------------------------------------------------------------------
-do
+;(function()
     local GIFT_ORDER = {"Common", "Uncommon", "Rare", "Epic", "Legendary", "Unknown", "Forgotten"}
     local GIFT_COLOR = {
         Common = "PUTIH", Uncommon = "HIJAU", Rare = "BIRU", Epic = "UNGU",
@@ -5226,7 +5234,229 @@ do
             end)
         end
     })
-end
+end)()
+
+---------------------------------------------------------------------
+-- NOTIFIKASI LUCK SERVER
+-- Membaca angka "Luck server" (atribut game atau label di menu Statistik)
+-- dan memberi notifikasi saat mencapai ambang (default x10.000.000).
+-- Hanya membaca; tidak mengubah luck. Webhook Discord opsional (ke HP).
+---------------------------------------------------------------------
+;(function()
+    local luckOn = false
+    local luckToken = 0
+    local lastValue, lastSource = nil, nil
+    local notified = false
+
+    local function setLuckStatus(text)
+        if X.luckStatusLbl then X.luckStatusLbl.Text = text end
+    end
+
+    local function fmtNum(n)
+        local s = tostring(math.floor(n))
+        local out = s:reverse():gsub("(%d%d%d)", "%1."):reverse()
+        return (out:gsub("^%.", ""))
+    end
+
+    -- "x10,000,000" / "10.000.000x" / "x10M" / "10jt" -> 10000000
+    local function parseLuck(text)
+        if type(text) ~= "string" then return nil end
+        local t = string.lower(text):gsub("<[^>]->", ""):gsub("%s", "")
+        local num, suf = t:match("([%d%.,]+)([kmbt]?[a-z]*)")
+        if not num then return nil end
+        local digits = num:gsub("[%.,]", "")
+        local v
+        if suf == "" or suf == "x" then
+            v = tonumber(digits)
+        else
+            local dec = tonumber((num:gsub(",", "."))) or tonumber(digits)
+            local mult = ({k = 1e3, rb = 1e3, m = 1e6, jt = 1e6, b = 1e9, t = 1e12})[suf]
+                or ({k = 1e3, m = 1e6, b = 1e9, t = 1e12})[suf:sub(1, 1)]
+            v = dec and mult and dec * mult or tonumber(digits)
+        end
+        return v
+    end
+
+    local function readAttr(inst)
+        if not inst then return nil end
+        local ok, attrs = pcall(function() return inst:GetAttributes() end)
+        if not ok or type(attrs) ~= "table" then return nil end
+        for name, val in pairs(attrs) do
+            local n = string.lower(name)
+            if string.find(n, "luck", 1, true) and (string.find(n, "server", 1, true) or string.find(n, "global", 1, true)) then
+                local v = type(val) == "number" and val or parseLuck(tostring(val))
+                if v then return v, inst.Name .. "@" .. name end
+            end
+        end
+        return nil
+    end
+
+    local function readFromAttributes()
+        local RS = game:GetService("ReplicatedStorage")
+        for _, inst in ipairs({workspace, RS, player, game:GetService("Lighting")}) do
+            local v, src = readAttr(inst)
+            if v then return v, src end
+        end
+        for _, inst in ipairs(RS:GetChildren()) do
+            if inst:IsA("Folder") or inst:IsA("Configuration") then
+                local v, src = readAttr(inst)
+                if v then return v, src end
+            end
+            if inst:IsA("ValueBase") then
+                local n = string.lower(inst.Name)
+                if string.find(n, "luck", 1, true) and string.find(n, "server", 1, true) then
+                    local v = tonumber(inst.Value) or parseLuck(tostring(inst.Value))
+                    if v then return v, inst.Name end
+                end
+            end
+        end
+        return nil
+    end
+
+    -- label "Luck server" di menu Statistik; nilai = label lain di kartu yang sama
+    local function readFromGui()
+        local pg = player:FindFirstChild("PlayerGui")
+        if not pg then return nil end
+        for _, d in ipairs(pg:GetDescendants()) do
+            if d:IsA("TextLabel") and not d:IsDescendantOf(gui) then
+                local txt = string.lower(d.Text or "")
+                if txt:find("luck server", 1, true) or txt:find("server luck", 1, true) then
+                    local card = d.Parent
+                    for _ = 1, 2 do
+                        if not card then break end
+                        for _, c in ipairs(card:GetDescendants()) do
+                            if c ~= d and (c:IsA("TextLabel") or c:IsA("TextBox")) then
+                                local v = parseLuck(c.Text)
+                                if v and v >= 1 then return v, "menu Statistik" end
+                            end
+                        end
+                        card = card.Parent
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
+    local function readLuck()
+        local ok, v, src = pcall(readFromAttributes)
+        if ok and v then return v, src end
+        ok, v, src = pcall(readFromGui)
+        if ok and v then return v, src end
+        return nil
+    end
+
+    local function httpRequest(opts)
+        local fn = (syn and syn.request) or (http and http.request) or http_request or request or (fluxus and fluxus.request)
+        if type(fn) ~= "function" then return false, "executor tidak punya fungsi request" end
+        local ok, res = pcall(fn, opts)
+        if not ok then return false, tostring(res) end
+        local code = type(res) == "table" and (res.StatusCode or res.Status) or 0
+        return (tonumber(code) or 0) < 300, "HTTP " .. tostring(code)
+    end
+
+    local function sendNotif(title, text)
+        pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification", {
+                Title = title, Text = text, Duration = 15
+            })
+        end)
+        pcall(function()
+            local s = Instance.new("Sound")
+            s.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+            s.Volume = 1
+            s.Parent = gui
+            s:Play()
+            task.delay(3, function() pcall(function() s:Destroy() end) end)
+        end)
+        toast(title .. " · " .. text, T.ok)
+        local url = X.luckCfg.webhook or ""
+        if url ~= "" then
+            task.spawn(function()
+                local body = HttpService:JSONEncode({
+                    content = string.format("**%s**\n%s\nServer JobId: `%s`", title, text, tostring(game.JobId))
+                })
+                local ok, msg = httpRequest({
+                    Url = url, Method = "POST",
+                    Headers = {["Content-Type"] = "application/json"},
+                    Body = body
+                })
+                if not ok then toast("Webhook gagal: " .. tostring(msg), T.warn) end
+            end)
+        end
+    end
+    X.luckSendNotif = sendNotif
+
+    local function luckLoop(token)
+        local misses = 0
+        while luckOn and token == luckToken and gui.Parent do
+            local v, src = readLuck()
+            if v then
+                misses = 0
+                lastValue, lastSource = v, src
+                local thr = X.luckCfg.threshold
+                if v >= thr then
+                    if not notified then
+                        notified = true
+                        sendNotif("LUCK SERVER x" .. fmtNum(v), "Sudah mencapai ambang x" .. fmtNum(thr) .. ". Ayo mancing!")
+                    end
+                    setLuckStatus(string.format("Luck server: x%s (>= x%s) · notifikasi terkirim\nSumber: %s", fmtNum(v), fmtNum(thr), tostring(src)))
+                else
+                    notified = false
+                    setLuckStatus(string.format("Luck server: x%s · menunggu x%s\nSumber: %s", fmtNum(v), fmtNum(thr), tostring(src)))
+                end
+            else
+                misses += 1
+                setLuckStatus("Luck server: belum terbaca. Buka menu Pengaturan -> Statistik sekali supaya angkanya bisa dibaca.")
+            end
+            local waitT = X.luckCfg.interval
+            local t0 = os.clock()
+            while os.clock() - t0 < waitT and luckOn and token == luckToken do task.wait(0.5) end
+        end
+    end
+
+    addFeature({
+        id = "luckNotif", name = "Notifikasi Luck Server", page = "event", kind = "toggle", rowOrder = 102,
+        key = nil,
+        get = function() return luckOn end,
+        run = function()
+            luckOn = not luckOn
+            luckToken += 1
+            X.luckCfg.enabled = luckOn
+            if luckOn then
+                notified = false
+                local token = luckToken
+                task.spawn(function() luckLoop(token) end)
+                toast("Notifikasi Luck Server: ON", T.ok)
+            else
+                setLuckStatus("Luck server: OFF")
+                toast("Notifikasi Luck Server: OFF", T.muted)
+            end
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "luckNotifTest", name = "Tes Notifikasi (+ webhook)", page = "event", kind = "action", rowOrder = 105,
+        key = nil,
+        run = function()
+            local v = readLuck()
+            sendNotif("TES ArchHub", v and ("Luck server sekarang x" .. fmtNum(v)) or "Luck server belum terbaca")
+        end
+    })
+
+    -- nyalakan lagi otomatis kalau terakhir disimpan ON
+    task.defer(function()
+        task.wait(2)
+        if X.luckCfg.enabled and not luckOn then
+            luckOn = true
+            luckToken += 1
+            local token = luckToken
+            task.spawn(function() luckLoop(token) end)
+            updateAllRows()
+        end
+    end)
+end)()
 
 ---------------------------------------------------------------------
 -- AUTO BUKA CRATE BAIT (Inventory -> tab Bait)
@@ -5234,7 +5464,7 @@ end
 -- Tombol dicari dari teksnya (bukan nama objek) supaya tahan perubahan GUI.
 -- Tidak memanggil RemoteEvent sendiri; hasil tetap diundi server.
 ---------------------------------------------------------------------
-do
+;(function()
     local crateOn = false
     local crateToken = 0
     local opened = 0
@@ -5545,7 +5775,7 @@ do
             end
         end
     })
-end
+end)()
 
 ---------------------------------------------------------------------
 -- PENYIMPANAN (writefile / readfile) + EXPORT / IMPORT + MIGRASI
@@ -5553,7 +5783,7 @@ end
 --   map_<PlaceId>.json : waypoint + rekaman (per map)
 --   settings.json      : hotkey, pin, animasi, speed, loop, anti AFK, dll (global)
 ---------------------------------------------------------------------
-do
+;(function()
     local FOLDER = "ArchHub"
     local EXPORT_PREFIX = "ARCHHUB1:"
     local unpackValues = table.unpack or unpack
@@ -5765,6 +5995,11 @@ do
                 maxOpen = X.crateCfg.maxOpen,
                 keep = X.crateCfg.keep
             },
+            luck = {
+                enabled = X.luckCfg.enabled,
+                threshold = X.luckCfg.threshold,
+                webhook = X.luckCfg.webhook
+            },
             gift = {
                 autoWrap = X.giftCfg.autoWrap,
                 perColor = X.giftCfg.perColor,
@@ -5974,6 +6209,14 @@ do
             local kp = tonumber(data.crate.keep)
             if kp and kp == kp then X.crateCfg.keep = math.clamp(math.floor(kp), 0, 100000) end
             if type(data.crate.stopOn) == "string" then X.crateCfg.stopOn = data.crate.stopOn end
+        end
+
+        if type(data.luck) == "table" then
+            local lc = data.luck
+            if type(lc.enabled) == "boolean" then X.luckCfg.enabled = lc.enabled end
+            local th = tonumber(lc.threshold)
+            if th and th == th and th >= 1 then X.luckCfg.threshold = th end
+            if type(lc.webhook) == "string" then X.luckCfg.webhook = lc.webhook end
         end
 
         if type(data.gift) == "table" then
@@ -6244,7 +6487,7 @@ do
             toast(autosaveEnabled and "Auto-save: ON" or "Auto-save: OFF (gunakan Save Now)", T.muted)
         end
     })
-end
+end)()
 
 ---------------------------------------------------------------------
 -- BARIS FITUR
@@ -6401,7 +6644,7 @@ do
 end
 
 -- PAGE AUTO: status + pengaturan (nilai disimpan lewat sistem penyimpanan)
-do
+;(function()
     local page = pages.auto
 
     local function buildCycleRow(label, order, options, get, set, parent)
@@ -6692,6 +6935,32 @@ do
         end, ev)
     noteLabel(ev, "Alur: cari rumah yang minta warna yang kamu nyalakan -> gerobak dipindah ke depan rumah (Simpan/Letakkan) -> pegang kado -> Taruh Kado -> E di pintu. Kalau kado warna itu habis, ke Meja Bungkus Kado dulu (tas maks 60 total, warna yang diminta rumah didahulukan). Warna yang dimatikan tidak diantar & tidak dibungkus.", 94, T.muted, 72)
 
+    sectionTitle(ev, "NOTIFIKASI LUCK SERVER", 100)
+    X.luckStatusLbl = noteLabel(ev, "Luck server: OFF", 101, T.ok, 44)
+    buildInputRow("Ambang Luck Server", 103, "10000000",
+        function() return string.format("%d", X.luckCfg.threshold) end,
+        function(text)
+            local v = tonumber((string.gsub(text, "[%.,%s]", "")))
+            if v and v == v and v >= 1 then
+                X.luckCfg.threshold = v
+            else
+                toast("Angka tidak valid (contoh: 10000000)", T.warn)
+            end
+        end, ev)
+    buildInputRow("Webhook Discord (opsional)", 104, "https://discord.com/api/webhooks/...",
+        function() return X.luckCfg.webhook ~= "" and "(tersimpan)" or "" end,
+        function(text)
+            text = string.gsub(text, "^%s+", ""):gsub("%s+$", "")
+            if text == "(tersimpan)" then return end
+            if text == "" or string.find(text, "^https://") then
+                X.luckCfg.webhook = text
+                toast(text == "" and "Webhook dihapus" or "Webhook disimpan", T.ok)
+            else
+                toast("URL webhook harus diawali https://", T.warn)
+            end
+        end, ev)
+    noteLabel(ev, "Cek tiap 10 detik. Notifikasi muncul sekali tiap kali luck naik melewati ambang (muncul lagi kalau sempat turun lalu naik). Kalau tulisan 'belum terbaca', buka Pengaturan -> Statistik sekali. Webhook Discord dipakai supaya notif sampai ke HP walau kamu tidak sedang melihat layar; kosongkan kalau tidak perlu.", 106, T.muted, 72)
+
     sectionTitle(ev, "MACHINE ROD · KALIBRASI MUTASI", 70)
     X.machineStatusLbl = noteLabel(ev, "Machine Rod: idle", 71, T.ok, 96)
     buildInputRow("Ambang PERFECT (isi bar)", 77, "0.985",
@@ -6725,7 +6994,7 @@ do
             end
         end, ev)
     noteLabel(ev, "Nyalakan Auto Kalibrasi, lalu lakukan manual: buka Machine Rod -> pilih rod -> pilih ikan Azure -> Mulai Kalibrasi. Begitu layar bar muncul, 4 bar ditekan otomatis saat paling dekat penuh. STOP hanya ditekan kalau isi bar saat itu >= Ambang PERFECT; kalau puncak ini meleset, script menunggu putaran berikutnya (bar terus bolak-balik). Sesudah Batas Tunggu, ambang turun ke 0.95. Mode Presisi membantu mengarahkan frame ke puncak; FPS tinggi menambah peluang per putaran.", 80, T.muted, 72)
-end
+end)()
 
 ---------------------------------------------------------------------
 -- PAGE SETTINGS: tombol, hotkey terpusat, catatan
