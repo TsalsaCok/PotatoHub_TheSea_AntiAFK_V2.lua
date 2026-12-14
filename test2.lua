@@ -166,6 +166,14 @@ X.mrLearn = {perfectMin = math.huge, goodMax = -math.huge} -- ambang grade yang 
 -- X.uiClick, X.uiConnClick: diisi dari blok klik Auto (dipakai kalibrasi Machine Rod)
 X.eventMaps = {}        -- [tostring(PlaceId)] = true; kosong = fitur event boleh di semua map
 
+-- Auto Antar Kado (event XmasGift)
+X.giftCfg = {
+    autoWrap = true,   -- bungkus kado di meja kalau warna yang diminta habis
+    perColor = 5,      -- target stok per warna saat membungkus (tas maks 60 total)
+    colors = {Common = true, Uncommon = true, Rare = true, Epic = true, Legendary = true, Unknown = true, Forgotten = true}
+}
+X.giftBusy = false      -- true selama satu langkah antar/bungkus kado berjalan
+
 -- map yang sedang dimainkan (nama diisi async lewat MarketplaceService)
 X.mapInfo = {
     placeId = game.PlaceId,
@@ -3001,6 +3009,12 @@ do
         -- saat event aktif dan karakter sedang di spot event, kembali ke sana
         local origin = X.eventHoldSpot or autoSpots.fish or (root and root.CFrame)
         autoMoved = false
+        -- tunggu langkah Auto Antar Kado selesai supaya tidak rebutan teleport
+        local giftWait = 0
+        while X.giftBusy and giftWait < 60 do
+            task.wait(0.2)
+            giftWait += 0.2
+        end
         X.autoCycleBusy = true
 
         local cycle = ({
@@ -3571,6 +3585,7 @@ do
         if playing then return "replay berjalan" end
         if X.autoCycleBusy then return "siklus grill/cook berjalan" end
         if X.machineBusy then return "Machine Rod berjalan" end
+        if X.giftBusy then return "Auto Antar Kado berjalan" end
         return nil
     end
 
@@ -4283,6 +4298,712 @@ do
 end
 
 ---------------------------------------------------------------------
+-- AUTO ANTAR KADO NATAL (event XmasGift · Pulau Natal)
+-- Alur manual yang ditiru (dari dump):
+--   Meja Bungkus Kado (WrapPrompt) -> menu XmasGiftPicker -> +1/+5 per warna
+--   Rumah (Houses.HouseN) minta warna lewat atribut player XmasReqN (= rarity)
+--   Gerobak: pegang alat "Gerobak Santa" -> HUD "Simpan/Letakkan Gerobak" untuk
+--   memindah gerobak ke depan rumah -> pegang "Kado WARNA" -> HUD "Taruh Kado"
+--   -> tekan E (DeliverPrompt) di pintu. Permintaan rumah langsung berganti.
+-- Semua lewat prompt + tombol GUI game (tidak memanggil RemoteEvent sendiri).
+---------------------------------------------------------------------
+do
+    local GIFT_ORDER = {"Common", "Uncommon", "Rare", "Epic", "Legendary", "Unknown", "Forgotten"}
+    local GIFT_COLOR = {
+        Common = "PUTIH", Uncommon = "HIJAU", Rare = "BIRU", Epic = "UNGU",
+        Legendary = "EMAS", Unknown = "HITAM", Forgotten = "MERAH"
+    }
+    -- posisi cadangan (dipakai saat objek belum termuat karena streaming)
+    local HOUSE_POS = {
+        Vector3.new(-8990.7, 2252.8, 23281.9), Vector3.new(-9020.0, 2241.0, 23323.8),
+        Vector3.new(-8958.0, 2241.0, 23252.1), Vector3.new(-8908.5, 2231.7, 23243.6),
+        Vector3.new(-8983.5, 2231.7, 23337.5), Vector3.new(-8922.1, 2231.7, 23296.0)
+    }
+    local HOUSE_CENTER = Vector3.new(-8963.8, 2238, 23289.2)
+    local MEJA_POS = Vector3.new(-6915.0, 2238.2, 22433.1)
+    local MEJA_STAND = Vector3.new(-6920.5, 2238.2, 22433.2)
+    local BAG_CAP_DEFAULT = 60
+
+    local giftOn = false
+    local giftToken = 0
+    local lastHouse = nil
+    local srv = {food = {}, bag = {}, cap = BAG_CAP_DEFAULT, at = 0} -- data terakhir dari server (hanya didengar)
+
+    local function setGiftStatus(text)
+        if X.giftStatusLbl then X.giftStatusLbl.Text = text end
+    end
+
+    local function alive(token) return token == giftToken and giftOn and gui.Parent ~= nil end
+
+    local function gWait(sec, token)
+        local t = 0
+        while t < sec do
+            if not alive(token) then return false end
+            task.wait(0.1)
+            t += 0.1
+        end
+        return alive(token)
+    end
+
+    local function gUntil(cond, timeout, token)
+        local t = 0
+        while t < timeout do
+            if token and not alive(token) then return false end
+            if cond() then return true end
+            task.wait(0.1)
+            t += 0.1
+        end
+        return cond()
+    end
+
+    local function visible(obj)
+        local o = obj
+        while o do
+            if o:IsA("GuiObject") and not o.Visible then return false end
+            if o:IsA("ScreenGui") then return o.Enabled end
+            o = o.Parent
+        end
+        return false
+    end
+
+    local function xmasFolder() return workspace:FindFirstChild("XmasGift") end
+
+    local function posOf(obj)
+        local p = obj and obj.Parent
+        if p and p:IsA("BasePart") then return p.Position end
+        if p and p:IsA("Attachment") then return p.WorldPosition end
+        local m = obj and obj:FindFirstAncestorWhichIsA("Model")
+        if m then
+            local ok, cf = pcall(function() return m:GetPivot() end)
+            if ok then return cf.Position end
+        end
+        return nil
+    end
+
+    -- dengarkan data tas/makanan dari server (tidak mengirim apa pun)
+    task.spawn(function()
+        local rs = game:GetService("ReplicatedStorage")
+        local folder = rs:WaitForChild("XmasGift", 60)
+        local ev = folder and folder:WaitForChild("XmasGiftEvent", 30)
+        if not (ev and ev:IsA("RemoteEvent")) then return end
+        table.insert(connections, ev.OnClientEvent:Connect(function(kind, a, b, c, d)
+            if kind == "Picker" and type(a) == "table" then
+                srv.food, srv.bag, srv.cap, srv.at = a, (type(b) == "table" and b) or srv.bag, tonumber(c) or srv.cap, os.clock()
+            elseif kind == "Wrapped" and type(b) == "table" then
+                srv.food, srv.bag, srv.cap, srv.at = b, (type(c) == "table" and c) or srv.bag, tonumber(d) or srv.cap, os.clock()
+            end
+        end))
+    end)
+
+    local function bagTotal() return tonumber(player:GetAttribute("XmasBag")) or 0 end
+    local function requestOf(n) return player:GetAttribute("XmasReq" .. n) end
+
+    local function giftTool(rarity)
+        local name = "Kado " .. (GIFT_COLOR[rarity] or "?")
+        local char = player.Character
+        local bp = player:FindFirstChildOfClass("Backpack")
+        return (char and char:FindFirstChild(name)) or (bp and bp:FindFirstChild(name))
+    end
+
+    local function haveGift(rarity)
+        local n = srv.bag[rarity]
+        if type(n) == "number" and os.clock() - srv.at < 600 and n <= 0 then return false end
+        return giftTool(rarity) ~= nil
+    end
+
+    -- tanah di bawah titik (supaya tidak teleport ke dalam dinding / melayang)
+    local function groundAt(pos)
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = {player.Character}
+        local hit = workspace:Raycast(pos + Vector3.new(0, 8, 0), Vector3.new(0, -40, 0), params)
+        return hit and (hit.Position + Vector3.new(0, 3, 0)) or (pos + Vector3.new(0, 2, 0))
+    end
+
+    local function tpTo(pos, lookAt, token)
+        local root = getAliveRoot()
+        if not root then return false end
+        if (root.Position - pos).Magnitude > 6 then
+            pcall(function() player:RequestStreamAroundAsync(pos, 3) end)
+            root = getAliveRoot()
+            if not root then return false end
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            local flat = lookAt and Vector3.new(lookAt.X, pos.Y, lookAt.Z) or nil
+            if flat and (flat - pos).Magnitude > 0.5 then
+                root.CFrame = CFrame.lookAt(pos, flat)
+            else
+                root.CFrame = CFrame.new(pos)
+            end
+            if not gWait(0.5, token) then return false end
+            -- posisi akhir setelah tanah termuat
+            local r2 = getAliveRoot()
+            if r2 then
+                local g = groundAt(pos)
+                if (r2.Position - g).Magnitude > 4 then
+                    r2.AssemblyLinearVelocity = Vector3.zero
+                    r2.CFrame = flat and CFrame.lookAt(g, Vector3.new(flat.X, g.Y, flat.Z)) or CFrame.new(g)
+                end
+            end
+        end
+        return true
+    end
+
+    local function firePrompt(prompt)
+        if not prompt then return false end
+        local ok = false
+        if type(fireproximityprompt) == "function" then
+            ok = pcall(fireproximityprompt, prompt)
+        end
+        if not ok then
+            ok = pcall(function()
+                prompt:InputHoldBegin()
+                task.wait(math.max(prompt.HoldDuration, 0) + 0.15)
+                prompt:InputHoldEnd()
+            end)
+        end
+        return ok
+    end
+
+    -- tutup menu: klik virtual -> klik koneksi -> sembunyikan paksa; return ok, cara
+    local function closeGui(isOpen, btn, hideObj)
+        if not isOpen() then return true, "sudah tertutup" end
+        local closed = function() return not isOpen() end
+        if btn then
+            for _ = 1, 2 do
+                X.uiClick(btn, true)
+                if gUntil(closed, 1.2) then return true, "klik virtual" end
+            end
+            for _ = 1, 2 do
+                X.uiConnClick(btn)
+                if gUntil(closed, 1.2) then return true, "klik koneksi" end
+            end
+        end
+        pcall(function() hideObj.Visible = false end)
+        return closed(), "disembunyikan paksa"
+    end
+
+    ---------------------------------------------------------------
+    -- HUD gerobak (XmasGiftHud.Bar): satu tombol yang teksnya berganti
+    ---------------------------------------------------------------
+    local function hudButton(pattern)
+        local hud = playerGui:FindFirstChild("XmasGiftHud")
+        local bar = hud and hud:FindFirstChild("Bar")
+        if not bar then return nil end
+        for _, d in ipairs(bar:GetDescendants()) do
+            if d:IsA("GuiButton") and visible(d) then
+                local cap = d:FindFirstChild("Caption", true)
+                local text = (cap and cap:IsA("TextLabel") and cap.Text) or (d:IsA("TextButton") and d.Text) or ""
+                if pattern == nil or string.find(string.lower(text), pattern, 1, true) then
+                    return d, text
+                end
+            end
+        end
+        return nil
+    end
+
+    local function clickHud(pattern, token)
+        local btn = hudButton(pattern)
+        if not btn then return false end
+        X.uiClick(btn)
+        return gWait(0.3, token)
+    end
+
+    local function cartModel()
+        local f = xmasFolder()
+        local carts = f and f:FindFirstChild("Carts")
+        return carts and carts:FindFirstChild("Gerobak_" .. player.UserId)
+    end
+
+    local function cartPos()
+        local m = cartModel()
+        if not m then return nil end
+        local r = m:FindFirstChild("Root")
+        if r and r:IsA("BasePart") then return r.Position end
+        local ok, cf = pcall(function() return m:GetPivot() end)
+        return ok and cf.Position or nil
+    end
+
+    local function equipTool(tool, token)
+        local char = player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (tool and hum) then return false end
+        if tool.Parent == char then return true end
+        pcall(function() hum:EquipTool(tool) end)
+        return gUntil(function() return tool.Parent == char end, 2, token)
+    end
+
+    -- pastikan gerobak terparkir dekat posisi berdiri sekarang
+    local function ensureCart(nearPos, token)
+        if player:GetAttribute("XmasCartOwned") == false then
+            return false, "Belum punya Gerobak Santa"
+        end
+        if player:GetAttribute("XmasCartAttached") == true then
+            clickHud("lepas", token)
+            gUntil(function() return player:GetAttribute("XmasCartAttached") ~= true end, 3, token)
+        end
+        local cp = cartPos()
+        if player:GetAttribute("XmasCartOut") == true and cp and (cp - nearPos).Magnitude <= 14 then
+            return true
+        end
+
+        -- pindahkan: pegang alat Gerobak Santa -> Simpan -> Letakkan (di depan karakter)
+        local bp = player:FindFirstChildOfClass("Backpack")
+        local tool = (player.Character and player.Character:FindFirstChild("Gerobak Santa")) or (bp and bp:FindFirstChild("Gerobak Santa"))
+        if not tool then return false, "Alat 'Gerobak Santa' tidak ada di tas" end
+        if not equipTool(tool, token) then return false, "Gagal memegang Gerobak Santa" end
+        gWait(0.4, token)
+
+        if player:GetAttribute("XmasCartOut") == true then
+            setGiftStatus("Kado: menyimpan gerobak untuk dipindah...")
+            if not gUntil(function() return hudButton("simpan") ~= nil end, 3, token) then
+                return false, "Tombol 'Simpan Gerobak' tidak muncul"
+            end
+            clickHud("simpan", token)
+            if not gUntil(function() return player:GetAttribute("XmasCartOut") == false end, 3, token) then
+                return false, "Gerobak tidak tersimpan"
+            end
+        end
+        setGiftStatus("Kado: meletakkan gerobak di depan rumah...")
+        if not gUntil(function() return hudButton("letakkan") ~= nil end, 3, token) then
+            return false, "Tombol 'Letakkan Gerobak' tidak muncul"
+        end
+        clickHud("letakkan", token)
+        if not gUntil(function() return player:GetAttribute("XmasCartOut") == true end, 3, token) then
+            return false, "Gerobak tidak terletak"
+        end
+        gWait(0.4, token)
+        return true
+    end
+
+    ---------------------------------------------------------------
+    -- MEJA BUNGKUS KADO
+    ---------------------------------------------------------------
+    local function pickerFrame()
+        local sg = playerGui:FindFirstChild("XmasGiftPicker")
+        local picker = sg and sg:FindFirstChild("Picker")
+        return picker, picker and picker:FindFirstChild("Frame")
+    end
+
+    local function pickerOpen()
+        local picker = pickerFrame()
+        return picker ~= nil and visible(picker)
+    end
+
+    local function wrapPrompt()
+        local f = xmasFolder()
+        local meja = f and f:FindFirstChild("Meja Bungkus Kado")
+        return meja and meja:FindFirstChild("WrapPrompt", true)
+    end
+
+    -- baca baris warna: makanan, isi tas, tombol +1/+5
+    local function pickerRow(frame, rarity)
+        local row = frame and frame:FindFirstChild(rarity)
+        if not row then return nil end
+        local info = {food = nil, bag = nil}
+        for _, d in ipairs(row:GetChildren()) do
+            if d:IsA("TextLabel") then
+                local f, b = string.match(d.Text, "Makanan%s*(%d+)%D+Tas%s*(%d+)")
+                if f then info.food, info.bag = tonumber(f), tonumber(b) end
+            elseif d:IsA("TextButton") and visible(d) then
+                if d.Text == "+1" then info.plus1 = d
+                elseif d.Text == "+5" then info.plus5 = d end
+            end
+        end
+        return info
+    end
+
+    local function pickerTotal(frame)
+        if frame then
+            for _, d in ipairs(frame:GetChildren()) do
+                if d:IsA("TextLabel") then
+                    local n, cap = string.match(d.Text, "(%d+)%s*/%s*(%d+)")
+                    if n and string.find(d.Text, "Tas", 1, true) then return tonumber(n), tonumber(cap) end
+                end
+            end
+        end
+        return bagTotal(), srv.cap
+    end
+
+    local function closePicker()
+        local picker, frame = pickerFrame()
+        if not picker then return true, "sudah tertutup" end
+        local xBtn
+        if frame then
+            for _, d in ipairs(frame:GetChildren()) do
+                if d:IsA("TextButton") and d.Text == "X" then xBtn = d break end
+            end
+        end
+        return closeGui(pickerOpen, xBtn, picker)
+    end
+    X.closeGiftPicker = closePicker
+
+    -- warna yang diminta rumah sekarang (diprioritaskan saat membungkus)
+    local function requestedCounts()
+        local c = {}
+        for n = 1, #HOUSE_POS do
+            local r = requestOf(n)
+            if r then c[r] = (c[r] or 0) + 1 end
+        end
+        return c
+    end
+
+    -- bungkus kado sampai stok tiap warna aktif = target (batas total tas 60)
+    local function wrapGifts(token)
+        local backTo = getAliveRoot() and getAliveRoot().CFrame
+        setGiftStatus("Kado: ke Meja Bungkus Kado...")
+        if not tpTo(groundAt(MEJA_STAND), MEJA_POS, token) then return false, "Dihentikan" end
+
+        local prompt
+        if not gUntil(function() prompt = wrapPrompt() return prompt ~= nil end, 8, token) then
+            return false, "Meja Bungkus Kado tidak ditemukan (map/streaming)"
+        end
+        local pp = posOf(prompt)
+        local root = getAliveRoot()
+        if pp and root and (root.Position - pp).Magnitude > prompt.MaxActivationDistance - 2 then
+            tpTo(groundAt(pp + (MEJA_STAND - MEJA_POS).Unit * 5), pp, token)
+        end
+
+        local opened = false
+        for _ = 1, 3 do
+            if not alive(token) then break end
+            firePrompt(prompt)
+            if gUntil(pickerOpen, 2.5, token) then opened = true break end
+        end
+        if not opened then
+            closePicker()
+            return false, "Menu Bungkus Kado tidak terbuka"
+        end
+        gWait(0.5, token)
+
+        local made, msgs = 0, {}
+        local okRun, err = pcall(function()
+            local req = requestedCounts()
+            local order = {}
+            for _, r in ipairs(GIFT_ORDER) do
+                if X.giftCfg.colors[r] and (req[r] or 0) > 0 then table.insert(order, r) end
+            end
+            for _, r in ipairs(GIFT_ORDER) do
+                if X.giftCfg.colors[r] and not ((req[r] or 0) > 0) then table.insert(order, r) end
+            end
+
+            for _, r in ipairs(order) do
+                local target = math.max(X.giftCfg.perColor, req[r] or 0)
+                local stuck = 0
+                while alive(token) do
+                    local _, frame = pickerFrame()
+                    local row = pickerRow(frame, r)
+                    if not row then break end
+                    local total, cap = pickerTotal(frame)
+                    local free = (cap or BAG_CAP_DEFAULT) - (total or 0)
+                    local need = math.min(target - (row.bag or 0), row.food or 0, free)
+                    if need <= 0 then
+                        if free <= 0 then table.insert(msgs, "tas penuh") end
+                        break
+                    end
+                    local btn = (need >= 5 and row.plus5) or row.plus1
+                    if not btn then break end
+                    local before = bagTotal()
+                    setGiftStatus(string.format("Kado: bungkus %s (%d/%d) · tas %d/%d", GIFT_COLOR[r], row.bag or 0, target, total or 0, cap or 60))
+                    X.uiClick(btn)
+                    if gUntil(function() return bagTotal() ~= before end, 3, token) then
+                        made += math.max(bagTotal() - before, 0)
+                        stuck = 0
+                        gWait(0.35, token)
+                    else
+                        stuck += 1
+                        if stuck >= 2 then
+                            table.insert(msgs, GIFT_COLOR[r] .. " tidak bertambah")
+                            break
+                        end
+                    end
+                end
+                if not alive(token) then break end
+            end
+        end)
+
+        local okClose, how = closePicker()
+        if not okClose then toast("Menu Bungkus Kado gagal ditutup", T.warn) end
+        if how ~= "klik virtual" and how ~= "sudah tertutup" then
+            toast("Menu kado ditutup lewat " .. how, T.warn)
+        end
+        if backTo and alive(token) then
+            local r = getAliveRoot()
+            if r then r.CFrame = backTo end
+        end
+        if not okRun then return false, "Error bungkus: " .. tostring(err) end
+        if not alive(token) then return false, "Dihentikan" end
+        local text = "Bungkus " .. made .. " kado"
+        if #msgs > 0 then text ..= " (" .. table.concat(msgs, ", ") .. ")" end
+        return made > 0, text
+    end
+
+    ---------------------------------------------------------------
+    -- ANTAR KE RUMAH
+    ---------------------------------------------------------------
+    local function housePrompt(n)
+        local f = xmasFolder()
+        local houses = f and f:FindFirstChild("Houses")
+        local h = houses and houses:FindFirstChild("House" .. n)
+        return h and h:FindFirstChild("DeliverPrompt", true)
+    end
+
+    local function houseStand(doorPos)
+        local dir = Vector3.new(HOUSE_CENTER.X - doorPos.X, 0, HOUSE_CENTER.Z - doorPos.Z)
+        dir = dir.Magnitude > 0.1 and dir.Unit or Vector3.new(0, 0, 1)
+        return groundAt(doorPos + dir * 5)
+    end
+
+    local function cartCount()
+        local _, text = hudButton("taruh")
+        local n, cap = string.match(text or "", "(%d+)%s*/%s*(%d+)")
+        return tonumber(n), tonumber(cap)
+    end
+
+    local function deliverTo(n, rarity, token)
+        local color = GIFT_COLOR[rarity]
+        local doorPos = HOUSE_POS[n]
+        local prompt = housePrompt(n)
+        doorPos = (prompt and posOf(prompt)) or doorPos
+
+        setGiftStatus(string.format("Kado: ke Rumah %d (minta %s)...", n, color))
+        local stand = houseStand(doorPos)
+        if not tpTo(stand, doorPos, token) then return false, "Dihentikan" end
+        if not gUntil(function() prompt = housePrompt(n) return prompt ~= nil end, 8, token) then
+            return false, "Rumah " .. n .. " tidak termuat"
+        end
+        doorPos = posOf(prompt) or doorPos
+        lastHouse = n
+
+        local okCart, cartErr = ensureCart(stand, token)
+        if not okCart then return false, cartErr end
+
+        -- pegang kado sesuai warna
+        local tool = giftTool(rarity)
+        if not tool then return false, "Kado " .. color .. " habis" end
+        if not equipTool(tool, token) then return false, "Gagal memegang Kado " .. color end
+
+        local inCart, cartCap = nil, nil
+        if not gUntil(function()
+            inCart, cartCap = cartCount()
+            return inCart ~= nil
+        end, 3, token) then
+            return false, "Tombol 'Taruh Kado' tidak muncul (gerobak terlalu jauh?)"
+        end
+
+        if cartCap and inCart >= cartCap then
+            toast("Gerobak penuh (" .. inCart .. "/" .. cartCap .. "), langsung antar", T.warn)
+        else
+            local before = bagTotal()
+            setGiftStatus(string.format("Kado: taruh Kado %s ke gerobak (%d/%d)", color, inCart, cartCap or 6))
+            clickHud("taruh", token)
+            if not gUntil(function() return bagTotal() < before end, 3, token) then
+                -- coba sekali lagi (kadang klik pertama hanya memfokuskan)
+                equipTool(giftTool(rarity), token)
+                clickHud("taruh", token)
+                if not gUntil(function() return bagTotal() < before end, 3, token) then
+                    return false, "Kado tidak masuk gerobak"
+                end
+            end
+            gWait(0.3, token)
+        end
+
+        -- antar: tekan E di pintu
+        local delivered = tonumber(player:GetAttribute("XmasDelivered")) or 0
+        setGiftStatus(string.format("Kado: antar Kado %s ke Rumah %d...", color, n))
+        local root = getAliveRoot()
+        if root and (root.Position - doorPos).Magnitude > prompt.MaxActivationDistance - 2 then
+            tpTo(houseStand(doorPos), doorPos, token)
+        end
+        for _ = 1, 3 do
+            firePrompt(prompt)
+            if gUntil(function() return (tonumber(player:GetAttribute("XmasDelivered")) or 0) > delivered end, 3, token) then
+                return true, string.format("Kado %s terantar ke Rumah %d", color, n)
+            end
+            if not alive(token) then return false, "Dihentikan" end
+        end
+        return false, "Antar ke Rumah " .. n .. " tidak berhasil"
+    end
+
+    -- rumah berikutnya: rumah terakhir dulu (permintaannya langsung berganti), lalu terdekat
+    local function pickHouse(skip)
+        local root = getAliveRoot()
+        local best, bestScore, bestR = nil, math.huge, nil
+        for n = 1, #HOUSE_POS do
+            local r = requestOf(n)
+            if r and not skip[n] and X.giftCfg.colors[r] and haveGift(r) then
+                local score = root and (root.Position - HOUSE_POS[n]).Magnitude or n
+                if n == lastHouse then score = -1 end
+                if score < bestScore then best, bestScore, bestR = n, score, r end
+            end
+        end
+        return best, bestR
+    end
+
+    local function wantedSummary()
+        local parts = {}
+        for n = 1, #HOUSE_POS do
+            local r = requestOf(n)
+            table.insert(parts, n .. ":" .. (r and GIFT_COLOR[r] or "-"))
+        end
+        return table.concat(parts, " ")
+    end
+
+    -- apakah ada permintaan (warna aktif) yang bisa dipenuhi dengan membungkus dulu
+    local function canWrapForRequests()
+        for n = 1, #HOUSE_POS do
+            local r = requestOf(n)
+            if r and X.giftCfg.colors[r] and not haveGift(r) then
+                local food = srv.food[r]
+                if type(food) ~= "number" or os.clock() - srv.at > 600 or food > 0 then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local function waitTurn(token)
+        -- jangan bentrok dengan siklus grill/cook, Machine Rod, rute, atau replay
+        return gUntil(function()
+            return not (X.autoCycleBusy or X.machineBusy or routeRunning or playing or recording)
+        end, 600, token)
+    end
+
+    local function giftLoop(token)
+        local fails, lastWrapFail = 0, -math.huge
+        local skip = {}
+        setGiftStatus("Kado: mulai...")
+        while alive(token) do
+            if not xmasFolder() then
+                setGiftStatus("Kado: event kado tidak ada di map ini")
+                if not gWait(5, token) then break end
+            elseif not waitTurn(token) then
+                if not alive(token) then break end
+            else
+                local n, r = pickHouse(skip)
+                if n then
+                    X.giftBusy = true
+                    local okRun, ok, msg = pcall(deliverTo, n, r, token)
+                    X.giftBusy = false
+                    if not okRun then ok, msg = false, "Error: " .. tostring(ok) end
+                    if not alive(token) then break end
+                    if ok then
+                        fails = 0
+                        skip = {}
+                        X.giftDone = (X.giftDone or 0) + 1
+                        setGiftStatus(string.format("Kado: %s · total %d · tas %d", msg, X.giftDone, bagTotal()))
+                        gWait(0.4, token)
+                    else
+                        fails += 1
+                        skip[n] = true
+                        setGiftStatus("Kado gagal: " .. tostring(msg))
+                        toast("Kado: " .. tostring(msg), T.warn)
+                        if fails >= 4 then
+                            giftOn = false
+                            setGiftStatus("Kado berhenti setelah 4 kali gagal: " .. tostring(msg))
+                            toast("Auto Antar Kado berhenti: " .. tostring(msg), T.danger)
+                            updateAllRows()
+                            break
+                        end
+                        gWait(1, token)
+                    end
+                elseif X.giftCfg.autoWrap and canWrapForRequests() and os.clock() - lastWrapFail > 60 then
+                    X.giftBusy = true
+                    local okRun, ok, msg = pcall(wrapGifts, token)
+                    X.giftBusy = false
+                    if not okRun then ok, msg = false, "Error: " .. tostring(ok) end
+                    if not alive(token) then break end
+                    skip = {}
+                    toast("Kado: " .. tostring(msg), ok and T.ok or T.warn)
+                    if not ok then lastWrapFail = os.clock() end
+                    setGiftStatus("Kado: " .. tostring(msg))
+                else
+                    skip = {}
+                    setGiftStatus("Kado: tidak ada permintaan yang bisa dipenuhi.\nPermintaan rumah " .. wantedSummary() ..
+                        "\n(warna mati / kado & makanannya habis). Cek lagi tiap 5 detik.")
+                    if not gWait(5, token) then break end
+                end
+            end
+        end
+        X.giftBusy = false
+        if X.closeGiftPicker then X.closeGiftPicker() end
+    end
+
+    ---------------------------------------------------------------
+    -- FITUR (tab Event)
+    ---------------------------------------------------------------
+    addFeature({
+        id = "giftAuto", name = "Auto Antar Kado ke Rumah", page = "event", kind = "toggle", rowOrder = 82,
+        key = nil,
+        get = function() return giftOn end,
+        run = function()
+            giftOn = not giftOn
+            giftToken += 1
+            if giftOn then
+                if not xmasFolder() then
+                    toast("Event kado tidak ditemukan di map ini", T.warn)
+                end
+                local token = giftToken
+                task.spawn(function() giftLoop(token) end)
+                toast("Auto Antar Kado: ON", T.ok)
+            else
+                X.giftBusy = false
+                setGiftStatus("Kado: OFF")
+                toast("Auto Antar Kado: OFF", T.muted)
+                task.spawn(closePicker)
+            end
+        end
+    })
+
+    addFeature({
+        id = "giftAutoWrap", name = "Bungkus Kado Otomatis Jika Habis", page = "event", kind = "toggle", rowOrder = 83,
+        key = nil,
+        get = function() return X.giftCfg.autoWrap end,
+        run = function()
+            X.giftCfg.autoWrap = not X.giftCfg.autoWrap
+            scheduleSave()
+        end
+    })
+
+    for i, r in ipairs(GIFT_ORDER) do
+        addFeature({
+            id = "giftColor" .. r, name = "Antar Kado " .. GIFT_COLOR[r] .. " (" .. r .. ")", page = "event", kind = "toggle",
+            rowOrder = 84 + i,
+            key = nil,
+            get = function() return X.giftCfg.colors[r] == true end,
+            run = function()
+                X.giftCfg.colors[r] = not X.giftCfg.colors[r]
+                scheduleSave()
+            end
+        })
+    end
+
+    addFeature({
+        id = "giftWrapOnce", name = "Bungkus Kado Sekarang (1x)", page = "event", kind = "action", rowOrder = 93,
+        key = nil,
+        run = function()
+            if giftOn then
+                toast("Matikan Auto Antar Kado dulu", T.warn)
+                return
+            end
+            giftOn = true
+            giftToken += 1
+            local token = giftToken
+            task.spawn(function()
+                local okRun, ok, msg = pcall(wrapGifts, token)
+                if not okRun then ok, msg = false, tostring(ok) end
+                giftOn = false
+                giftToken += 1
+                setGiftStatus("Kado: " .. tostring(msg))
+                toast("Kado: " .. tostring(msg), ok and T.ok or T.warn)
+                updateAllRows()
+            end)
+        end
+    })
+end
+
+---------------------------------------------------------------------
 -- PENYIMPANAN (writefile / readfile) + EXPORT / IMPORT + MIGRASI
 -- Hanya memakai file API executor; tidak mengirim data ke server.
 --   map_<PlaceId>.json : waypoint + rekaman (per map)
@@ -4495,6 +5216,11 @@ do
                 leadMs = X.mrCfg.leadMs,
                 fpsBoost = X.mrCfg.fpsBoost
             },
+            gift = {
+                autoWrap = X.giftCfg.autoWrap,
+                perColor = X.giftCfg.perColor,
+                colors = X.giftCfg.colors
+            },
             event = {
                 activeDur = X.eventCfg.activeDur,
                 breakDur = X.eventCfg.breakDur,
@@ -4691,6 +5417,18 @@ do
             local lm = tonumber(m.leadMs)
             if lm and lm == lm then X.mrCfg.leadMs = math.clamp(lm, -100, 200) end
             if type(m.fpsBoost) == "boolean" then X.mrCfg.fpsBoost = m.fpsBoost end
+        end
+
+        if type(data.gift) == "table" then
+            local gc = data.gift
+            if type(gc.autoWrap) == "boolean" then X.giftCfg.autoWrap = gc.autoWrap end
+            local pc = tonumber(gc.perColor)
+            if pc and pc == pc then X.giftCfg.perColor = math.clamp(math.floor(pc), 1, 60) end
+            if type(gc.colors) == "table" then
+                for r in pairs(X.giftCfg.colors) do
+                    if type(gc.colors[r]) == "boolean" then X.giftCfg.colors[r] = gc.colors[r] end
+                end
+            end
         end
 
         if type(data.event) == "table" then
@@ -5352,6 +6090,20 @@ do
             end
         end, ev)
     noteLabel(ev, "Status event dibaca otomatis dari timer game (panel event atau papan timer di gua). Kalau belum terdeteksi, ketik sisa waktu yang tampil di panel ke kolom Sinkron, atau tekan Sinkron saat event baru mulai. Teleport ditunda selama rute/rekam/replay/siklus grill-cook berjalan.", 63, T.muted, 58)
+
+    sectionTitle(ev, "KADO NATAL · ANTAR KE RUMAH", 80)
+    X.giftStatusLbl = noteLabel(ev, "Kado: OFF", 81, T.ok, 58)
+    buildInputRow("Stok Bungkus per Warna", 84, "5",
+        function() return X.giftCfg.perColor end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                X.giftCfg.perColor = math.clamp(math.floor(v), 1, 60)
+            else
+                toast("Angka tidak valid (1 - 60)", T.warn)
+            end
+        end, ev)
+    noteLabel(ev, "Alur: cari rumah yang minta warna yang kamu nyalakan -> gerobak dipindah ke depan rumah (Simpan/Letakkan) -> pegang kado -> Taruh Kado -> E di pintu. Kalau kado warna itu habis, ke Meja Bungkus Kado dulu (tas maks 60 total, warna yang diminta rumah didahulukan). Warna yang dimatikan tidak diantar & tidak dibungkus.", 94, T.muted, 72)
 
     sectionTitle(ev, "MACHINE ROD · KALIBRASI MUTASI", 70)
     X.machineStatusLbl = noteLabel(ev, "Machine Rod: idle", 71, T.ok, 96)
