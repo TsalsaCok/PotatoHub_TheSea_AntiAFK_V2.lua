@@ -174,6 +174,13 @@ X.giftCfg = {
 }
 X.giftBusy = false      -- true selama satu langkah antar/bungkus kado berjalan
 
+-- Auto Buka Crate Bait
+X.crateCfg = {
+    maxOpen = 0,   -- 0 = tanpa batas (sampai crate habis)
+    keep = 0,      -- berhenti kalau sisa crate <= angka ini
+    delay = 0.3    -- jeda antar buka (detik)
+}
+
 -- map yang sedang dimainkan (nama diisi async lewat MarketplaceService)
 X.mapInfo = {
     placeId = game.PlaceId,
@@ -4508,6 +4515,8 @@ do
         return fired
     end
 
+    X.fireSignal = fireSignal
+
     local CLICK_METHODS = {
         {name = "mode klik", fn = function(b) return X.uiClick(b) end},
         {name = "virtual", fn = function(b) return X.uiClick(b, true) end},
@@ -5127,6 +5136,299 @@ do
 end
 
 ---------------------------------------------------------------------
+-- AUTO BUKA CRATE BAIT (Inventory -> tab Bait)
+-- Menekan tombol "BUKA CRATE" lalu "SKIP" seperti pemain biasa, berulang.
+-- Tombol dicari dari teksnya (bukan nama objek) supaya tahan perubahan GUI.
+-- Tidak memanggil RemoteEvent sendiri; hasil tetap diundi server.
+---------------------------------------------------------------------
+do
+    local crateOn = false
+    local crateToken = 0
+    local opened = 0
+    local CLOSE_WORDS = {"OK", "OKE", "TUTUP", "AMBIL", "KLAIM", "LANJUT", "CLOSE", "MANTAP"}
+
+    local function setCrateStatus(text)
+        if X.crateStatusLbl then X.crateStatusLbl.Text = text end
+    end
+
+    local function alive(token) return token == crateToken and crateOn and gui.Parent ~= nil end
+
+    local function cWait(sec, token)
+        local t = 0
+        while t < sec do
+            if not alive(token) then return false end
+            task.wait(0.1)
+            t += 0.1
+        end
+        return alive(token)
+    end
+
+    local function cUntil(cond, timeout, token)
+        local t = 0
+        while t < timeout do
+            if not alive(token) then return false end
+            if cond() then return true end
+            task.wait(0.1)
+            t += 0.1
+        end
+        return cond()
+    end
+
+    local function visible(obj)
+        local o = obj
+        while o do
+            if o:IsA("GuiObject") and not o.Visible then return false end
+            if o:IsA("ScreenGui") then return o.Enabled end
+            o = o.Parent
+        end
+        return false
+    end
+
+    -- teks tombol: teks sendiri + label di dalamnya (huruf besar, tanpa tag RichText)
+    local function buttonText(b)
+        local parts = {}
+        if b:IsA("TextButton") and b.Text ~= "" then table.insert(parts, b.Text) end
+        for _, d in ipairs(b:GetDescendants()) do
+            if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text ~= "" then
+                table.insert(parts, d.Text)
+            end
+        end
+        local t = table.concat(parts, " ")
+        t = string.gsub(t, "<[^>]->", "")
+        return string.upper(t)
+    end
+
+    local function findButton(pred, root)
+        for _, d in ipairs((root or playerGui):GetDescendants()) do
+            if d:IsA("GuiButton") and not d:IsDescendantOf(gui) and visible(d) and pred(buttonText(d)) then
+                return d
+            end
+        end
+        return nil
+    end
+
+    local function openButton()
+        return findButton(function(t) return string.find(t, "BUKA CRATE", 1, true) ~= nil end)
+    end
+
+    local function skipButton()
+        return findButton(function(t) return string.find(t, "SKIP", 1, true) ~= nil end)
+    end
+
+    -- "Punya: 65"
+    local function crateCount()
+        for _, d in ipairs(playerGui:GetDescendants()) do
+            if d:IsA("TextLabel") and not d:IsDescendantOf(gui) then
+                local n = string.match(d.Text, "Punya%s*:%s*(%d+)")
+                if n and visible(d) then return tonumber(n) end
+            end
+        end
+        return nil
+    end
+
+    -- jendela popup = turunan langsung ScreenGui yang memuat tombol SKIP
+    -- (berhenti sebelum naik ke bingkai yang juga memuat tombol BUKA CRATE, supaya
+    --  yang dianggap popup bukan seluruh jendela Inventory)
+    local function popupRoot(btn)
+        local openBtn
+        for _, d in ipairs(playerGui:GetDescendants()) do
+            if d:IsA("GuiButton") and not d:IsDescendantOf(gui) and string.find(buttonText(d), "BUKA CRATE", 1, true) then
+                openBtn = d
+                break
+            end
+        end
+        local o = btn
+        while o and o.Parent and not o.Parent:IsA("ScreenGui")
+            and not (openBtn and openBtn:IsDescendantOf(o.Parent)) do
+            o = o.Parent
+        end
+        return o
+    end
+
+    -- coba beberapa cara klik, cek hasilnya; cara yang berhasil diingat per jenis
+    local preferred = {}
+    local function methods()
+        local fire = X.fireSignal or function() return false end
+        return {
+            function(b) return X.uiClick(b) end,
+            function(b) return X.uiClick(b, true) end,
+            function(b) return fire(b, "Activated") end,
+            function(b) return fire(b, "MouseButton1Click") end,
+            function(b)
+                local a = fire(b, "MouseButton1Down")
+                local c = fire(b, "MouseButton1Up")
+                return a or c
+            end,
+        }
+    end
+
+    local function smartClick(kind, getBtn, done, token, timeout)
+        if done() then return true end
+        local list = methods()
+        local order = {}
+        if preferred[kind] then table.insert(order, preferred[kind]) end
+        for i = 1, #list do
+            if i ~= preferred[kind] then table.insert(order, i) end
+        end
+        for _, i in ipairs(order) do
+            if not alive(token) then return false end
+            local btn = getBtn()
+            if not btn then return done() end
+            if list[i](btn) and cUntil(done, timeout or 1.8, token) then
+                preferred[kind] = i
+                return true
+            end
+        end
+        return done()
+    end
+
+    -- teks hasil di popup (mis. "Kamu dapat Frost Bait!")
+    local function resultText(root)
+        if not root then return nil end
+        for _, d in ipairs(root:GetDescendants()) do
+            if d:IsA("TextLabel") and visible(d) then
+                local t = string.gsub(d.Text, "<[^>]->", "")
+                local u = string.upper(t)
+                if (string.find(u, "DAPAT", 1, true) or string.find(u, "MENDAPAT", 1, true)
+                    or string.find(u, "SELAMAT", 1, true) or string.find(u, "HADIAH", 1, true))
+                    and not string.find(u, "MEMILIH", 1, true) then
+                    return (string.gsub(t, "\n", " "))
+                end
+            end
+        end
+        return nil
+    end
+
+    local function closePopup(root, token)
+        if not root or not visible(root) then return true end
+        local btn = findButton(function(t)
+            t = string.gsub(t, "%s+", " ")
+            t = string.match(t, "^%s*(.-)%s*$")
+            for _, w in ipairs(CLOSE_WORDS) do
+                if t == w or string.find(t, "^" .. w .. "[%s!%.]") then return true end
+            end
+            return false
+        end, root)
+        if not btn then return false end
+        return smartClick("close", function() return btn.Parent and btn or nil end,
+            function() return not visible(root) end, token, 1.5)
+    end
+
+    local function openOne(token)
+        local before = crateCount()
+        if before == 0 then return false, "Crate habis" end
+
+        local root
+        local rolled = function()
+            local s = skipButton()
+            if s then root = popupRoot(s) return true end
+            local now = crateCount()
+            return before ~= nil and now ~= nil and now < before
+        end
+        setCrateStatus(string.format("Crate: membuka #%d (punya %s)", opened + 1, before and tostring(before) or "?"))
+        if not smartClick("open", openButton, rolled, token, 2) then
+            return false, "Tombol BUKA CRATE tidak merespons"
+        end
+
+        -- SKIP animasi roda
+        if cUntil(function()
+            local s = skipButton()
+            if s then root = root or popupRoot(s) end
+            return s ~= nil
+        end, 2, token) then
+            smartClick("skip", skipButton, function() return skipButton() == nil end, token, 1.5)
+        end
+        if not alive(token) then return false, "Dihentikan" end
+
+        -- tunggu popup selesai; tutup kalau ada tombol OK/Ambil/Tutup
+        local got
+        local closed = cUntil(function()
+            got = got or resultText(root)
+            return root == nil or not visible(root)
+        end, 2.5, token)
+        if not closed then
+            got = got or resultText(root)
+            closePopup(root, token)
+            closed = cUntil(function() return root == nil or not visible(root) end, 2, token)
+        end
+        if not closed and not openButton() then
+            return false, "Popup hasil tidak tertutup (kirim dump supaya bisa saya tambahkan)"
+        end
+        opened += 1
+        return true, got
+    end
+
+    local function crateLoop(token)
+        opened = 0
+        local fails = 0
+        while alive(token) do
+            if X.autoCycleBusy then
+                -- siklus grill/cook sedang memakai tas; tunggu
+                setCrateStatus("Crate: menunggu siklus grill/cook selesai...")
+                cWait(1, token)
+            elseif skipButton() then
+                -- popup dari putaran sebelumnya masih terbuka
+                smartClick("skip", skipButton, function() return skipButton() == nil end, token, 1.5)
+                cWait(0.5, token)
+            elseif not openButton() then
+                setCrateStatus("Crate: buka Inventory -> tab Bait (tombol BUKA CRATE harus terlihat)")
+                cWait(1, token)
+            else
+                local ok, info = openOne(token)
+                if not alive(token) then break end
+                if ok then
+                    fails = 0
+                    local left = crateCount()
+                    setCrateStatus(string.format("Crate: dibuka %d · sisa %s%s", opened,
+                        left and tostring(left) or "?", info and (" · " .. info) or ""))
+                    if X.crateCfg.maxOpen > 0 and opened >= X.crateCfg.maxOpen then
+                        crateOn = false
+                        setCrateStatus(string.format("Crate: selesai, %d dibuka (batas %d)", opened, X.crateCfg.maxOpen))
+                        toast("Auto Buka Crate selesai: " .. opened .. " crate", T.ok)
+                        break
+                    end
+                    if left and left <= X.crateCfg.keep then
+                        crateOn = false
+                        setCrateStatus(string.format("Crate: berhenti, sisa %d (batas sisa %d)", left, X.crateCfg.keep))
+                        toast("Auto Buka Crate berhenti: crate tersisa " .. left, T.ok)
+                        break
+                    end
+                    cWait(X.crateCfg.delay, token)
+                else
+                    fails += 1
+                    setCrateStatus("Crate: " .. tostring(info))
+                    if info == "Crate habis" or fails >= 3 then
+                        crateOn = false
+                        toast("Auto Buka Crate berhenti: " .. tostring(info), info == "Crate habis" and T.ok or T.warn)
+                        break
+                    end
+                    cWait(1, token)
+                end
+            end
+        end
+        updateAllRows()
+    end
+
+    addFeature({
+        id = "crateAuto", name = "Auto Buka Crate Bait (+ Skip)", page = "auto", kind = "toggle", rowOrder = 40,
+        key = nil,
+        get = function() return crateOn end,
+        run = function()
+            crateOn = not crateOn
+            crateToken += 1
+            if crateOn then
+                local token = crateToken
+                task.spawn(function() crateLoop(token) end)
+                toast("Auto Buka Crate: ON", T.ok)
+            else
+                setCrateStatus(string.format("Crate: OFF · dibuka %d", opened))
+                toast("Auto Buka Crate: OFF", T.muted)
+            end
+        end
+    })
+end
+
+---------------------------------------------------------------------
 -- PENYIMPANAN (writefile / readfile) + EXPORT / IMPORT + MIGRASI
 -- Hanya memakai file API executor; tidak mengirim data ke server.
 --   map_<PlaceId>.json : waypoint + rekaman (per map)
@@ -5339,6 +5641,10 @@ do
                 leadMs = X.mrCfg.leadMs,
                 fpsBoost = X.mrCfg.fpsBoost
             },
+            crate = {
+                maxOpen = X.crateCfg.maxOpen,
+                keep = X.crateCfg.keep
+            },
             gift = {
                 autoWrap = X.giftCfg.autoWrap,
                 perColor = X.giftCfg.perColor,
@@ -5540,6 +5846,13 @@ do
             local lm = tonumber(m.leadMs)
             if lm and lm == lm then X.mrCfg.leadMs = math.clamp(lm, -100, 200) end
             if type(m.fpsBoost) == "boolean" then X.mrCfg.fpsBoost = m.fpsBoost end
+        end
+
+        if type(data.crate) == "table" then
+            local mo = tonumber(data.crate.maxOpen)
+            if mo and mo == mo then X.crateCfg.maxOpen = math.clamp(math.floor(mo), 0, 100000) end
+            local kp = tonumber(data.crate.keep)
+            if kp and kp == kp then X.crateCfg.keep = math.clamp(math.floor(kp), 0, 100000) end
         end
 
         if type(data.gift) == "table" then
@@ -6161,6 +6474,30 @@ do
                 toast("Angka tidak valid (5 - 5000)", T.warn)
             end
         end)
+
+    sectionTitle(page, "CRATE BAIT", 38)
+    X.crateStatusLbl = noteLabel(page, "Crate: OFF", 39, T.ok, 32)
+    buildInputRow("Maks Buka per Sesi (0 = habis)", 41, "0",
+        function() return X.crateCfg.maxOpen end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                X.crateCfg.maxOpen = math.clamp(math.floor(v), 0, 100000)
+            else
+                toast("Angka tidak valid", T.warn)
+            end
+        end)
+    buildInputRow("Sisakan Crate", 42, "0",
+        function() return X.crateCfg.keep end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                X.crateCfg.keep = math.clamp(math.floor(v), 0, 100000)
+            else
+                toast("Angka tidak valid", T.warn)
+            end
+        end)
+    noteLabel(page, "Buka Inventory -> tab Bait dulu, lalu nyalakan. Script menekan BUKA CRATE lalu SKIP berulang sampai crate habis / batas tercapai. Hasil tetap diundi game.", 43, T.muted, 44)
 
     sectionTitle(page, "TOOLS", 45)
     noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 48, T.muted, 44)
