@@ -179,6 +179,7 @@ X.giftBusy = false      -- true selama satu langkah antar/bungkus kado berjalan
 -- Auto Pasang Pet per Lokasi (nama pet dipisah koma, maks 2)
 X.petCfg = {
     enabled = false,
+    autoRod = true,    -- sesudah ganti pet & rod dipegang lagi, tombol Auto rod dinyalakan
     presets = {
         amethyst = "Big Evo Penguin, Evo Azure",
         natal = "Big Evo Penguin, Big Evo Arctic Fox",
@@ -5828,6 +5829,41 @@ end)()
         return isEquipped(name) == wantOn, "tombol " .. (wantOn and "Equip" or "Unequip") .. " tidak berhasil untuk " .. name
     end
 
+    -- tombol Auto memancing milik game: FishingGui.AutoButton (label anak "Text": "Auto: ON/OFF")
+    local function autoRodButton()
+        local pg = player:FindFirstChild("PlayerGui")
+        local fg = pg and pg:FindFirstChild("FishingGui")
+        local b = fg and fg:FindFirstChild("AutoButton")
+        if b and b:IsA("GuiButton") and b.Visible and (not fg:IsA("LayerCollector") or fg.Enabled) then
+            return b
+        end
+        return nil
+    end
+
+    local function autoRodState()
+        local b = autoRodButton()
+        if not b then return nil end
+        local lbl = b:FindFirstChild("Text")
+        local t = string.lower((lbl and lbl:IsA("TextLabel") and lbl.Text) or (b:IsA("TextButton") and b.Text) or "")
+        if t:find("on", 1, true) and not t:find("off", 1, true) then return true end
+        if t:find("off", 1, true) then return false end
+        return nil
+    end
+    X.autoRodState = autoRodState
+
+    -- dipanggil sesudah rod dipegang lagi; nyalakan Auto kalau masih OFF
+    local function ensureAutoRod(token)
+        if not pUntil(function() return autoRodState() ~= nil end, 3, token) then
+            return "tombol Auto rod tidak muncul (rod tidak dipegang?)"
+        end
+        if autoRodState() == true then return "Auto rod ON" end
+        pWait(0.3, token)
+        if clickUntil(autoRodButton, function() return autoRodState() == true end, token) then
+            return "Auto rod dinyalakan"
+        end
+        return "gagal menyalakan Auto rod"
+    end
+
     local function applyPreset(key, token)
         local target = parseList(X.petCfg.presets[key] or "")
         if #target == 0 then return true, "preset kosong, pet tidak diubah" end
@@ -5856,11 +5892,18 @@ end)()
         end
         closeMenu(token)
         pcall(function() if hum then hum:UnequipTools() end end)
+        local autoMsg = nil
         if held and held.Parent and hum then
             task.wait(0.15)
             pcall(function() hum:EquipTool(held) end)
+            if X.petCfg.autoRod then
+                autoMsg = ensureAutoRod(token)
+            end
         end
         X.petBusy = false
+        if ok and autoMsg then
+            return true, "terpasang: " .. table.concat(target, " + ") .. " · " .. autoMsg
+        end
         if ok then return true, "terpasang: " .. table.concat(target, " + ") end
         return false, msg or "gagal"
     end
@@ -5949,7 +5992,17 @@ end)()
     })
 
     addFeature({
-        id = "petApplyNow", name = "Pasang Pet Lokasi Ini Sekarang", page = "pet", kind = "action", rowOrder = 6,
+        id = "petAutoRod", name = "Nyalakan Auto Rod Sesudah Ganti Pet", page = "pet", kind = "toggle", rowOrder = 3,
+        key = nil,
+        get = function() return X.petCfg.autoRod end,
+        run = function()
+            X.petCfg.autoRod = not X.petCfg.autoRod
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "petApplyNow", name = "Pasang Pet Lokasi Ini Sekarang", page = "pet", kind = "action", rowOrder = 7,
         key = nil,
         run = function()
             if X.petBusy then toast("Pet sedang diganti", T.warn) return end
@@ -5971,7 +6024,7 @@ end)()
     })
 
     addFeature({
-        id = "petWhere", name = "Cek Lokasi & Daftar Pet", page = "pet", kind = "action", rowOrder = 7,
+        id = "petWhere", name = "Cek Lokasi & Daftar Pet", page = "pet", kind = "action", rowOrder = 8,
         key = nil,
         run = function()
             local key, where = detectLocation()
@@ -6534,6 +6587,7 @@ end)()
             },
             pet = {
                 enabled = X.petCfg.enabled,
+                autoRod = X.petCfg.autoRod,
                 presets = X.petCfg.presets
             },
             luck = {
@@ -6754,6 +6808,7 @@ end)()
 
         if type(data.pet) == "table" then
             if type(data.pet.enabled) == "boolean" then X.petCfg.enabled = data.pet.enabled end
+            if type(data.pet.autoRod) == "boolean" then X.petCfg.autoRod = data.pet.autoRod end
             if type(data.pet.presets) == "table" then
                 for k in pairs(X.petCfg.presets) do
                     if type(data.pet.presets[k]) == "string" then X.petCfg.presets[k] = data.pet.presets[k] end
@@ -7530,11 +7585,11 @@ end
                 X.petCfg.presets[key] = table.concat(list, ", ", 1, math.min(2, #list))
             end, ev)
     end
-    petInput("Gua Event Amethyst", "amethyst", 3)
-    petInput("Pulau Natal", "natal", 4)
-    petInput("Lokasi Lain (kosong = biarkan)", "other", 5)
-    X.petListLbl = noteLabel(ev, "Pet di tas: tekan 'Cek Lokasi & Daftar Pet' untuk melihat nama yang benar.", 8, T.muted, 44)
-    noteLabel(ev, "Tulis nama pet persis seperti di tas, pisahkan dengan koma (maks 2). Lokasi dicek tiap 1,5 detik; pet diganti setelah 3 detik di lokasi baru. Caranya sama seperti manual: pegang pet -> popup -> Unequip semua -> Equip pet preset -> tutup popup, lalu alat yang tadi dipegang (rod) dipegang lagi. Ditunda saat grill/cook, Machine Rod, antar kado, rekam, atau replay berjalan. Gua Event dikenali dari Spot Event yang tersimpan di tab Amethyst Falls.", 9, T.muted, 86)
+    petInput("Gua Event Amethyst", "amethyst", 4)
+    petInput("Pulau Natal", "natal", 5)
+    petInput("Lokasi Lain (kosong = biarkan)", "other", 6)
+    X.petListLbl = noteLabel(ev, "Pet di tas: tekan 'Cek Lokasi & Daftar Pet' untuk melihat nama yang benar.", 9, T.muted, 44)
+    noteLabel(ev, "Tulis nama pet persis seperti di tas, pisahkan dengan koma (maks 2). Lokasi dicek tiap 1,5 detik; pet diganti setelah 3 detik di lokasi baru. Caranya sama seperti manual: pegang pet -> popup -> Unequip semua -> Equip pet preset -> tutup popup, lalu alat yang tadi dipegang (rod) dipegang lagi dan tombol Auto rod dinyalakan kalau masih OFF. Ditunda saat grill/cook, Machine Rod, antar kado, rekam, atau replay berjalan. Gua Event dikenali dari Spot Event yang tersimpan di tab Amethyst Falls.", 10, T.muted, 86)
 
     ev = pages.amethyst
     sectionTitle(ev, "MACHINE ROD · KALIBRASI MUTASI", 70)
