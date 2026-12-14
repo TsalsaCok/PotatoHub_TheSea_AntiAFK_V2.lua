@@ -2,12 +2,13 @@
 -- LOCAL ONLY. No server manipulation.
 --
 -- Tab Waypoint : simpan / rename / favorite / delete / teleport (tombol atau klik 2x), delay per waypoint
--- Tab Route    : auto route antar waypoint (delay per waypoint, loop)
 -- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame) + storage + export/import
 -- Tab Auto     : Auto Grill (menu giling) + Auto Cook (menu resep) lewat prompt E dan klik tombol GUI
 --                + Auto Beli Bahan di Toko Bahan (NPC) saat "Bahan kurang"; daging kurang = sesi dilewati
--- Tab Event    : Auto Teleport Event Amethyst Falls (Azure: 30m aktif / 30m istirahat)
+-- Tab Amethyst : Auto Teleport Event Amethyst Falls (Azure: 30m aktif / 30m istirahat)
 --                + Auto Kalibrasi Perfect Machine Rod (langkah 1-3 manual, 4 bar otomatis)
+-- Tab Christmas: Auto Antar Kado ke Rumah (+ bungkus kado otomatis)
+-- Tab Notif    : Notifikasi Luck Server (in-game + webhook Discord opsional)
 -- Tab Pinned   : fitur yang kamu pin (klik ikon ☆ di baris fitur)
 -- Tab Settings : pengaturan hotkey terpusat, minimize, teleport, animasi UI, Anti AFK, Auto-Save
 --                + info map yang sedang dimainkan (nama, PlaceId, GameId)
@@ -23,7 +24,7 @@
 --
 -- HOTKEY KUSTOM: atur seluruh hotkey dari halaman Settings.
 --   Esc = batal, Backspace = kosongkan saat mengatur hotkey di Settings.
--- Default: B = minimize, N = auto route, R = record, P = replay.
+-- Default: B = minimize, R = record, P = replay.
 
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -621,13 +622,19 @@ local body = make("Frame", main, {
     ClipsDescendants = true
 })
 
-local sidebar = make("Frame", body, {
+local sidebar = make("ScrollingFrame", body, {
     Size = UDim2.new(0, 140, 1, -38),
     Position = UDim2.fromOffset(12, 8),
-    BackgroundTransparency = 1
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 2,
+    ScrollBarImageColor3 = T.accent,
+    ScrollingDirection = Enum.ScrollingDirection.Y,
+    CanvasSize = UDim2.new(0, 0, 0, 0),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y
 })
 make("UIListLayout", sidebar, {
-    Padding = UDim.new(0, 6),
+    Padding = UDim.new(0, 4),
     SortOrder = Enum.SortOrder.LayoutOrder
 })
 
@@ -711,7 +718,9 @@ pages.rec = make("Frame", pageHost, {
     Visible = false
 })
 pages.auto = newScroll(pageHost)
-pages.event = newScroll(pageHost)
+pages.amethyst = newScroll(pageHost)
+pages.xmas = newScroll(pageHost)
+pages.notif = newScroll(pageHost)
 pages.pinned = newScroll(pageHost)
 pages.settings = newScroll(pageHost)
 pages.search = newScroll(pageHost)
@@ -2040,22 +2049,7 @@ local function addFeature(def)
     featureById[def.id] = def
 end
 
--- Route
-addFeature({
-    id = "route", name = "Auto Route", page = "route", kind = "toggle",
-    key = Enum.KeyCode.N,
-    get = function() return routeRunning end,
-    run = toggleRoute
-})
-addFeature({
-    id = "routeLoop", name = "Loop Route", page = "route", kind = "toggle",
-    key = nil,
-    get = function() return loopEnabled end,
-    run = function()
-        loopEnabled = not loopEnabled
-        scheduleSave()
-    end
-})
+-- Route: fitur Auto Route dihapus dari menu (permintaan user). Fungsi intinya dibiarkan tanpa tombol/hotkey.
 
 -- Record
 addFeature({
@@ -3848,7 +3842,7 @@ end)()
     -- FITUR (tab Auto)
     ---------------------------------------------------------------
     addFeature({
-        id = "eventTeleport", name = "Auto Teleport Event Amethyst", page = "event", kind = "toggle", rowOrder = 53,
+        id = "eventTeleport", name = "Auto Teleport Event Amethyst", page = "amethyst", kind = "toggle", rowOrder = 53,
         key = nil,
         get = function() return X.eventAutoOn end,
         run = function()
@@ -3874,7 +3868,7 @@ end)()
     })
 
     addFeature({
-        id = "setEventSpot", name = "Set Spot Event (posisi sekarang)", page = "event", kind = "action", rowOrder = 54,
+        id = "setEventSpot", name = "Set Spot Event (posisi sekarang)", page = "amethyst", kind = "action", rowOrder = 54,
         key = nil,
         run = function()
             local root = getAliveRoot()
@@ -3890,7 +3884,7 @@ end)()
     })
 
     addFeature({
-        id = "setEventBack", name = "Set Spot Kembali (posisi sekarang)", page = "event", kind = "action", rowOrder = 55,
+        id = "setEventBack", name = "Set Spot Kembali (posisi sekarang)", page = "amethyst", kind = "action", rowOrder = 55,
         key = nil,
         run = function()
             local root = getAliveRoot()
@@ -3905,7 +3899,7 @@ end)()
     })
 
     addFeature({
-        id = "eventTestGo", name = "Test Teleport ke Spot Event", page = "event", kind = "action", rowOrder = 56,
+        id = "eventTestGo", name = "Test Teleport ke Spot Event", page = "amethyst", kind = "action", rowOrder = 56,
         key = nil,
         run = function()
             if not autoSpots.event then
@@ -3919,7 +3913,7 @@ end)()
     })
 
     addFeature({
-        id = "eventStartNow", name = "Sinkron: Event Mulai Sekarang", page = "event", kind = "action", rowOrder = 57,
+        id = "eventStartNow", name = "Sinkron: Event Mulai Sekarang", page = "amethyst", kind = "action", rowOrder = 57,
         key = nil,
         run = function()
             X.eventSyncManual(X.eventCfg.activeDur)
@@ -3928,13 +3922,13 @@ end)()
     })
 
     addFeature({
-        id = "eventScan", name = "Scan Timer Event", page = "event", kind = "action", rowOrder = 58,
+        id = "eventScan", name = "Scan Timer Event", page = "amethyst", kind = "action", rowOrder = 58,
         key = nil,
         run = scanEvent
     })
 
     addFeature({
-        id = "eventMapOnly", name = "Event Hanya di Map Ini", page = "event", kind = "toggle", rowOrder = 64,
+        id = "eventMapOnly", name = "Event Hanya di Map Ini", page = "amethyst", kind = "toggle", rowOrder = 64,
         key = nil,
         get = function() return X.eventMaps[tostring(X.mapInfo.placeId)] == true end,
         run = function()
@@ -3951,7 +3945,7 @@ end)()
     })
 
     addFeature({
-        id = "clearEventSpots", name = "Hapus Spot Event & Kembali", page = "event", kind = "action", rowOrder = 59,
+        id = "clearEventSpots", name = "Hapus Spot Event & Kembali", page = "amethyst", kind = "action", rowOrder = 59,
         key = nil,
         run = function()
             autoSpots.event, autoSpots.eventBack = nil, nil
@@ -4351,7 +4345,7 @@ end)()
     end
 
     addFeature({
-        id = "machineAuto", name = "Auto Kalibrasi Perfect (Machine Rod)", page = "event", kind = "toggle", rowOrder = 72,
+        id = "machineAuto", name = "Auto Kalibrasi Perfect (Machine Rod)", page = "amethyst", kind = "toggle", rowOrder = 72,
         key = nil,
         get = function() return mrOn end,
         run = function()
@@ -4370,7 +4364,7 @@ end)()
     })
 
     addFeature({
-        id = "machineMissOnFail", name = "Batalkan (MISS) Jika Ada Bar Tidak Perfect", page = "event", kind = "toggle", rowOrder = 73,
+        id = "machineMissOnFail", name = "Batalkan (MISS) Jika Ada Bar Tidak Perfect", page = "amethyst", kind = "toggle", rowOrder = 73,
         key = nil,
         get = function() return X.mrCfg.missOnFail end,
         run = function()
@@ -4381,7 +4375,7 @@ end)()
     })
 
     addFeature({
-        id = "machinePrecise", name = "Mode Presisi (tekan di antara frame)", page = "event", kind = "toggle", rowOrder = 74,
+        id = "machinePrecise", name = "Mode Presisi (tekan di antara frame)", page = "amethyst", kind = "toggle", rowOrder = 74,
         key = nil,
         get = function() return X.mrCfg.precise end,
         run = function()
@@ -4392,7 +4386,7 @@ end)()
     })
 
     addFeature({
-        id = "machineFps", name = "FPS Tinggi Saat Kalibrasi (lebih presisi)", page = "event", kind = "toggle", rowOrder = 75,
+        id = "machineFps", name = "FPS Tinggi Saat Kalibrasi (lebih presisi)", page = "amethyst", kind = "toggle", rowOrder = 75,
         key = nil,
         get = function() return X.mrCfg.fpsBoost end,
         run = function()
@@ -5167,7 +5161,7 @@ end)()
     -- FITUR (tab Event)
     ---------------------------------------------------------------
     addFeature({
-        id = "giftAuto", name = "Auto Antar Kado ke Rumah", page = "event", kind = "toggle", rowOrder = 82,
+        id = "giftAuto", name = "Auto Antar Kado ke Rumah", page = "xmas", kind = "toggle", rowOrder = 82,
         key = nil,
         get = function() return giftOn end,
         run = function()
@@ -5190,7 +5184,7 @@ end)()
     })
 
     addFeature({
-        id = "giftAutoWrap", name = "Bungkus Kado Otomatis Jika Habis", page = "event", kind = "toggle", rowOrder = 83,
+        id = "giftAutoWrap", name = "Bungkus Kado Otomatis Jika Habis", page = "xmas", kind = "toggle", rowOrder = 83,
         key = nil,
         get = function() return X.giftCfg.autoWrap end,
         run = function()
@@ -5201,7 +5195,7 @@ end)()
 
     for i, r in ipairs(GIFT_ORDER) do
         addFeature({
-            id = "giftColor" .. r, name = "Antar Kado " .. GIFT_COLOR[r] .. " (" .. r .. ")", page = "event", kind = "toggle",
+            id = "giftColor" .. r, name = "Antar Kado " .. GIFT_COLOR[r] .. " (" .. r .. ")", page = "xmas", kind = "toggle",
             rowOrder = 84 + i,
             key = nil,
             get = function() return X.giftCfg.colors[r] == true end,
@@ -5213,7 +5207,7 @@ end)()
     end
 
     addFeature({
-        id = "giftWrapOnce", name = "Bungkus Kado Sekarang (1x)", page = "event", kind = "action", rowOrder = 93,
+        id = "giftWrapOnce", name = "Bungkus Kado Sekarang (1x)", page = "xmas", kind = "action", rowOrder = 93,
         key = nil,
         run = function()
             if giftOn then
@@ -5486,7 +5480,7 @@ end)()
     end
 
     addFeature({
-        id = "luckNotif", name = "Notifikasi Luck Server", page = "event", kind = "toggle", rowOrder = 102,
+        id = "luckNotif", name = "Notifikasi Luck Server", page = "notif", kind = "toggle", rowOrder = 102,
         key = nil,
         get = function() return luckOn end,
         run = function()
@@ -5507,7 +5501,7 @@ end)()
     })
 
     addFeature({
-        id = "luckScan", name = "Scan Sumber Luck (salin hasil)", page = "event", kind = "action", rowOrder = 107,
+        id = "luckScan", name = "Scan Sumber Luck (salin hasil)", page = "notif", kind = "action", rowOrder = 107,
         key = nil,
         run = function()
             local lines = {"ArchHub scan luck server"}
@@ -5533,7 +5527,7 @@ end)()
     })
 
     addFeature({
-        id = "luckNotifTest", name = "Tes Notifikasi (+ webhook)", page = "event", kind = "action", rowOrder = 105,
+        id = "luckNotifTest", name = "Tes Notifikasi (+ webhook)", page = "notif", kind = "action", rowOrder = 105,
         key = nil,
         run = function()
             local v = readLuck()
@@ -6731,7 +6725,8 @@ end
 
 -- isi baris fitur ke tiap halaman
 do
-    local holders = {route = pages.route, rec = recRight, settings = pages.settings, auto = pages.auto, event = pages.event}
+    local holders = {route = pages.route, rec = recRight, settings = pages.settings, auto = pages.auto,
+        amethyst = pages.amethyst, xmas = pages.xmas, notif = pages.notif}
     for _, def in ipairs(features) do
         if holders[def.page] then
             buildFeatureRow(holders[def.page], def, def.rowOrder or def.order)
@@ -6968,8 +6963,8 @@ end
     sectionTitle(page, "TOOLS", 45)
     noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 48, T.muted, 44)
 
-    -- PAGE EVENT (fungsi baris dipinjam dari tab Auto)
-    local ev = pages.event
+    -- PAGE EVENT: Amethyst Falls / Christmas / Notifikasi (fungsi baris dipinjam dari tab Auto)
+    local ev = pages.amethyst
     sectionTitle(ev, "EVENT AMETHYST FALLS · AZURE", 50)
     X.eventStatusLbl = noteLabel(ev, "Event: mendeteksi...", 51, T.ok, 44)
 
@@ -7017,6 +7012,7 @@ end
         end, ev)
     noteLabel(ev, "Status event dibaca otomatis dari timer game (panel event atau papan timer di gua). Kalau belum terdeteksi, ketik sisa waktu yang tampil di panel ke kolom Sinkron, atau tekan Sinkron saat event baru mulai. Teleport ditunda selama rute/rekam/replay/siklus grill-cook berjalan.", 63, T.muted, 58)
 
+    ev = pages.xmas
     sectionTitle(ev, "KADO NATAL · ANTAR KE RUMAH", 80)
     X.giftStatusLbl = noteLabel(ev, "Kado: OFF", 81, T.ok, 58)
     buildInputRow("Stok Bungkus per Warna", 84, "5",
@@ -7031,6 +7027,7 @@ end
         end, ev)
     noteLabel(ev, "Alur: cari rumah yang minta warna yang kamu nyalakan -> gerobak dipindah ke depan rumah (Simpan/Letakkan) -> pegang kado -> Taruh Kado -> E di pintu. Kalau kado warna itu habis, ke Meja Bungkus Kado dulu (tas maks 60 total, warna yang diminta rumah didahulukan). Warna yang dimatikan tidak diantar & tidak dibungkus.", 94, T.muted, 72)
 
+    ev = pages.notif
     sectionTitle(ev, "NOTIFIKASI LUCK SERVER", 100)
     X.luckStatusLbl = noteLabel(ev, "Luck server: OFF", 101, T.ok, 44)
     buildInputRow("Ambang Luck Server", 103, "10000000",
@@ -7057,6 +7054,7 @@ end
         end, ev)
     noteLabel(ev, "Cek tiap 10 detik. Notifikasi muncul sekali tiap kali luck naik melewati ambang (muncul lagi kalau sempat turun lalu naik). Kalau tulisan 'belum terbaca', buka Pengaturan -> Statistik sekali. Webhook Discord dipakai supaya notif sampai ke HP walau kamu tidak sedang melihat layar; kosongkan kalau tidak perlu.", 106, T.muted, 72)
 
+    ev = pages.amethyst
     sectionTitle(ev, "MACHINE ROD · KALIBRASI MUTASI", 70)
     X.machineStatusLbl = noteLabel(ev, "Machine Rod: idle", 71, T.ok, 96)
     buildInputRow("Ambang PERFECT (isi bar)", 77, "0.985",
@@ -7180,7 +7178,7 @@ local currentTab = "wp"
 
 local function makeTab(id, text, order)
     local btn = make("TextButton", sidebar, {
-        Size = UDim2.new(1, 0, 0, 36),
+        Size = UDim2.new(1, -6, 0, 32),
         LayoutOrder = order,
         BackgroundColor3 = T.panel,
         Text = "",
@@ -7235,12 +7233,13 @@ local function setTabActive(tab, active)
 end
 
 makeTab("wp", "Waypoint", 1)
-makeTab("route", "Route", 2)
 makeTab("rec", "Record", 3)
-makeTab("auto", "Auto", 4)
-makeTab("event", "Event", 5)
-makeTab("pinned", "Pinned", 6)
-makeTab("settings", "Settings", 7)
+makeTab("auto", "Cook & Grill", 4)
+makeTab("amethyst", "Amethyst Falls", 5)
+makeTab("xmas", "Christmas", 6)
+makeTab("notif", "Notifikasi", 7)
+makeTab("pinned", "Pinned", 8)
+makeTab("settings", "Settings", 9)
 
 showTab = function(name)
     for id, page in pairs(pages) do
@@ -7374,7 +7373,7 @@ do
 local loadedOk, loadedA, loadedB = Storage.loadMap()
 local migrated = Storage.migrateLegacy()
 
-local initMsg = "ArchHub siap · B minimize · N route · R record · P replay"
+local initMsg = "ArchHub siap · B minimize · R record · P replay"
 local initColor = T.accent
 if loadedOk then
     initMsg = string.format("Dimuat: %d waypoint, %d rekaman · ArchHub siap", loadedA, loadedB)
