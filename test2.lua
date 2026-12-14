@@ -4484,6 +4484,69 @@ do
     end
 
     ---------------------------------------------------------------
+    -- KLIK PINTAR: coba beberapa cara menekan tombol dan cek hasilnya.
+    -- Tombol kado/gerobak kadang punya koneksi MouseButton1Click hanya untuk suara,
+    -- sementara aksinya ada di Activated -> klik koneksi biasa "berhasil" tapi tidak
+    -- terjadi apa-apa. Cara yang terbukti berhasil diingat per jenis tombol.
+    ---------------------------------------------------------------
+    local function fireSignal(btn, signalName)
+        if type(getconnections) ~= "function" then return false end
+        local okS, sig = pcall(function() return btn[signalName] end)
+        if not okS or not sig then return false end
+        local okC, conns = pcall(getconnections, sig)
+        if not okC or type(conns) ~= "table" or #conns == 0 then return false end
+        local fired = false
+        for _, conn in ipairs(conns) do
+            if conn.Enabled ~= false then
+                local okF = pcall(function() conn:Fire() end)
+                if not okF and type(conn.Function) == "function" then
+                    okF = pcall(conn.Function)
+                end
+                fired = fired or okF
+            end
+        end
+        return fired
+    end
+
+    local CLICK_METHODS = {
+        {name = "mode klik", fn = function(b) return X.uiClick(b) end},
+        {name = "virtual", fn = function(b) return X.uiClick(b, true) end},
+        {name = "Activated", fn = function(b) return fireSignal(b, "Activated") end},
+        {name = "MouseButton1Click", fn = function(b) return fireSignal(b, "MouseButton1Click") end},
+        {name = "Down/Up", fn = function(b)
+            local a = fireSignal(b, "MouseButton1Down")
+            local c = fireSignal(b, "MouseButton1Up")
+            return a or c
+        end},
+    }
+    local preferredClick = {}   -- [jenis] = index CLICK_METHODS yang terakhir berhasil
+
+    -- getBtn() mengembalikan tombol terkini; done() = efek yang diharapkan sudah terjadi
+    local function smartClick(kind, getBtn, done, token, timeout)
+        if done() then return true end
+        local order = {}
+        if preferredClick[kind] then table.insert(order, preferredClick[kind]) end
+        for i = 1, #CLICK_METHODS do
+            if i ~= preferredClick[kind] then table.insert(order, i) end
+        end
+        for _, i in ipairs(order) do
+            if token and not alive(token) then return false end
+            local btn = getBtn()
+            if not btn then
+                gUntil(function() btn = getBtn() return btn ~= nil end, 1.5, token)
+                if not btn then return done() end
+            end
+            if CLICK_METHODS[i].fn(btn) then
+                if gUntil(done, timeout or 1.8, token) then
+                    preferredClick[kind] = i
+                    return true
+                end
+            end
+        end
+        return done()
+    end
+
+    ---------------------------------------------------------------
     -- HUD gerobak (XmasGiftHud.Bar): satu tombol yang teksnya berganti
     ---------------------------------------------------------------
     local function hudButton(pattern)
@@ -4500,13 +4563,6 @@ do
             end
         end
         return nil
-    end
-
-    local function clickHud(pattern, token)
-        local btn = hudButton(pattern)
-        if not btn then return false end
-        X.uiClick(btn)
-        return gWait(0.3, token)
     end
 
     local function cartModel()
@@ -4533,47 +4589,94 @@ do
         return gUntil(function() return tool.Parent == char end, 2, token)
     end
 
-    -- pastikan gerobak terparkir dekat posisi berdiri sekarang
+    local function cartPrompt()
+        local m = cartModel()
+        return m and m:FindFirstChild("UsePrompt", true)
+    end
+
+    local function attr(name) return player:GetAttribute(name) end
+
+    -- lepas gerobak yang sedang ditarik; return true kalau sudah lepas
+    local function releaseCart(token)
+        if attr("XmasCartAttached") ~= true then return true end
+        setGiftStatus("Kado: melepas gerobak...")
+        if not gUntil(function() return hudButton("lepas") ~= nil end, 3, token) then
+            return attr("XmasCartAttached") ~= true
+        end
+        return smartClick("hud", function() return (hudButton("lepas")) end,
+            function() return attr("XmasCartAttached") ~= true end, token, 2)
+    end
+
+    -- pastikan gerobak terparkir (tidak ditarik) dekat posisi berdiri sekarang
     local function ensureCart(nearPos, token)
-        if player:GetAttribute("XmasCartOwned") == false then
+        if attr("XmasCartOwned") == false then
             return false, "Belum punya Gerobak Santa"
         end
-        if player:GetAttribute("XmasCartAttached") == true then
-            clickHud("lepas", token)
-            gUntil(function() return player:GetAttribute("XmasCartAttached") ~= true end, 3, token)
-        end
-        local cp = cartPos()
-        if player:GetAttribute("XmasCartOut") == true and cp and (cp - nearPos).Magnitude <= 14 then
-            return true
-        end
+        local lastErr = "Gerobak tidak bisa disiapkan"
+        for _ = 1, 4 do
+            if not alive(token) then return false, "Dihentikan" end
 
-        -- pindahkan: pegang alat Gerobak Santa -> Simpan -> Letakkan (di depan karakter)
-        local bp = player:FindFirstChildOfClass("Backpack")
-        local tool = (player.Character and player.Character:FindFirstChild("Gerobak Santa")) or (bp and bp:FindFirstChild("Gerobak Santa"))
-        if not tool then return false, "Alat 'Gerobak Santa' tidak ada di tas" end
-        if not equipTool(tool, token) then return false, "Gagal memegang Gerobak Santa" end
-        gWait(0.4, token)
+            -- 1) sedang ditarik -> lepas dulu (dicek ulang, tidak lanjut selama masih menempel)
+            if attr("XmasCartAttached") == true then
+                if not releaseCart(token) then
+                    lastErr = "Gerobak tidak mau dilepas"
+                    gWait(0.5, token)
+                    continue
+                end
+                gWait(0.4, token)
+            end
 
-        if player:GetAttribute("XmasCartOut") == true then
-            setGiftStatus("Kado: menyimpan gerobak untuk dipindah...")
-            if not gUntil(function() return hudButton("simpan") ~= nil end, 3, token) then
-                return false, "Tombol 'Simpan Gerobak' tidak muncul"
+            local cp = cartPos()
+            if attr("XmasCartOut") == true and cp and (cp - nearPos).Magnitude <= 14 then
+                return true
             end
-            clickHud("simpan", token)
-            if not gUntil(function() return player:GetAttribute("XmasCartOut") == false end, 3, token) then
-                return false, "Gerobak tidak tersimpan"
+
+            -- 2) pindahkan lewat alat Gerobak Santa: Simpan (kalau sedang terparkir jauh) lalu Letakkan
+            local bp = player:FindFirstChildOfClass("Backpack")
+            local tool = (player.Character and player.Character:FindFirstChild("Gerobak Santa")) or (bp and bp:FindFirstChild("Gerobak Santa"))
+            if not tool then return false, "Alat 'Gerobak Santa' tidak ada di tas" end
+            if not equipTool(tool, token) then
+                lastErr = "Gagal memegang Gerobak Santa"
+                continue
             end
+            gWait(0.4, token)
+
+            if attr("XmasCartOut") == true then
+                setGiftStatus("Kado: memindah gerobak (simpan)...")
+                local okS = gUntil(function() return hudButton("simpan") ~= nil end, 3, token)
+                    and smartClick("hud", function() return (hudButton("simpan")) end,
+                        function() return attr("XmasCartOut") == false end, token, 2)
+                if not okS then
+                    -- cadangan: tarik gerobak lewat prompt F lalu bawa ke sini
+                    local prompt = cartPrompt()
+                    local pp = prompt and posOf(prompt)
+                    if prompt and pp then
+                        setGiftStatus("Kado: menjemput gerobak...")
+                        tpTo(groundAt(pp + Vector3.new(3, 0, 0)), pp, token)
+                        firePrompt(prompt)
+                        if gUntil(function() return attr("XmasCartAttached") == true end, 3, token) then
+                            tpTo(nearPos, nil, token)
+                            gWait(0.6, token)
+                            releaseCart(token)
+                        end
+                    end
+                    lastErr = "Tombol 'Simpan Gerobak' tidak berfungsi"
+                    continue
+                end
+            end
+
+            setGiftStatus("Kado: meletakkan gerobak di depan rumah...")
+            local okL = gUntil(function() return hudButton("letakkan") ~= nil end, 3, token)
+                and smartClick("hud", function() return (hudButton("letakkan")) end,
+                    function() return attr("XmasCartOut") == true end, token, 2)
+            if not okL then
+                lastErr = "Tombol 'Letakkan Gerobak' tidak berfungsi"
+                continue
+            end
+            gWait(0.5, token)
+            -- loop berikutnya memverifikasi: terparkir, tidak menempel, dan dekat
         end
-        setGiftStatus("Kado: meletakkan gerobak di depan rumah...")
-        if not gUntil(function() return hudButton("letakkan") ~= nil end, 3, token) then
-            return false, "Tombol 'Letakkan Gerobak' tidak muncul"
-        end
-        clickHud("letakkan", token)
-        if not gUntil(function() return player:GetAttribute("XmasCartOut") == true end, 3, token) then
-            return false, "Gerobak tidak terletak"
-        end
-        gWait(0.4, token)
-        return true
+        return false, lastErr
     end
 
     ---------------------------------------------------------------
@@ -4677,8 +4780,9 @@ do
         gWait(0.5, token)
 
         local made, msgs = 0, {}
+        local req = {}
         local okRun, err = pcall(function()
-            local req = requestedCounts()
+            req = requestedCounts()
             local order = {}
             for _, r in ipairs(GIFT_ORDER) do
                 if X.giftCfg.colors[r] and (req[r] or 0) > 0 then table.insert(order, r) end
@@ -4693,7 +4797,17 @@ do
                 while alive(token) do
                     local _, frame = pickerFrame()
                     local row = pickerRow(frame, r)
-                    if not row then break end
+                    if not row then
+                        table.insert(msgs, "baris " .. GIFT_COLOR[r] .. " tidak ada")
+                        break
+                    end
+                    -- catat makanan & isi tas dari menu (dipakai untuk melewati warna yang makanannya habis)
+                    if row.food then srv.food[r] = row.food srv.at = os.clock() end
+                    if row.bag then srv.bag[r] = row.bag end
+                    if (row.food or 0) <= 0 and (req[r] or 0) > 0 and (row.bag or 0) <= 0 then
+                        table.insert(msgs, "makanan " .. GIFT_COLOR[r] .. " habis")
+                        break
+                    end
                     local total, cap = pickerTotal(frame)
                     local free = (cap or BAG_CAP_DEFAULT) - (total or 0)
                     local need = math.min(target - (row.bag or 0), row.food or 0, free)
@@ -4701,12 +4815,16 @@ do
                         if free <= 0 then table.insert(msgs, "tas penuh") end
                         break
                     end
-                    local btn = (need >= 5 and row.plus5) or row.plus1
-                    if not btn then break end
+                    local useFive = need >= 5 and row.plus5 ~= nil
+                    if not (row.plus5 or row.plus1) then break end
                     local before = bagTotal()
                     setGiftStatus(string.format("Kado: bungkus %s (%d/%d) · tas %d/%d", GIFT_COLOR[r], row.bag or 0, target, total or 0, cap or 60))
-                    X.uiClick(btn)
-                    if gUntil(function() return bagTotal() ~= before end, 3, token) then
+                    local getBtn = function()
+                        local _, fr = pickerFrame()
+                        local rw = pickerRow(fr, r)
+                        return rw and ((useFive and rw.plus5) or rw.plus1)
+                    end
+                    if smartClick("wrap", getBtn, function() return bagTotal() ~= before end, token, 2) then
                         made += math.max(bagTotal() - before, 0)
                         stuck = 0
                         gWait(0.35, token)
@@ -4796,12 +4914,11 @@ do
         else
             local before = bagTotal()
             setGiftStatus(string.format("Kado: taruh Kado %s ke gerobak (%d/%d)", color, inCart, cartCap or 6))
-            clickHud("taruh", token)
-            if not gUntil(function() return bagTotal() < before end, 3, token) then
-                -- coba sekali lagi (kadang klik pertama hanya memfokuskan)
+            local putDone = function() return bagTotal() < before end
+            if not smartClick("hud", function() return (hudButton("taruh")) end, putDone, token, 2.5) then
+                -- pegang ulang lalu coba sekali lagi
                 equipTool(giftTool(rarity), token)
-                clickHud("taruh", token)
-                if not gUntil(function() return bagTotal() < before end, 3, token) then
+                if not smartClick("hud", function() return (hudButton("taruh")) end, putDone, token, 2.5) then
                     return false, "Kado tidak masuk gerobak"
                 end
             end
@@ -4844,7 +4961,13 @@ do
         local parts = {}
         for n = 1, #HOUSE_POS do
             local r = requestOf(n)
-            table.insert(parts, n .. ":" .. (r and GIFT_COLOR[r] or "-"))
+            local note = ""
+            if r and not X.giftCfg.colors[r] then
+                note = "(off)"
+            elseif r and type(srv.food[r]) == "number" and srv.food[r] <= 0 and not haveGift(r) then
+                note = "(makanan habis)"
+            end
+            table.insert(parts, n .. ":" .. (r and GIFT_COLOR[r] or "-") .. note)
         end
         return table.concat(parts, " ")
     end
