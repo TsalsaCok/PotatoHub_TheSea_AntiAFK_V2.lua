@@ -6053,6 +6053,11 @@ end)()
         return list
     end
 
+    -- nama dibandingkan tanpa huruf besar/kecil, spasi, dan simbol ("Baby Azure" = "baby_azure")
+    local function normName(n)
+        return (string.lower(tostring(n or "")):gsub("[^%w]", ""))
+    end
+
     local function equippedPets()
         local list = {}
         for _, a in ipairs({"FollowPetTool", "FollowPetTool2"}) do
@@ -6063,9 +6068,9 @@ end)()
     end
 
     local function isEquipped(name)
-        local low = string.lower(name)
+        local key = normName(name)
         for _, v in ipairs(equippedPets()) do
-            if string.lower(v) == low then return true end
+            if normName(v) == key then return true end
         end
         return false
     end
@@ -6073,9 +6078,9 @@ end)()
     local function sameSet(a, b)
         if #a ~= #b then return false end
         local seen = {}
-        for _, v in ipairs(a) do seen[string.lower(v)] = (seen[string.lower(v)] or 0) + 1 end
+        for _, v in ipairs(a) do seen[normName(v)] = (seen[normName(v)] or 0) + 1 end
         for _, v in ipairs(b) do
-            local k = string.lower(v)
+            local k = normName(v)
             if not seen[k] or seen[k] == 0 then return false end
             seen[k] -= 1
         end
@@ -6098,12 +6103,12 @@ end)()
     X.petOwnedList = ownedPets
 
     local function findPetTool(name)
-        local low = string.lower(name)
+        local key = normName(name)
         local bp = player:FindFirstChildOfClass("Backpack")
         for _, holder in ipairs({player.Character, bp}) do
             if holder then
                 for _, t in ipairs(holder:GetChildren()) do
-                    if t:IsA("Tool") and string.lower(t.Name) == low then return t end
+                    if t:IsA("Tool") and normName(t.Name) == key then return t end
                 end
             end
         end
@@ -6151,7 +6156,13 @@ end)()
 
     local function closeMenu(token)
         if not menuFrame() then return true end
-        if clickUntil(closeButton, function() return menuFrame() == nil end, token, "petClose") then return true end
+        -- tombol tutup: klik virtual saja (memanggil koneksi tutup bisa bikin menu macet)
+        for _ = 1, 2 do
+            local b = closeButton()
+            if b and X.uiClick then pcall(X.uiClick, b, true) end
+            if pUntil(function() return menuFrame() == nil end, 0.8, token) then return true end
+        end
+        if clickUntil(closeButton, function() return menuFrame() == nil end, token, "petClose", 0.8) then return true end
         pcall(function() player.PlayerGui.PET.MenuFrame.Visible = false end)
         return menuFrame() == nil
     end
@@ -6171,7 +6182,7 @@ end)()
             pcall(function() hum:EquipTool(tool) end)
             local shown = pUntil(function()
                 local t = menuTitle()
-                return t ~= nil and string.lower(t) == string.lower(name) and equipButton() ~= nil
+                return t ~= nil and normName(t) == normName(name) and equipButton() ~= nil
             end, 3, token)
             if shown then
                 local want = wantOn and "equip" or "unequip"
@@ -6188,8 +6199,8 @@ end)()
                     local b = equipButton()
                     return b ~= nil and b:IsA("TextButton") and string.lower(b.Text) == wantText
                 end, token, "petEquip", 3.5)
-                if okClick then
-                    pUntil(function() return isEquipped(name) == wantOn end, 3, token)
+                if okClick and pUntil(function() return isEquipped(name) == wantOn end, 3, token) then
+                    closeMenu(token)
                     return true
                 end
             end
@@ -6283,6 +6294,13 @@ end)()
         end
         if ok and not sameSet(equippedPets(), target) then
             pUntil(function() return sameSet(equippedPets(), target) end, 2, token)
+        end
+        -- hanya dianggap berhasil kalau pet yang terpasang benar-benar sama dengan preset;
+        -- kalau tidak, loop masuk jeda 60 dtk (bukan mengulang terus sampai tidak bisa mancing)
+        if ok and not sameSet(equippedPets(), target) then
+            local eqNow = equippedPets()
+            ok, msg = false, "terpasang " .. (#eqNow > 0 and table.concat(eqNow, " + ") or "tidak ada")
+                .. ", preset " .. table.concat(target, " + ") .. " (nama beda?)"
         end
         closeMenu(token)
         pcall(function() if hum then hum:UnequipTools() end end)
