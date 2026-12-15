@@ -6248,16 +6248,41 @@ end)()
         if held and held:GetAttribute("IsPet") == true then held = nil end
 
         local ok, msg = true, nil
-        -- game mengharuskan lepas semua pet dulu baru pasang yang baru
-        for _, n in ipairs(current) do
-            local okU, m = setPet(n, false, token)
-            if not okU then ok, msg = false, m break end
+        local function inList(list, n)
+            local low = string.lower(n)
+            for _, v in ipairs(list) do if string.lower(v) == low then return true end end
+            return false
         end
-        if ok then
-            for _, n in ipairs(target) do
-                local okE, m = setPet(n, true, token)
-                if not okE then ok, msg = false, m break end
+        -- 1) lepas hanya pet yang TIDAK ada di preset (preset 1 pet: pet lain dilepas,
+        --    pet preset yang sudah terpasang dibiarkan)
+        for _, n in ipairs(current) do
+            if not inList(target, n) then
+                local okU, m = setPet(n, false, token)
+                if not okU then ok, msg = false, m break end
             end
+        end
+        -- 2) pasang pet preset yang belum terpasang
+        local function equipMissing()
+            for _, n in ipairs(target) do
+                if not isEquipped(n) then
+                    local okE, m = setPet(n, true, token)
+                    if not okE then return false, m end
+                end
+            end
+            return true
+        end
+        if ok then ok, msg = equipMissing() end
+        -- 3) cadangan: kalau masih gagal, lepas semua pet lalu pasang ulang dari awal
+        if not ok and token == petToken then
+            ok, msg = true, nil
+            for _, n in ipairs(equippedPets()) do
+                local okU, m = setPet(n, false, token)
+                if not okU then ok, msg = false, m break end
+            end
+            if ok then ok, msg = equipMissing() end
+        end
+        if ok and not sameSet(equippedPets(), target) then
+            pUntil(function() return sameSet(equippedPets(), target) end, 2, token)
         end
         closeMenu(token)
         pcall(function() if hum then hum:UnequipTools() end end)
@@ -8481,6 +8506,7 @@ end
                     if n ~= "" then table.insert(list, n) end
                 end
                 if #list > 2 then toast("Maksimal 2 pet, sisanya diabaikan", T.warn) end
+                if #list == 1 then toast("Preset 1 pet: pet lain akan dilepas", T.muted) end
                 X.petCfg.presets[key] = table.concat(list, ", ", 1, math.min(2, #list))
             end, ev)
     end
@@ -8488,7 +8514,7 @@ end
     petInput("Pulau Natal", "natal", 5)
     petInput("Lokasi Lain (kosong = biarkan)", "other", 6)
     X.petListLbl = noteLabel(ev, "Pet di tas: tekan 'Cek Lokasi & Daftar Pet' untuk melihat nama yang benar.", 9, T.muted, 44)
-    noteLabel(ev, "Tulis nama pet persis seperti di tas, pisahkan dengan koma (maks 2). Lokasi dicek tiap 1,5 detik; pet diganti setelah 3 detik di lokasi baru. Caranya sama seperti manual: pegang pet -> popup -> Unequip semua -> Equip pet preset -> tutup popup, lalu alat yang tadi dipegang (rod) dipegang lagi dan tombol Auto rod dinyalakan kalau masih OFF. Ditunda saat grill/cook, Machine Rod, antar kado, rekam, atau replay berjalan. Gua Event dikenali dari Spot Event yang tersimpan di tab Amethyst Falls.", 10, T.muted, 86)
+    noteLabel(ev, "Tulis nama pet persis seperti di tas, pisahkan dengan koma (boleh 1 atau 2 pet). Lokasi dicek tiap 1,5 detik; pet diganti setelah 3 detik di lokasi baru. Caranya sama seperti manual: pegang pet -> popup -> Unequip pet yang bukan preset -> Equip pet preset yang belum terpasang -> tutup popup, lalu alat yang tadi dipegang (rod) dipegang lagi dan tombol Auto rod dinyalakan kalau masih OFF. Ditunda saat grill/cook, Machine Rod, antar kado, rekam, atau replay berjalan. Gua Event dikenali dari Spot Event yang tersimpan di tab Amethyst Falls.", 10, T.muted, 86)
 
     ev = pages.amethyst
     sectionTitle(ev, "MACHINE ROD · KALIBRASI MUTASI", 70)
