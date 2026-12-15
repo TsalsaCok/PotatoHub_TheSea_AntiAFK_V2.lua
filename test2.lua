@@ -123,7 +123,7 @@ local autoCfg = {
     cookRecipe = "",      -- kosong = kartu pertama
     cookPlus = 0,         -- berapa kali klik tombol +
     cookWait = 450,       -- detik sesi masak (7m30s); masak lagi baru bisa setelah sesi selesai
-    clickMode = "Auto",   -- "Auto" | "Virtual" | "Koneksi" (cara menekan tombol GUI)
+    clickMode = "Koneksi", -- "Koneksi" (panggil fungsi tombol) | "Virtual" (klik mouse virtual)
     bagRefresh = true,    -- buka tas + bolak-balik tab sebelum grill supaya daftar ikan ter-refresh
     bagSell = false,      -- jual makanan ke Token lewat tas sebelum tiap siklus Cook
     autoBuy = false,      -- beli bahan toko (Bahan Roti, Bumbu Dapur, ...) saat bahan kurang
@@ -2289,9 +2289,7 @@ addFeature({
             local ok, n = pcall(identifyexecutor)
             if ok and type(n) == "string" then name = string.lower(n) end
         end
-        if string.find(name, "xeno", 1, true) then
-            return "Virtual"
-        end
+        -- Auto (config lama) = Koneksi: tombol ditekan dengan memanggil fungsinya, tanpa klik
         return "Koneksi"
     end
 
@@ -2382,8 +2380,8 @@ addFeature({
             return connectionClick(btn)
         end
 
-        if connectionClick(btn) then return true end
-        return virtualClick(btn)
+        -- mode Koneksi: hanya panggil fungsi tombol, tidak ada klik mouse
+        return connectionClick(btn)
     end
     X.uiClick, X.uiConnClick = clickButton, connectionClick
     X.clickMode = resolveClickMode
@@ -2462,11 +2460,12 @@ addFeature({
         local okD, d0 = pcall(done)
         if okD and d0 then return true, "sudah" end
         local order = {}
-        if robustPref[kind] then table.insert(order, robustPref[kind]) end
+        local virtualMode = resolveClickMode() == "Virtual"
+        if robustPref[kind] and (virtualMode or robustPref[kind] ~= 1) then table.insert(order, robustPref[kind]) end
         -- urutan awal mengikuti Metode Klik
         -- mode Virtual (mis. Xeno): getconnections hanya mengembalikan koneksi palsu
         -- (CoreGui Locales) -> klik virtual diulang dulu baru cara lain.
-        local first = resolveClickMode() == "Virtual" and {1, 1, 2, 3, 4, 5} or {2, 3, 4, 1, 5}
+        local first = virtualMode and {1, 1, 2, 3, 4, 5} or {2, 3, 4, 5}
         for _, i in ipairs(first) do
             if i ~= robustPref[kind] or i == 1 then table.insert(order, i) end
         end
@@ -7565,7 +7564,7 @@ end)()
             if validTab(a.grillTab) then autoCfg.grillTab = a.grillTab end
             if validTab(a.cookTab) then autoCfg.cookTab = a.cookTab end
             if type(a.cookRecipe) == "string" then autoCfg.cookRecipe = string.sub(a.cookRecipe, 1, 40) end
-            if a.clickMode == "Auto" or a.clickMode == "Virtual" or a.clickMode == "Koneksi" then
+            if a.clickMode == "Virtual" or a.clickMode == "Koneksi" then
                 autoCfg.clickMode = a.clickMode
             end
             if type(a.bagRefresh) == "boolean" then autoCfg.bagRefresh = a.bagRefresh end
@@ -8190,7 +8189,7 @@ end
     end})
     spotInfo.Text = "Spot: Mancing kosong · Grill kosong · Cook kosong"
 
-    buildCycleRow("Metode Klik", 8, {"Auto", "Virtual", "Koneksi"},
+    buildCycleRow("Metode Klik", 8, {"Koneksi", "Virtual"},
         function() return autoCfg.clickMode end,
         function(v) autoCfg.clickMode = v end)
 
