@@ -186,6 +186,7 @@ X.fishCfg = {
     minW = 0,             -- berat minimal kg (0 = bebas)
     maxW = 0,             -- berat maksimal kg (0 = bebas)
     filterView = false,   -- sembunyikan kartu yang tidak cocok di tas
+    showBar = true,       -- tombol FAV ALL / UNFAV ALL di atas bar filter tas
     favTop = false        -- ikan favorit dikelompokkan di atas
 }
 
@@ -2364,6 +2365,97 @@ addFeature({
     end
     X.uiClick, X.uiConnClick = clickButton, connectionClick
 
+    ---------------------------------------------------------------
+    -- KLIK TERVERIFIKASI: coba beberapa cara sampai efeknya benar-benar terjadi.
+    -- Tombol game kadang punya koneksi MouseButton1Click yang hanya memutar suara,
+    -- atau popup masih beranimasi (posisi bergeser) sehingga klik virtual meleset.
+    -- Cara yang berhasil diingat per jenis tombol.
+    ---------------------------------------------------------------
+    local function fireConns(btn, signalName)
+        if type(getconnections) ~= "function" then return false end
+        local okS, sig = pcall(function() return btn[signalName] end)
+        if not okS or not sig then return false end
+        local okC, conns = pcall(getconnections, sig)
+        if not okC or type(conns) ~= "table" or #conns == 0 then return false end
+        local fired = false
+        for _, conn in ipairs(conns) do
+            if conn.Enabled ~= false then
+                local okF = pcall(function() conn:Fire() end)
+                if not okF and type(conn.Function) == "function" then okF = pcall(conn.Function) end
+                fired = fired or okF
+            end
+        end
+        return fired
+    end
+
+    local function waitStable(btn, maxWait)
+        local t0 = os.clock()
+        local lastP, lastS = btn.AbsolutePosition, btn.AbsoluteSize
+        while os.clock() - t0 < (maxWait or 0.8) do
+            task.wait(0.08)
+            if not btn.Parent then return false end
+            local p, sz = btn.AbsolutePosition, btn.AbsoluteSize
+            if (p - lastP).Magnitude < 0.5 and (sz - lastS).Magnitude < 0.5 then return true end
+            lastP, lastS = p, sz
+        end
+        return true
+    end
+
+    local ROBUST = {
+        {name = "virtual", fn = function(b) waitStable(b) return virtualClick(b) end},
+        {name = "Activated", fn = function(b) return fireConns(b, "Activated") end},
+        {name = "MouseButton1Click", fn = function(b) return fireConns(b, "MouseButton1Click") end},
+        {name = "firesignal", fn = function(b)
+            if type(firesignal) ~= "function" then return false end
+            local ok1 = pcall(firesignal, b.MouseButton1Click)
+            local ok2 = pcall(firesignal, b.Activated)
+            return ok1 or ok2
+        end},
+        {name = "Down/Up", fn = function(b)
+            local a = fireConns(b, "MouseButton1Down")
+            local c = fireConns(b, "MouseButton1Up")
+            return a or c
+        end},
+    }
+    local robustPref = {}
+
+    -- getBtn(): tombol terkini · done(): efek sudah terjadi · return ok, namaCara
+    X.robustClick = function(kind, getBtn, done, isAlive, timeout)
+        local function alive() return not isAlive or isAlive() end
+        local okD, d0 = pcall(done)
+        if okD and d0 then return true, "sudah" end
+        local order = {}
+        if robustPref[kind] then table.insert(order, robustPref[kind]) end
+        -- urutan awal mengikuti Metode Klik
+        local first = resolveClickMode() == "Virtual" and {1, 2, 3, 4, 5} or {2, 3, 4, 1, 5}
+        for _, i in ipairs(first) do
+            if i ~= robustPref[kind] then table.insert(order, i) end
+        end
+        for _, i in ipairs(order) do
+            if not alive() then return false, "dihentikan" end
+            local btn = getBtn()
+            if not (btn and btn.Parent and btn:IsA("GuiButton")) then
+                local okD2, d2 = pcall(done)
+                return okD2 and d2 or false, "tombol hilang"
+            end
+            local okF, fired = pcall(ROBUST[i].fn, btn)
+            if okF and fired then
+                local t0 = os.clock()
+                while os.clock() - t0 < (timeout or 1.6) do
+                    if not alive() then return false, "dihentikan" end
+                    local okC, r = pcall(done)
+                    if okC and r then
+                        robustPref[kind] = i
+                        return true, ROBUST[i].name
+                    end
+                    task.wait(0.05)
+                end
+            end
+        end
+        local okE, e = pcall(done)
+        return okE and e or false, "semua cara gagal"
+    end
+
     end -- blok klik
 
     -- return true kalau menu sudah tertutup
@@ -2868,8 +2960,11 @@ addFeature({
             if not cur then return nil end
             if cur == target then return cur end
             local before = lbl.Text
-            clickButton(cur < target and right or left)
-            if not autoWait(0.12, token) then return nil end
+            local arrow = cur < target and right or left
+            X.robustClick("shopQty", function() return arrow end,
+                function() return lbl.Text ~= before end,
+                function() return token == autoToken end, 0.6)
+            if token ~= autoToken then return nil end
             if lbl.Text == before then
                 stuck += 1
                 if stuck >= 4 then return cur end   -- sudah di batas min/maks
@@ -2909,12 +3004,11 @@ addFeature({
 
             local coinsBefore = coins
             setAutoStatus(string.format("Beli: %s x%d (%s)", name, qty, fmtCoins(price)))
-            clickButton(buyBtn)
-            local okBuy = waitUntil(function()
+            local okBuy = X.robustClick("shopBuy", function() return buyBtn end, function()
                 if string.find(buyBtn.Text, "OK", 1, true) then return true end
                 local c = getCoins()
                 return coinsBefore ~= nil and c ~= nil and c < coinsBefore
-            end, 4, token)
+            end, function() return token == autoToken end, 2.5)
             if token ~= autoToken then return false, "Dihentikan" end
             if not okBuy then
                 return false, "Beli " .. name .. " tidak berhasil (" .. buyBtn.Text .. ")"
@@ -3009,7 +3103,9 @@ addFeature({
         end)
         if token ~= autoToken then return false, "Dihentikan" end
 
-        -- 2) tekan BELI tiap bahan N kali
+        -- 2) tekan BELI tiap bahan N kali. Satu bahan per waktu: server menolak beli yang
+        --    datang bersamaan, jadi bagian ini selalu berurutan (qty tetap diatur bersamaan).
+        parallel = false
         local stopCoins = false
         setAutoStatus(string.format("Beli: borong %d bahan x%d klik...", #items, times))
         runAll(function(it)
@@ -3025,9 +3121,13 @@ addFeature({
                     return
                 end
                 -- tunggu tombol siap (bukan sedang "OK!")
-                waitUntil(function() return not string.find(it.btn.Text, "OK", 1, true) end, 2, token)
-                clickButton(it.btn)
-                local okBuy = waitUntil(function() return string.find(it.btn.Text, "OK", 1, true) ~= nil end, 2.5, token)
+                waitUntil(function() return not string.find(it.btn.Text, "OK", 1, true) end, 2.5, token)
+                local coinsBefore = getCoins()
+                local okBuy = X.robustClick("shopBuy", function() return it.btn end, function()
+                    if string.find(it.btn.Text, "OK", 1, true) then return true end
+                    local c = getCoins()
+                    return coinsBefore ~= nil and c ~= nil and c < coinsBefore
+                end, function() return token == autoToken end, 2.5)
                 if okBuy then
                     it.done += 1
                     local st = tonumber(string.match(it.btn.Text, "[xX](%d+)"))
@@ -5999,35 +6099,15 @@ end)()
         return nil
     end
 
-    local CLICK = {
-        function(b) return X.uiClick and X.uiClick(b) end,
-        function(b) return X.fireSignal and X.fireSignal(b, "Activated") end,
-        function(b) return X.fireSignal and X.fireSignal(b, "MouseButton1Click") end,
-        function(b) return X.uiClick and X.uiClick(b, true) end,
-    }
-    local preferred = nil
-
-    local function clickUntil(getBtn, done, token)
-        if done() then return true end
-        local order = {}
-        if preferred then table.insert(order, preferred) end
-        for i = 1, #CLICK do if i ~= preferred then table.insert(order, i) end end
-        for _, i in ipairs(order) do
-            if token ~= petToken then return false end
-            local b = getBtn()
-            if not b then return done() end
-            local ok, fired = pcall(CLICK[i], b)
-            if ok and fired and pUntil(done, 1.5, token) then
-                preferred = i
-                return true
-            end
-        end
-        return done()
+    local function clickUntil(getBtn, done, token, kind)
+        if not X.robustClick then return done() end
+        local ok = X.robustClick(kind or "petBtn", getBtn, done, function() return token == petToken end, 1.8)
+        return ok
     end
 
     local function closeMenu(token)
         if not menuFrame() then return true end
-        if clickUntil(closeButton, function() return menuFrame() == nil end, token) then return true end
+        if clickUntil(closeButton, function() return menuFrame() == nil end, token, "petClose") then return true end
         pcall(function() player.PlayerGui.PET.MenuFrame.Visible = false end)
         return menuFrame() == nil
     end
@@ -6055,7 +6135,9 @@ end)()
                     local b = equipButton()
                     return b and b:IsA("TextButton") and string.lower(b.Text) == want
                 end, 1, token)
-                if clickUntil(equipButton, function() return isEquipped(name) == wantOn end, token) then
+                -- tunggu animasi popup selesai supaya klik tidak meleset
+                pWait(0.35, token)
+                if clickUntil(equipButton, function() return isEquipped(name) == wantOn end, token, "petEquip") then
                     return true
                 end
             end
@@ -6093,7 +6175,7 @@ end)()
         end
         if autoRodState() == true then return "Auto rod ON" end
         pWait(0.3, token)
-        if clickUntil(autoRodButton, function() return autoRodState() == true end, token) then
+        if clickUntil(autoRodButton, function() return autoRodState() == true end, token, "autoRod") then
             return "Auto rod dinyalakan"
         end
         return "gagal menyalakan Auto rod"
@@ -6405,10 +6487,29 @@ end)()
         return t:find("⭐", 1, true) ~= nil or t:find("★", 1, true) ~= nil
     end
 
+    -- teks di kotak "Cari ikan / mutasi" milik game (tas -> tab Ikan)
+    local function gameSearchText()
+        local mf = invFrame()
+        local cf = mf and mf:FindFirstChild("ContentFrame")
+        local fb = cf and cf:FindFirstChild("FilterBar")
+        local bg = fb and fb:FindFirstChild("SearchBg")
+        local box = bg and bg:FindFirstChild("FishSearchBox")
+        if box and box:IsA("TextBox") then return box.Text or "" end
+        return ""
+    end
+
+    local function trim(t) return ((t or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+
     local function matches(info)
         local c = X.fishCfg
-        local q = string.lower(((c.name or ""):gsub("^%s+", ""):gsub("%s+$", "")))
-        if q ~= "" and not string.find(string.lower(info.name), q, 1, true) then return false end
+        -- kolom Cari Nama di ArchHub; kalau kosong pakai kotak pencarian game
+        local q = string.lower(trim(c.name))
+        if q == "" then q = string.lower(trim(gameSearchText())) end
+        if q ~= "" then
+            local inName = string.find(string.lower(info.name), q, 1, true) ~= nil
+            local inMut = info.mutation ~= nil and string.find(string.lower(info.mutation), q, 1, true) ~= nil
+            if not (inName or inMut) then return false end
+        end
         if c.mut == "Bermutasi" and not info.mutation then return false end
         if c.mut == "Tidak Bermutasi" and info.mutation then return false end
         if (c.minW or 0) > 0 and info.weight < c.minW then return false end
@@ -6582,6 +6683,59 @@ end)()
             end
         end)
     end
+
+    -- tombol ★ FAV ALL / ☆ UNFAV ALL menempel di atas bar filter tas (tab Ikan)
+    task.spawn(function()
+        local old = player:WaitForChild("PlayerGui"):FindFirstChild("ArchHubFishBar")
+        if old then old:Destroy() end
+        local bar = Instance.new("ScreenGui")
+        bar.Name = "ArchHubFishBar"
+        bar.ResetOnSpawn = false
+        bar.DisplayOrder = 60
+        bar.Enabled = false
+        bar.Parent = player:WaitForChild("PlayerGui")
+        local holder = make("Frame", bar, {
+            Size = UDim2.fromOffset(196, 26), BackgroundTransparency = 1
+        })
+        make("UIListLayout", holder, {
+            FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6),
+            SortOrder = Enum.SortOrder.LayoutOrder
+        })
+        local function mk(text, order, bg)
+            local b = make("TextButton", holder, {
+                Size = UDim2.fromOffset(95, 26), LayoutOrder = order, BackgroundColor3 = bg,
+                Text = text, TextColor3 = T.dark, Font = Enum.Font.GothamBold, TextSize = 11,
+                AutoButtonColor = true
+            })
+            corner(b, 6)
+            return b
+        end
+        local favB = mk("★ FAV ALL", 1, T.warn)
+        local unfB = mk("☆ UNFAV ALL", 2, T.panel2)
+        unfB.TextColor3 = T.text
+        favB.MouseButton1Click:Connect(function() runFav(true) end)
+        unfB.MouseButton1Click:Connect(function() runFav(false) end)
+
+        while gui.Parent do
+            local show = false
+            if X.fishCfg.showBar ~= false and fishTabOpen() then
+                local mf, g = invFrame()
+                local cf = mf and mf:FindFirstChild("ContentFrame")
+                local fb = cf and cf:FindFirstChild("FilterBar")
+                if fb and fb:IsA("GuiObject") then
+                    show = true
+                    if g and g:IsA("ScreenGui") then bar.IgnoreGuiInset = g.IgnoreGuiInset end
+                    local p, sz = fb.AbsolutePosition, fb.AbsoluteSize
+                    holder.Position = UDim2.fromOffset(p.X + sz.X - 196, p.Y - 30)
+                end
+            end
+            bar.Enabled = show
+            favB.Text = favRunning and "■ STOP" or "★ FAV ALL"
+            unfB.Text = favRunning and "■ STOP" or "☆ UNFAV ALL"
+            task.wait(0.2)
+        end
+        bar:Destroy()
+    end)
 
     addFeature({
         id = "fishFavAll", name = "Favorite All (ikan terfilter)", page = "auto", kind = "action", rowOrder = 208,
@@ -8116,7 +8270,7 @@ end
 
     sectionTitle(page, "FAVORITE IKAN", 200)
     X.fishStatusLbl = noteLabel(page, "Ikan: siap", 201, T.ok, 20)
-    buildInputRow("Cari Nama Ikan", 202, "Azure Serpent",
+    buildInputRow("Cari Nama/Mutasi (kosong = pakai pencarian tas)", 202, "",
         function() return X.fishCfg.name end,
         function(text) X.fishCfg.name = (text:gsub("^%s+", ""):gsub("%s+$", "")) end)
     buildCycleRow("Mutasi", 203, {"Semua", "Bermutasi", "Tidak Bermutasi"},
@@ -8132,7 +8286,7 @@ end
     end
     buildInputRow("Berat Min (kg, 0 = bebas)", 204, "0", function() return X.fishCfg.minW end, kgSetter("minW"))
     buildInputRow("Berat Max (kg, 0 = bebas)", 205, "0", function() return X.fishCfg.maxW end, kgSetter("maxW"))
-    noteLabel(page, "Contoh: nama 'Azure' + Bermutasi -> Favorite All hanya memfavoritkan Azure yang bermutasi. Tas dibuka otomatis ke tab Ikan, lalu tombol bintang tiap kartu ditekan sambil menggulir ke bawah. Tekan lagi untuk berhenti. Saring Tampilan & Favorit di Atas hanya mengubah tampilan di layarmu. Filter rarity/sort bawaan game tetap bisa dipakai bersamaan.", 211, T.muted, 72)
+    noteLabel(page, "Paling mudah: buka tas -> tab Ikan, ketik di kotak 'Cari ikan / mutasi' milik game (nama ikan atau nama mutasi), lalu tekan tombol ★ FAV ALL / ☆ UNFAV ALL yang muncul di atas bar filter tas. Yang diproses hanya ikan yang tampil & cocok. Kolom Cari di sini dipakai kalau diisi (mengalahkan kotak pencarian game). Tas dibuka otomatis ke tab Ikan, lalu tombol bintang tiap kartu ditekan sambil menggulir ke bawah. Tekan lagi untuk berhenti. Saring Tampilan & Favorit di Atas hanya mengubah tampilan di layarmu. Filter rarity/sort bawaan game tetap bisa dipakai bersamaan.", 211, T.muted, 72)
 
     sectionTitle(page, "TOOLS", 45)
     noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 48, T.muted, 44)
