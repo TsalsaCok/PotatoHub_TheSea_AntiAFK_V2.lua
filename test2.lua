@@ -128,6 +128,9 @@ local autoCfg = {
     bagSell = false,      -- jual makanan ke Token lewat tas sebelum tiap siklus Cook
     autoBuy = false,      -- beli bahan toko (Bahan Roti, Bumbu Dapur, ...) saat bahan kurang
     buyMinCoins = 0,      -- jangan beli kalau Coins sesudah beli di bawah angka ini
+    buyMode = "Borong Semua", -- "Borong Semua" (semua bahan qty 100 x buyTimes) | "Yang Kurang"
+    buyTimes = 10,        -- mode Borong: berapa kali tombol BELI ditekan per bahan
+    buyMaxStock = 5000,   -- mode Borong: bahan yang stoknya sudah >= ini tidak dibeli (0 = tanpa batas)
     buyMax = 500          -- maksimal unit yang dibeli per bahan per siklus
 }
 local autoSpots = {grill = nil, cook = nil, fish = nil, toko = nil, event = nil, eventBack = nil} -- CFrame, disimpan per map
@@ -176,6 +179,17 @@ X.giftCfg = {
 }
 X.giftBusy = false      -- true selama satu langkah antar/bungkus kado berjalan
 
+-- Favorite Ikan (filter berlaku untuk Favorite All / Unfavorite All & saring tampilan)
+X.fishCfg = {
+    name = "",            -- cari nama (sebagian), kosong = semua
+    mut = "Semua",        -- "Semua" | "Bermutasi" | "Tidak Bermutasi"
+    minW = 0,             -- berat minimal kg (0 = bebas)
+    maxW = 0,             -- berat maksimal kg (0 = bebas)
+    filterView = false,   -- sembunyikan kartu yang tidak cocok di tas
+    showBar = true,       -- tombol FAV ALL / UNFAV ALL di atas bar filter tas
+    favTop = false        -- ikan favorit dikelompokkan di atas
+}
+
 -- Auto Pasang Pet per Lokasi (nama pet dipisah koma, maks 2)
 X.petCfg = {
     enabled = false,
@@ -192,6 +206,7 @@ X.petBusy = false
 X.luckCfg = {
     enabled = false,
     threshold = 10000000, -- notif kalau luck server >= angka ini
+    linkEvent = false,    -- Auto Teleport Event Amethyst ON/OFF mengikuti ambang ini
     interval = 10,        -- detik antar cek
     webhook = ""          -- URL webhook Discord (opsional, untuk notif ke HP)
 }
@@ -2301,10 +2316,28 @@ addFeature({
         if not VirtualInputManager then return false end
         scrollIntoView(btn)
 
-        local center = btn.AbsolutePosition + btn.AbsoluteSize / 2
-        local sg = btn:FindFirstAncestorWhichIsA("ScreenGui")
-        if not (sg and sg.IgnoreGuiInset) then
-            center = center + GuiService:GetGuiInset()
+        -- AbsolutePosition selalu dihitung dari bawah top bar (juga untuk ScreenGui
+        -- IgnoreGuiInset), sedangkan VirtualInputManager memakai koordinat layar penuh.
+        -- Terbukti dari diagnosa: klik BELI hanya masuk kalau ditambah GuiInset.
+        local center = btn.AbsolutePosition + btn.AbsoluteSize / 2 + GuiService:GetGuiInset()
+
+        -- panel ArchHub (DisplayOrder lebih tinggi) bisa menutupi tombol game, terutama
+        -- di jendela kecil -> klik virtual kena panel. Sembunyikan sebentar saat klik.
+        local hidden = false
+        if gui and gui.Enabled then
+            local raw = btn.AbsolutePosition + btn.AbsoluteSize / 2
+            for _, f in ipairs({main, miniIcon}) do
+                if f and f.Visible then
+                    local p, sz = f.AbsolutePosition, f.AbsoluteSize
+                    if raw.X >= p.X - 4 and raw.X <= p.X + sz.X + 4 and raw.Y >= p.Y - 4 and raw.Y <= p.Y + sz.Y + 4 then
+                        hidden = true
+                    end
+                end
+            end
+            if hidden then
+                gui.Enabled = false
+                task.wait(0.05)
+            end
         end
 
         local okV = pcall(function()
@@ -2312,6 +2345,10 @@ addFeature({
             task.wait(0.08)
             VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 0)
         end)
+        if hidden then
+            task.wait(0.05)
+            gui.Enabled = true
+        end
         return okV
     end
 
@@ -2349,6 +2386,114 @@ addFeature({
         return virtualClick(btn)
     end
     X.uiClick, X.uiConnClick = clickButton, connectionClick
+    X.clickMode = resolveClickMode
+    -- klik virtual cepat (tanpa scroll/sembunyi panel) untuk tombol yang butuh tepat waktu
+    X.fastVirtualClick = function(btn)
+        if not (VirtualInputManager and btn and btn.Parent) then return false end
+        local c = btn.AbsolutePosition + btn.AbsoluteSize / 2 + GuiService:GetGuiInset()
+        local ok = pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, true, game, 0)
+        end)
+        if ok then
+            task.delay(0.03, function()
+                pcall(function() VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, false, game, 0) end)
+            end)
+        end
+        return ok
+    end
+
+    ---------------------------------------------------------------
+    -- KLIK TERVERIFIKASI: coba beberapa cara sampai efeknya benar-benar terjadi.
+    -- Tombol game kadang punya koneksi MouseButton1Click yang hanya memutar suara,
+    -- atau popup masih beranimasi (posisi bergeser) sehingga klik virtual meleset.
+    -- Cara yang berhasil diingat per jenis tombol.
+    ---------------------------------------------------------------
+    local function fireConns(btn, signalName)
+        if type(getconnections) ~= "function" then return false end
+        local okS, sig = pcall(function() return btn[signalName] end)
+        if not okS or not sig then return false end
+        local okC, conns = pcall(getconnections, sig)
+        if not okC or type(conns) ~= "table" or #conns == 0 then return false end
+        local fired = false
+        for _, conn in ipairs(conns) do
+            if conn.Enabled ~= false then
+                local okF = pcall(function() conn:Fire() end)
+                if not okF and type(conn.Function) == "function" then okF = pcall(conn.Function) end
+                fired = fired or okF
+            end
+        end
+        return fired
+    end
+
+    local function waitStable(btn, maxWait)
+        local t0 = os.clock()
+        local lastP, lastS = btn.AbsolutePosition, btn.AbsoluteSize
+        while os.clock() - t0 < (maxWait or 0.8) do
+            task.wait(0.08)
+            if not btn.Parent then return false end
+            local p, sz = btn.AbsolutePosition, btn.AbsoluteSize
+            if (p - lastP).Magnitude < 0.5 and (sz - lastS).Magnitude < 0.5 then return true end
+            lastP, lastS = p, sz
+        end
+        return true
+    end
+
+    local ROBUST = {
+        {name = "virtual", fn = function(b) waitStable(b) return virtualClick(b) end},
+        {name = "Activated", fn = function(b) return fireConns(b, "Activated") end},
+        {name = "MouseButton1Click", fn = function(b) return fireConns(b, "MouseButton1Click") end},
+        {name = "firesignal", fn = function(b)
+            if type(firesignal) ~= "function" then return false end
+            local ok1 = pcall(firesignal, b.MouseButton1Click)
+            local ok2 = pcall(firesignal, b.Activated)
+            return ok1 or ok2
+        end},
+        {name = "Down/Up", fn = function(b)
+            local a = fireConns(b, "MouseButton1Down")
+            local c = fireConns(b, "MouseButton1Up")
+            return a or c
+        end},
+    }
+    local robustPref = {}
+
+    -- getBtn(): tombol terkini · done(): efek sudah terjadi · return ok, namaCara
+    X.robustClick = function(kind, getBtn, done, isAlive, timeout)
+        local function alive() return not isAlive or isAlive() end
+        local okD, d0 = pcall(done)
+        if okD and d0 then return true, "sudah" end
+        local order = {}
+        if robustPref[kind] then table.insert(order, robustPref[kind]) end
+        -- urutan awal mengikuti Metode Klik
+        -- mode Virtual (mis. Xeno): getconnections hanya mengembalikan koneksi palsu
+        -- (CoreGui Locales) -> klik virtual diulang dulu baru cara lain.
+        local first = resolveClickMode() == "Virtual" and {1, 1, 2, 3, 4, 5} or {2, 3, 4, 1, 5}
+        for _, i in ipairs(first) do
+            if i ~= robustPref[kind] or i == 1 then table.insert(order, i) end
+        end
+        for _, i in ipairs(order) do
+            if not alive() then return false, "dihentikan" end
+            local btn = getBtn()
+            if not (btn and btn.Parent and btn:IsA("GuiButton")) then
+                local okD2, d2 = pcall(done)
+                return okD2 and d2 or false, "tombol hilang"
+            end
+            local okF, fired = pcall(ROBUST[i].fn, btn)
+            if okF and fired then
+                local t0 = os.clock()
+                while os.clock() - t0 < (timeout or 1.6) do
+                    if not alive() then return false, "dihentikan" end
+                    local okC, r = pcall(done)
+                    if okC and r then
+                        robustPref[kind] = i
+                        return true, ROBUST[i].name
+                    end
+                    task.wait(0.05)
+                end
+            end
+        end
+        local okE, e = pcall(done)
+        return okE and e or false, "semua cara gagal"
+    end
 
     end -- blok klik
 
@@ -2490,7 +2635,7 @@ addFeature({
     end
     end -- blok tas
 
-    local grillCycle, cookCycle
+    local grillCycle, cookCycle, fillStockCycle
     do
     local GRILL_PROMPT = "GilingPrompt_EDIT"
     local COOK_PROMPT = "KomporPrompt_EDIT"
@@ -2854,8 +2999,11 @@ addFeature({
             if not cur then return nil end
             if cur == target then return cur end
             local before = lbl.Text
-            clickButton(cur < target and right or left)
-            if not autoWait(0.12, token) then return nil end
+            local arrow = cur < target and right or left
+            X.robustClick("shopQty", function() return arrow end,
+                function() return lbl.Text ~= before end,
+                function() return token == autoToken end, 0.6)
+            if token ~= autoToken then return nil end
             if lbl.Text == before then
                 stuck += 1
                 if stuck >= 4 then return cur end   -- sudah di batas min/maks
@@ -2895,12 +3043,11 @@ addFeature({
 
             local coinsBefore = coins
             setAutoStatus(string.format("Beli: %s x%d (%s)", name, qty, fmtCoins(price)))
-            clickButton(buyBtn)
-            local okBuy = waitUntil(function()
+            local okBuy = X.robustClick("shopBuy", function() return buyBtn end, function()
                 if string.find(buyBtn.Text, "OK", 1, true) then return true end
                 local c = getCoins()
                 return coinsBefore ~= nil and c ~= nil and c < coinsBefore
-            end, 4, token)
+            end, function() return token == autoToken end, 2.5)
             if token ~= autoToken then return false, "Dihentikan" end
             if not okBuy then
                 return false, "Beli " .. name .. " tidak berhasil (" .. buyBtn.Text .. ")"
@@ -2918,8 +3065,137 @@ addFeature({
         return true, bought
     end
 
+    -- MODE BORONG: semua bahan di toko diset qty 100 lalu tombol BELI ditekan N kali.
+    -- Klik lewat koneksi -> semua bahan diproses bersamaan; klik virtual -> satu per satu
+    -- (mouse virtual hanya satu, jadi tidak bisa paralel).
+    X.bahanStock = X.bahanStock or {}   -- [nama bahan] = stok terakhir yang terbaca
+
+    local function buyAllBulk(main, token, needs, fillTarget)
+        local needed = {}
+        for _, n in ipairs(needs or {}) do needed[string.lower(n.name)] = true end
+        local cap = fillTarget or autoCfg.buyMaxStock
+        local bagStock = {}
+        local function full(it)
+            if cap <= 0 then return false end
+            -- mode isi stok: hanya percaya angka dari tas (cache sesi bisa basi karena dipakai masak)
+            local st = it.stock or bagStock[it.name] or (not fillTarget and X.bahanStock[it.name] or nil)
+            return st ~= nil and st >= cap
+        end
+        local items = {}
+        for _, d in ipairs(main:GetDescendants()) do
+            if d:IsA("GuiButton") and string.sub(d.Name, 1, 5) == "Beli_" and d.Parent then
+                table.insert(items, {name = string.sub(d.Name, 6), btn = d, frame = d.Parent, done = 0, fail = nil})
+            end
+        end
+        if #items == 0 then return false, "daftar bahan di toko tidak ditemukan" end
+        -- stok dari tas (kalau terbaca) dipakai lebih dulu
+        if X.readBahanStock then
+            local okS, bag = pcall(X.readBahanStock)
+            if okS and type(bag) == "table" then
+                for name, n in pairs(bag) do
+                    X.bahanStock[name] = n
+                    bagStock[name] = n
+                end
+            end
+        end
+        local skipped = {}
+        local kept = {}
+        for _, it in ipairs(items) do
+            -- bahan yang sedang kurang selalu dibeli; lainnya dilewati kalau stok sudah penuh
+            if not needed[string.lower(it.name)] and full(it) then
+                table.insert(skipped, it.name .. " (" .. tostring(X.bahanStock[it.name]) .. ")")
+            else
+                table.insert(kept, it)
+            end
+        end
+        items = kept
+        if #items == 0 then return true, "semua bahan stoknya sudah >= " .. cap .. ", tidak ada yang dibeli" end
+        local parallel = resolveClickMode() ~= "Virtual"
+        local times = math.max(1, autoCfg.buyTimes)
+        if fillTarget then
+            -- isi sampai target: berhenti per bahan begitu stok >= target (batas aman jumlah klik)
+            times = math.ceil(fillTarget / SHOP_MAX) + 3
+        end
+
+        local function runAll(fn)
+            if not parallel then
+                for _, it in ipairs(items) do
+                    if token ~= autoToken then return end
+                    fn(it)
+                end
+                return
+            end
+            local left = #items
+            for _, it in ipairs(items) do
+                task.spawn(function()
+                    pcall(fn, it)
+                    left -= 1
+                end)
+            end
+            waitUntil(function() return left <= 0 end, 120, token)
+        end
+
+        -- 1) qty semua bahan -> 100
+        setAutoStatus(string.format("Beli: set qty %d bahan ke %d%s...", #items, SHOP_MAX, parallel and " (bersamaan)" or ""))
+        runAll(function(it)
+            it.qty = setShopQty(it.frame, SHOP_MAX, token)
+        end)
+        if token ~= autoToken then return false, "Dihentikan" end
+
+        -- 2) tekan BELI tiap bahan N kali. Satu bahan per waktu: server menolak beli yang
+        --    datang bersamaan, jadi bagian ini selalu berurutan (qty tetap diatur bersamaan).
+        parallel = false
+        local stopCoins = false
+        setAutoStatus(string.format("Beli: borong %d bahan x%d klik...", #items, times))
+        runAll(function(it)
+            if not it.qty or it.qty <= 0 then it.fail = "qty tidak bisa diatur" return end
+            for _ = 1, times do
+                if token ~= autoToken or stopCoins then return end
+                if it.stock and cap > 0 and it.stock >= cap then return end
+                local priceLbl = it.frame:FindFirstChild("PriceLabel")
+                local price = priceLbl and tonumber((string.gsub(priceLbl.Text, "%D", ""))) or 0
+                local coins = getCoins()
+                if coins and coins - price < autoCfg.buyMinCoins then
+                    stopCoins = true
+                    return
+                end
+                -- tunggu tombol siap (bukan sedang "OK!")
+                waitUntil(function() return not string.find(it.btn.Text, "OK", 1, true) end, 2.5, token)
+                local coinsBefore = getCoins()
+                local okBuy = X.robustClick("shopBuy", function() return it.btn end, function()
+                    if string.find(it.btn.Text, "OK", 1, true) then return true end
+                    local c = getCoins()
+                    return coinsBefore ~= nil and c ~= nil and c < coinsBefore
+                end, function() return token == autoToken end, 2.5)
+                if okBuy then
+                    it.done += 1
+                    local st = tonumber(string.match(it.btn.Text, "[xX](%d+)"))
+                    if st then
+                        it.stock = st
+                        X.bahanStock[it.name] = st
+                    end
+                else
+                    it.miss = (it.miss or 0) + 1
+                    if it.miss >= 3 then it.fail = it.btn.Text return end
+                end
+                autoWait(0.08, token)
+            end
+        end)
+        if token ~= autoToken then return false, "Dihentikan" end
+
+        local parts, total = {}, 0
+        for _, it in ipairs(items) do
+            total += it.done
+            table.insert(parts, string.format("%s %dx%s", it.name, it.done, it.stock and ("(stok " .. it.stock .. ")") or ""))
+        end
+        local msg = string.format("%s %d klik: %s", fillTarget and ("isi stok s/d " .. fillTarget) or "borong", total, table.concat(parts, ", "))
+        if #skipped > 0 then msg = msg .. " · dilewati (stok penuh): " .. table.concat(skipped, ", ") end
+        if stopCoins then msg = msg .. " · berhenti: Coins mencapai batas minimum" end
+        return total > 0, msg
+    end
+
     -- beli semua bahan toko yang kurang, lalu kembali ke posisi sebelum ke toko
-    local function buyIngredients(needs, token)
+    local function buyIngredients(needs, token, fillTarget)
         local root = getAliveRoot()
         local backTo = root and root.CFrame
 
@@ -2950,6 +3226,11 @@ addFeature({
         local done = {}
         -- dibungkus pcall: kalau ada error di tengah beli, toko tetap ditutup
         local okRun, err = pcall(function()
+            if fillTarget or autoCfg.buyMode == "Borong Semua" then
+                local okB, res = buyAllBulk(main, token, needs, fillTarget)
+                if not okB then ok, msg = false, res else table.insert(done, res) end
+                return
+            end
             for _, n in ipairs(needs) do
                 local okOne, res = buyOne(main, n.name, n.qty, token)
                 if not okOne then
@@ -3094,6 +3375,11 @@ addFeature({
         return cookOnce(token, true)
     end
 
+    fillStockCycle = function(token)
+        local target = autoCfg.buyMaxStock > 0 and autoCfg.buyMaxStock or 5000
+        return buyIngredients({}, token, target)
+    end
+
     end -- blok siklus
 
     ---------------------------------------------------------------
@@ -3102,7 +3388,7 @@ addFeature({
     -- (Spot Mancing, atau posisi karakter saat siklus dimulai).
     ---------------------------------------------------------------
     local autoNext = {grill = 0, cook = 0}   -- os.clock() jadwal siklus berikutnya
-    local KIND_LABEL = {grill = "Grill", cook = "Cook", bag = "Tas", bagSell = "Jual"}
+    local KIND_LABEL = {grill = "Grill", cook = "Cook", bag = "Tas", bagSell = "Jual", fillStock = "Isi Stok"}
 
     local function fmtClock(sec)
         return fmtDuration(math.ceil(math.max(sec, 0)))
@@ -3137,7 +3423,8 @@ addFeature({
             grill = grillCycle,
             cook = cookCycle,
             bag = function(t) return bagRoutine(false, t) end,
-            bagSell = function(t) return bagRoutine(true, t) end
+            bagSell = function(t) return bagRoutine(true, t) end,
+            fillStock = fillStockCycle
         })[kind]
         local okRun, ok, msg = pcall(cycle, token)
         if not okRun then
@@ -3478,6 +3765,12 @@ addFeature({
     })
 
     addFeature({
+        id = "fillStockNow", name = "Isi Stok Semua Bahan s/d Stok Maks (1x)", page = "auto", kind = "action", rowOrder = 39,
+        key = nil,
+        run = function() runOnce("fillStock") end
+    })
+
+    addFeature({
         id = "setTokoSpot", name = "Set Spot Toko (posisi sekarang)", page = "auto", kind = "action", rowOrder = 33,
         key = nil,
         run = function()
@@ -3783,6 +4076,22 @@ end)()
         setEventStatus(table.concat(lines, "\n"))
     end
 
+    -- dipakai combo luck: pulangkan karakter kalau sedang di Spot Event.
+    -- hasil: "home" (sudah dipulangkan), "none" (tidak sedang di spot), "busy" (tunda)
+    X.eventReturnHome = function()
+        if not atSpot then return "none" end
+        local busy = busyReason()
+        if busy then return "busy", busy end
+        local target = autoSpots.eventBack or backFallback
+        if not target or not getAliveRoot() then return "none" end
+        moveTo(target)
+        atSpot = false
+        X.eventHoldSpot = nil
+        backFallback = nil
+        toast("Luck turun: kembali ke " .. (autoSpots.eventBack and "Spot Kembali" or "posisi awal"), T.ok)
+        return "home"
+    end
+
     -- mati lalu respawn saat event: teleport ulang ke spot event
     table.insert(connections, player.CharacterAdded:Connect(function()
         if atSpot then
@@ -4026,6 +4335,11 @@ end)()
     end
 
     local function pressStop(stopBtn)
+        -- executor dengan getconnections palsu (mis. Xeno, mode Virtual): koneksi tidak
+        -- berefek tapi tetap "berhasil" -> langsung klik virtual cepat ke tombol STOP.
+        if X.clickMode and X.clickMode() == "Virtual" then
+            if X.fastVirtualClick and X.fastVirtualClick(stopBtn) then return "virtual" end
+        end
         -- koneksi langsung = tanpa jeda input (paling tepat waktu)
         if X.uiConnClick and X.uiConnClick(stopBtn) then return "koneksi" end
         if VirtualInputManager then
@@ -4100,6 +4414,7 @@ end)()
         local barStart = os.clock()
         local name = "ArchHubKalibrasi"
         local connOk = X.uiConnClick ~= nil and type(getconnections) == "function" and not stopViaInput
+            and not (X.clickMode and X.clickMode() == "Virtual")
 
         local function fire(v, label)
             mode = "fired"
@@ -5465,31 +5780,82 @@ end)()
     end
     X.luckSendNotif = sendNotif
 
+    -- Combo: Auto Teleport Event Amethyst ikut luck server
+    local belowCount = 0
+    local function linkEvent(v, thr)
+        if not X.luckCfg.linkEvent then return nil end
+        local def = featureById["eventTeleport"]
+        if not def then return nil end
+        local on = def.get()
+        if v >= thr then
+            belowCount = 0
+            if not on then
+                def.run()
+                updateAllRows()
+                if def.get() then
+                    toast("Luck x" .. fmtNum(v) .. " -> Auto Teleport Event: ON", T.ok)
+                    return "Auto Event dinyalakan"
+                end
+                return "Auto Event gagal dinyalakan (cek map/Spot Event)"
+            end
+            return "Auto Event ON"
+        else
+            belowCount += 1
+            -- dimatikan setelah 2x cek berturut-turut di bawah ambang (hindari salah baca sesaat)
+            if on and belowCount >= 2 then
+                if X.eventReturnHome then
+                    local r, why = X.eventReturnHome()
+                    if r == "busy" then
+                        return "Luck turun · menunggu (" .. tostring(why) .. ") sebelum pulang"
+                    end
+                end
+                def.run()
+                updateAllRows()
+                toast("Luck turun ke x" .. fmtNum(v) .. " -> Auto Teleport Event: OFF", T.muted)
+                return "Auto Event dimatikan, karakter dipulangkan"
+            end
+            return on and "Auto Event ON (cek ulang sebelum dimatikan)" or "Auto Event OFF"
+        end
+    end
+
+    local function loopActive() return luckOn or X.luckCfg.linkEvent end
+    local loopRunning = false
+
     local function luckLoop(token)
-        local misses = 0
-        while luckOn and token == luckToken and gui.Parent do
+        loopRunning = true
+        while loopActive() and token == luckToken and gui.Parent do
             local v, src = readLuck()
             if v then
-                misses = 0
                 lastValue, lastSource = v, src
                 local thr = X.luckCfg.threshold
+                local okL, linkMsg = pcall(linkEvent, v, thr)
+                local tail = (okL and linkMsg) and ("\n" .. linkMsg) or ""
                 if v >= thr then
-                    if not notified then
+                    if luckOn and not notified then
                         notified = true
                         sendNotif("LUCK SERVER x" .. fmtNum(v), "Sudah mencapai ambang x" .. fmtNum(thr) .. ". Ayo mancing!")
                     end
-                    setLuckStatus(string.format("Luck server: x%s (>= x%s) · notifikasi terkirim\nSumber: %s", fmtNum(v), fmtNum(thr), tostring(src)))
+                    setLuckStatus(string.format("Luck server: x%s (>= x%s)%s · sumber: %s%s", fmtNum(v), fmtNum(thr),
+                        luckOn and " · notif terkirim" or "", tostring(src), tail))
                 else
                     notified = false
-                    setLuckStatus(string.format("Luck server: x%s · menunggu x%s\nSumber: %s", fmtNum(v), fmtNum(thr), tostring(src)))
+                    setLuckStatus(string.format("Luck server: x%s · menunggu x%s · sumber: %s%s", fmtNum(v), fmtNum(thr), tostring(src), tail))
                 end
             else
-                misses += 1
                 setLuckStatus("Luck server: belum terbaca. Buka menu Pengaturan -> Statistik sekali supaya angkanya bisa dibaca.")
             end
             local waitT = X.luckCfg.interval
             local t0 = os.clock()
-            while os.clock() - t0 < waitT and luckOn and token == luckToken do task.wait(0.5) end
+            while os.clock() - t0 < waitT and loopActive() and token == luckToken do task.wait(0.5) end
+        end
+        if token == luckToken then loopRunning = false end
+    end
+
+    local function ensureLoop()
+        if loopActive() and not loopRunning then
+            luckToken += 1
+            local token = luckToken
+            task.spawn(function() luckLoop(token) end)
         end
     end
 
@@ -5499,16 +5865,32 @@ end)()
         get = function() return luckOn end,
         run = function()
             luckOn = not luckOn
-            luckToken += 1
             X.luckCfg.enabled = luckOn
             if luckOn then
                 notified = false
-                local token = luckToken
-                task.spawn(function() luckLoop(token) end)
+                ensureLoop()
                 toast("Notifikasi Luck Server: ON", T.ok)
             else
-                setLuckStatus("Luck server: OFF")
+                if not loopActive() then setLuckStatus("Luck server: OFF") end
                 toast("Notifikasi Luck Server: OFF", T.muted)
+            end
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "luckLinkEvent", name = "Auto Event Amethyst Ikut Luck Server", page = "notif", kind = "toggle", rowOrder = 108,
+        key = nil,
+        get = function() return X.luckCfg.linkEvent end,
+        run = function()
+            X.luckCfg.linkEvent = not X.luckCfg.linkEvent
+            belowCount = 0
+            if X.luckCfg.linkEvent then
+                ensureLoop()
+                toast("Combo ON: Auto Event menyala saat luck >= ambang, mati saat di bawah", T.ok)
+            else
+                if not loopActive() then setLuckStatus("Luck server: OFF") end
+                toast("Combo luck -> Auto Event: OFF (Auto Event dibiarkan seperti sekarang)", T.muted)
             end
             scheduleSave()
         end
@@ -5554,11 +5936,9 @@ end)()
         task.wait(2)
         if X.luckCfg.enabled and not luckOn then
             luckOn = true
-            luckToken += 1
-            local token = luckToken
-            task.spawn(function() luckLoop(token) end)
             updateAllRows()
         end
+        ensureLoop()
     end)
 end)()
 
@@ -5764,35 +6144,15 @@ end)()
         return nil
     end
 
-    local CLICK = {
-        function(b) return X.uiClick and X.uiClick(b) end,
-        function(b) return X.fireSignal and X.fireSignal(b, "Activated") end,
-        function(b) return X.fireSignal and X.fireSignal(b, "MouseButton1Click") end,
-        function(b) return X.uiClick and X.uiClick(b, true) end,
-    }
-    local preferred = nil
-
-    local function clickUntil(getBtn, done, token)
-        if done() then return true end
-        local order = {}
-        if preferred then table.insert(order, preferred) end
-        for i = 1, #CLICK do if i ~= preferred then table.insert(order, i) end end
-        for _, i in ipairs(order) do
-            if token ~= petToken then return false end
-            local b = getBtn()
-            if not b then return done() end
-            local ok, fired = pcall(CLICK[i], b)
-            if ok and fired and pUntil(done, 1.5, token) then
-                preferred = i
-                return true
-            end
-        end
-        return done()
+    local function clickUntil(getBtn, done, token, kind, timeout)
+        if not X.robustClick then return done() end
+        local ok = X.robustClick(kind or "petBtn", getBtn, done, function() return token == petToken end, timeout or 1.8)
+        return ok
     end
 
     local function closeMenu(token)
         if not menuFrame() then return true end
-        if clickUntil(closeButton, function() return menuFrame() == nil end, token) then return true end
+        if clickUntil(closeButton, function() return menuFrame() == nil end, token, "petClose") then return true end
         pcall(function() player.PlayerGui.PET.MenuFrame.Visible = false end)
         return menuFrame() == nil
     end
@@ -5820,7 +6180,17 @@ end)()
                     local b = equipButton()
                     return b and b:IsA("TextButton") and string.lower(b.Text) == want
                 end, 1, token)
-                if clickUntil(equipButton, function() return isEquipped(name) == wantOn end, token) then
+                -- tunggu animasi popup selesai supaya klik tidak meleset
+                pWait(0.35, token)
+                -- sukses = atribut pet berubah ATAU teks tombol berbalik (atribut kadang telat)
+                local wantText = wantOn and "unequip" or "equip"
+                local okClick = clickUntil(equipButton, function()
+                    if isEquipped(name) == wantOn then return true end
+                    local b = equipButton()
+                    return b ~= nil and b:IsA("TextButton") and string.lower(b.Text) == wantText
+                end, token, "petEquip", 3.5)
+                if okClick then
+                    pUntil(function() return isEquipped(name) == wantOn end, 3, token)
                     return true
                 end
             end
@@ -5858,7 +6228,7 @@ end)()
         end
         if autoRodState() == true then return "Auto rod ON" end
         pWait(0.3, token)
-        if clickUntil(autoRodButton, function() return autoRodState() == true end, token) then
+        if clickUntil(autoRodButton, function() return autoRodState() == true end, token, "autoRod") then
             return "Auto rod dinyalakan"
         end
         return "gagal menyalakan Auto rod"
@@ -6046,6 +6416,427 @@ end)()
             updateAllRows()
         end
     end)
+end)()
+
+---------------------------------------------------------------------
+-- FAVORITE IKAN (tas -> tab Ikan)
+-- Membaca kartu ikan milik game (FishContent.FishCard.Face: FishName, FishWeight,
+-- FishMutation, RarityPill.FishRarity, FavoriteButton ☆/⭐). Favorite / Unfavorite
+-- dilakukan dengan menekan tombol bintang di kartu, sama seperti manual.
+-- Saring tampilan & "favorit di atas" hanya mengubah tampilan di layarmu.
+---------------------------------------------------------------------
+;(function()
+    local favToken = 0
+    local favRunning = false
+
+    local function setFishStatus(text)
+        if X.fishStatusLbl then X.fishStatusLbl.Text = text end
+    end
+
+    local function fWait(sec, token)
+        local t0 = os.clock()
+        while os.clock() - t0 < sec do
+            if token and token ~= favToken then return false end
+            task.wait(0.05)
+        end
+        return true
+    end
+
+    local function fUntil(cond, timeout, token)
+        local t0 = os.clock()
+        while os.clock() - t0 < timeout do
+            if token and token ~= favToken then return false end
+            local ok, r = pcall(cond)
+            if ok and r then return true end
+            task.wait(0.05)
+        end
+        return false
+    end
+
+    local function shown(o)
+        while o and o ~= game do
+            if o:IsA("GuiObject") and not o.Visible then return false end
+            if o:IsA("LayerCollector") then return o.Enabled end
+            o = o.Parent
+        end
+        return o ~= nil
+    end
+
+    local function invFrame()
+        local pg = player:FindFirstChild("PlayerGui")
+        local g = pg and pg:FindFirstChild("CustomInventoryGui")
+        return g and g:FindFirstChild("MainInventoryFrame"), g
+    end
+
+    local function fishContent()
+        local mf = invFrame()
+        local cf = mf and mf:FindFirstChild("ContentFrame")
+        return cf and cf:FindFirstChild("FishContent")
+    end
+
+    local function fishTabOpen()
+        local fc = fishContent()
+        return fc ~= nil and shown(fc)
+    end
+
+    local function openFishTab(token)
+        if fishTabOpen() then return true end
+        local mf, g = invFrame()
+        if not g then return false end
+        if not (mf and shown(mf)) then
+            local hb = g:FindFirstChild("HotbarFrame")
+            local bag = hb and hb:FindFirstChild("BagButton")
+            if bag then
+                X.robustClick("bagOpen", function() return bag end,
+                    function() local m = invFrame() return m ~= nil and shown(m) end,
+                    function() return token == favToken end, 2)
+            end
+        end
+        mf = invFrame()
+        local tabs = mf and mf:FindFirstChild("TabsFrame")
+        local holder = tabs and tabs:FindFirstChild("FishTabButtonHolder")
+        local tb = holder and holder:FindFirstChild("FishTabButton")
+        if tb then
+            X.robustClick("fishTab", function() return tb end, fishTabOpen,
+                function() return token == favToken end, 2)
+        end
+        return fUntil(fishTabOpen, 1, token)
+    end
+
+    -- data satu kartu
+    local function readCard(card)
+        local face = card:FindFirstChild("Face")
+        if not face then return nil end
+        local nameL = face:FindFirstChild("FishName")
+        local wL = face:FindFirstChild("FishWeight")
+        local mL = face:FindFirstChild("FishMutation")
+        local fav = face:FindFirstChild("FavoriteButton")
+        local rp = face:FindFirstChild("RarityPill")
+        local rL = rp and rp:FindFirstChild("FishRarity")
+        if not (nameL and fav) then return nil end
+        local wText = (wL and wL.Text or ""):gsub(",", "")
+        local num = tonumber(wText:match("([%d%.]+)")) or 0
+        local low = string.lower(wText)
+        if low:find("ton", 1, true) or low:match("[%d%.]+%s*t$") then num = num * 1000 end
+        local mut = nil
+        if mL and mL:IsA("TextLabel") and mL.Visible then
+            local t = mL.Text:gsub("^%s+", ""):gsub("%s+$", "")
+            local tl = string.lower(t)
+            if t ~= "" and tl ~= "none" and tl ~= "-" and tl ~= "normal" then mut = t end
+        end
+        local favText = fav:IsA("TextButton") and fav.Text or ""
+        return {
+            card = card, face = face, favBtn = fav,
+            name = nameL.Text, weight = num, mutation = mut,
+            rarity = rL and rL.Text or "",
+            fav = favText:find("⭐", 1, true) ~= nil or favText:find("★", 1, true) ~= nil,
+            key = nameL.Text .. "|" .. (wL and wL.Text or "") .. "|" .. tostring(mut)
+        }
+    end
+
+    local function isFav(info)
+        local t = info.favBtn:IsA("TextButton") and info.favBtn.Text or ""
+        return t:find("⭐", 1, true) ~= nil or t:find("★", 1, true) ~= nil
+    end
+
+    -- teks di kotak "Cari ikan / mutasi" milik game (tas -> tab Ikan)
+    local function gameSearchText()
+        local mf = invFrame()
+        local cf = mf and mf:FindFirstChild("ContentFrame")
+        local fb = cf and cf:FindFirstChild("FilterBar")
+        local bg = fb and fb:FindFirstChild("SearchBg")
+        local box = bg and bg:FindFirstChild("FishSearchBox")
+        if box and box:IsA("TextBox") then return box.Text or "" end
+        return ""
+    end
+
+    local function trim(t) return ((t or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+
+    local function matches(info)
+        local c = X.fishCfg
+        -- kolom Cari Nama di ArchHub; kalau kosong pakai kotak pencarian game
+        local q = string.lower(trim(c.name))
+        if q == "" then q = string.lower(trim(gameSearchText())) end
+        if q ~= "" then
+            local inName = string.find(string.lower(info.name), q, 1, true) ~= nil
+            local inMut = info.mutation ~= nil and string.find(string.lower(info.mutation), q, 1, true) ~= nil
+            if not (inName or inMut) then return false end
+        end
+        if c.mut == "Bermutasi" and not info.mutation then return false end
+        if c.mut == "Tidak Bermutasi" and info.mutation then return false end
+        if (c.minW or 0) > 0 and info.weight < c.minW then return false end
+        if (c.maxW or 0) > 0 and info.weight > c.maxW then return false end
+        return true
+    end
+    X.fishMatches = matches
+
+    local function cards()
+        local fc = fishContent()
+        local list = {}
+        if not fc then return list end
+        for _, c in ipairs(fc:GetChildren()) do
+            if c:IsA("GuiObject") and c.Name == "FishCard" then table.insert(list, c) end
+        end
+        return list
+    end
+
+    ---------------------------------------------------------------
+    -- tampilan: saring kartu + favorit di atas (lokal saja)
+    ---------------------------------------------------------------
+    local function restoreView()
+        for _, c in ipairs(cards()) do
+            if c:GetAttribute("ArchHidden") then
+                c:SetAttribute("ArchHidden", nil)
+                c.Visible = true
+            end
+            local orig = c:GetAttribute("ArchOrigOrder")
+            if orig ~= nil then
+                c.LayoutOrder = orig
+                c:SetAttribute("ArchOrigOrder", nil)
+                c:SetAttribute("ArchSetOrder", nil)
+            end
+        end
+    end
+
+    local function applyView()
+        local c = X.fishCfg
+        for _, card in ipairs(cards()) do
+            local info = readCard(card)
+            if info then
+                -- saring
+                if c.filterView then
+                    local ok = matches(info)
+                    if not ok and card.Visible then
+                        card:SetAttribute("ArchHidden", true)
+                        card.Visible = false
+                    elseif ok and card:GetAttribute("ArchHidden") then
+                        card:SetAttribute("ArchHidden", nil)
+                        card.Visible = true
+                    end
+                elseif card:GetAttribute("ArchHidden") then
+                    card:SetAttribute("ArchHidden", nil)
+                    card.Visible = true
+                end
+                -- favorit di atas
+                if c.favTop then
+                    local setO = card:GetAttribute("ArchSetOrder")
+                    if setO == nil or card.LayoutOrder ~= setO then
+                        card:SetAttribute("ArchOrigOrder", card.LayoutOrder)
+                    end
+                    local orig = card:GetAttribute("ArchOrigOrder") or 0
+                    local want = info.fav and (orig - 10000000) or orig
+                    if card.LayoutOrder ~= want then card.LayoutOrder = want end
+                    card:SetAttribute("ArchSetOrder", want)
+                elseif card:GetAttribute("ArchOrigOrder") ~= nil then
+                    card.LayoutOrder = card:GetAttribute("ArchOrigOrder")
+                    card:SetAttribute("ArchOrigOrder", nil)
+                    card:SetAttribute("ArchSetOrder", nil)
+                end
+            end
+        end
+    end
+    X.fishRestoreView = restoreView
+
+    -- jalan terus di latar: hanya bekerja saat tab Ikan terbuka & salah satu opsi tampilan aktif
+    task.spawn(function()
+        local wasActive = false
+        while gui.Parent do
+            local active = X.fishCfg.filterView or X.fishCfg.favTop
+            if active and fishTabOpen() then
+                pcall(applyView)
+                wasActive = true
+            elseif wasActive and not active then
+                pcall(restoreView)
+                wasActive = false
+            end
+            task.wait(0.4)
+        end
+    end)
+
+    ---------------------------------------------------------------
+    -- FAVORITE ALL / UNFAVORITE ALL (hanya ikan yang lolos filter)
+    ---------------------------------------------------------------
+    local function setFavAll(wantFav, token)
+        if not openFishTab(token) then return false, "tab Ikan di tas tidak bisa dibuka" end
+        local fc = fishContent()
+        local changed, failed, matched = 0, 0, 0
+        local seen = {}
+        local stuck = 0
+        if fc:IsA("ScrollingFrame") then fc.CanvasPosition = Vector2.new(0, 0) end
+        fWait(0.3, token)
+        while token == favToken do
+            local progressed = false
+            for _, card in ipairs(cards()) do
+                if token ~= favToken then break end
+                if shown(card) or card:GetAttribute("ArchHidden") then
+                    local info = readCard(card)
+                    if info and matches(info) then
+                        local sig = info.key .. "#" .. tostring(card)
+                        if not seen[sig] then
+                            seen[sig] = true
+                            matched += 1
+                            progressed = true
+                            if isFav(info) ~= wantFav then
+                                local okC = X.robustClick("fishFav", function() return info.favBtn end,
+                                    function() return isFav(info) == wantFav end,
+                                    function() return token == favToken end, 2.5)
+                                if okC then changed += 1 else failed += 1 end
+                                setFishStatus(string.format("Ikan: %s %d · cocok %d · gagal %d",
+                                    wantFav and "favorite" or "unfavorite", changed, matched, failed))
+                                fWait(0.12, token)
+                            end
+                        end
+                    end
+                end
+            end
+            -- gulir ke bawah supaya kartu berikutnya dimuat
+            if fc:IsA("ScrollingFrame") then
+                local maxY = math.max(0, fc.AbsoluteCanvasSize.Y - fc.AbsoluteWindowSize.Y)
+                local y = fc.CanvasPosition.Y
+                if y >= maxY - 2 then
+                    if progressed then stuck = 0 else stuck += 1 end
+                    if stuck >= 2 then break end
+                else
+                    fc.CanvasPosition = Vector2.new(0, math.min(maxY, y + math.max(100, fc.AbsoluteWindowSize.Y * 0.8)))
+                end
+                fWait(0.35, token)
+            else
+                break
+            end
+        end
+        if token ~= favToken then return false, "dihentikan" end
+        return true, string.format("%s %d ikan (cocok filter %d%s)", wantFav and "Difavoritkan" or "Favorit dilepas",
+            changed, matched, failed > 0 and (", gagal " .. failed) or "")
+    end
+
+    local function runFav(wantFav)
+        if favRunning then
+            favToken += 1
+            favRunning = false
+            setFishStatus("Ikan: dihentikan")
+            toast("Favorite ikan dihentikan", T.muted)
+            return
+        end
+        favRunning = true
+        favToken += 1
+        local token = favToken
+        task.spawn(function()
+            local okRun, ok, msg = pcall(setFavAll, wantFav, token)
+            if not okRun then ok, msg = false, tostring(ok) end
+            if token == favToken then
+                favRunning = false
+                setFishStatus("Ikan: " .. tostring(msg))
+                toast(tostring(msg), ok and T.ok or T.warn)
+            end
+        end)
+    end
+
+    -- tombol ★ FAV ALL / ☆ UNFAV ALL menempel di atas bar filter tas (tab Ikan)
+    task.spawn(function()
+        local old = player:WaitForChild("PlayerGui"):FindFirstChild("ArchHubFishBar")
+        if old then old:Destroy() end
+        local bar = Instance.new("ScreenGui")
+        bar.Name = "ArchHubFishBar"
+        bar.ResetOnSpawn = false
+        bar.DisplayOrder = 60
+        bar.Enabled = false
+        bar.Parent = player:WaitForChild("PlayerGui")
+        local holder = make("Frame", bar, {
+            Size = UDim2.fromOffset(196, 26), BackgroundTransparency = 1
+        })
+        make("UIListLayout", holder, {
+            FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6),
+            SortOrder = Enum.SortOrder.LayoutOrder
+        })
+        local function mk(text, order, bg)
+            local b = make("TextButton", holder, {
+                Size = UDim2.fromOffset(95, 26), LayoutOrder = order, BackgroundColor3 = bg,
+                Text = text, TextColor3 = T.dark, Font = Enum.Font.GothamBold, TextSize = 11,
+                AutoButtonColor = true
+            })
+            corner(b, 6)
+            return b
+        end
+        local favB = mk("★ FAV ALL", 1, T.warn)
+        local unfB = mk("☆ UNFAV ALL", 2, T.panel2)
+        unfB.TextColor3 = T.text
+        favB.MouseButton1Click:Connect(function() runFav(true) end)
+        unfB.MouseButton1Click:Connect(function() runFav(false) end)
+
+        while gui.Parent do
+            local show = false
+            if X.fishCfg.showBar ~= false and fishTabOpen() then
+                local mf, g = invFrame()
+                local cf = mf and mf:FindFirstChild("ContentFrame")
+                local fb = cf and cf:FindFirstChild("FilterBar")
+                if fb and fb:IsA("GuiObject") then
+                    show = true
+                    if g and g:IsA("ScreenGui") then bar.IgnoreGuiInset = g.IgnoreGuiInset end
+                    local p, sz = fb.AbsolutePosition, fb.AbsoluteSize
+                    holder.Position = UDim2.fromOffset(p.X + sz.X - 196, p.Y - 30)
+                end
+            end
+            bar.Enabled = show
+            favB.Text = favRunning and "■ STOP" or "★ FAV ALL"
+            unfB.Text = favRunning and "■ STOP" or "☆ UNFAV ALL"
+            task.wait(0.2)
+        end
+        bar:Destroy()
+    end)
+
+    addFeature({
+        id = "fishFavAll", name = "Favorite All (ikan terfilter)", page = "auto", kind = "action", rowOrder = 208,
+        key = nil,
+        run = function() runFav(true) end
+    })
+    addFeature({
+        id = "fishUnfavAll", name = "Unfavorite All (ikan terfilter)", page = "auto", kind = "action", rowOrder = 209,
+        key = nil,
+        run = function() runFav(false) end
+    })
+    addFeature({
+        id = "fishFilterView", name = "Saring Tampilan Tas Sesuai Filter", page = "auto", kind = "toggle", rowOrder = 206,
+        key = nil,
+        get = function() return X.fishCfg.filterView end,
+        run = function()
+            X.fishCfg.filterView = not X.fishCfg.filterView
+            scheduleSave()
+        end
+    })
+    addFeature({
+        id = "fishFavTop", name = "Ikan Favorit Dipisah di Atas", page = "auto", kind = "toggle", rowOrder = 207,
+        key = nil,
+        get = function() return X.fishCfg.favTop end,
+        run = function()
+            X.fishCfg.favTop = not X.fishCfg.favTop
+            scheduleSave()
+        end
+    })
+    addFeature({
+        id = "fishCount", name = "Hitung Ikan Terfilter", page = "auto", kind = "action", rowOrder = 210,
+        key = nil,
+        run = function()
+            task.spawn(function()
+                favToken += 1
+                local token = favToken
+                if not openFishTab(token) then toast("Tab Ikan tidak bisa dibuka", T.warn) return end
+                fWait(0.4, token)
+                local m, f = 0, 0
+                for _, card in ipairs(cards()) do
+                    if shown(card) or card:GetAttribute("ArchHidden") then
+                        local info = readCard(card)
+                        if info and matches(info) then
+                            m += 1
+                            if info.fav then f += 1 end
+                        end
+                    end
+                end
+                local msg = string.format("Terlihat di tas: %d ikan cocok filter, %d sudah favorit", m, f)
+                setFishStatus("Ikan: " .. msg)
+                toast(msg, T.accent)
+            end)
+        end
+    })
 end)()
 
 ---------------------------------------------------------------------
@@ -6349,7 +7140,7 @@ end)()
     end
 
     addFeature({
-        id = "crateAuto", name = "Auto Buka Crate Bait (+ Skip)", page = "auto", kind = "toggle", rowOrder = 40,
+        id = "crateAuto", name = "Auto Buka Crate Bait (+ Skip)", page = "auto", kind = "toggle", rowOrder = 140,
         key = nil,
         get = function() return crateOn end,
         run = function()
@@ -6569,6 +7360,9 @@ end)()
                 bagSell = autoCfg.bagSell,
                 autoBuy = autoCfg.autoBuy,
                 buyMinCoins = autoCfg.buyMinCoins,
+                buyMode = autoCfg.buyMode,
+                buyTimes = autoCfg.buyTimes,
+                buyMaxStock = autoCfg.buyMaxStock,
                 buyMax = autoCfg.buyMax
             },
             machine = {
@@ -6585,6 +7379,11 @@ end)()
                 maxOpen = X.crateCfg.maxOpen,
                 keep = X.crateCfg.keep
             },
+            fish = {
+                name = X.fishCfg.name, mut = X.fishCfg.mut,
+                minW = X.fishCfg.minW, maxW = X.fishCfg.maxW,
+                filterView = X.fishCfg.filterView, favTop = X.fishCfg.favTop
+            },
             pet = {
                 enabled = X.petCfg.enabled,
                 autoRod = X.petCfg.autoRod,
@@ -6593,6 +7392,7 @@ end)()
             luck = {
                 enabled = X.luckCfg.enabled,
                 threshold = X.luckCfg.threshold,
+                linkEvent = X.luckCfg.linkEvent,
                 webhook = X.luckCfg.webhook
             },
             gift = {
@@ -6773,6 +7573,11 @@ end)()
             if type(a.autoBuy) == "boolean" then autoCfg.autoBuy = a.autoBuy end
             local bmc = tonumber(a.buyMinCoins)
             if bmc and bmc == bmc then autoCfg.buyMinCoins = math.max(0, math.floor(bmc)) end
+            if a.buyMode == "Borong Semua" or a.buyMode == "Yang Kurang" then autoCfg.buyMode = a.buyMode end
+            local bms = tonumber(a.buyMaxStock)
+            if bms and bms == bms then autoCfg.buyMaxStock = math.clamp(math.floor(bms), 0, 1000000) end
+            local bt = tonumber(a.buyTimes)
+            if bt and bt == bt then autoCfg.buyTimes = math.clamp(math.floor(bt), 1, 50) end
             local bm = tonumber(a.buyMax)
             if bm and bm == bm then autoCfg.buyMax = math.clamp(math.floor(bm), 5, 5000) end
             local gi = tonumber(a.grillInterval)
@@ -6806,6 +7611,17 @@ end)()
             if type(data.crate.stopOn) == "string" then X.crateCfg.stopOn = data.crate.stopOn end
         end
 
+        if type(data.fish) == "table" then
+            local fcfg = data.fish
+            if type(fcfg.name) == "string" then X.fishCfg.name = fcfg.name end
+            if fcfg.mut == "Semua" or fcfg.mut == "Bermutasi" or fcfg.mut == "Tidak Bermutasi" then X.fishCfg.mut = fcfg.mut end
+            local a, b = tonumber(fcfg.minW), tonumber(fcfg.maxW)
+            if a and a == a and a >= 0 then X.fishCfg.minW = a end
+            if b and b == b and b >= 0 then X.fishCfg.maxW = b end
+            if type(fcfg.filterView) == "boolean" then X.fishCfg.filterView = fcfg.filterView end
+            if type(fcfg.favTop) == "boolean" then X.fishCfg.favTop = fcfg.favTop end
+        end
+
         if type(data.pet) == "table" then
             if type(data.pet.enabled) == "boolean" then X.petCfg.enabled = data.pet.enabled end
             if type(data.pet.autoRod) == "boolean" then X.petCfg.autoRod = data.pet.autoRod end
@@ -6822,6 +7638,7 @@ end)()
             local th = tonumber(lc.threshold)
             if th and th == th and th >= 1 then X.luckCfg.threshold = th end
             if type(lc.webhook) == "string" then X.luckCfg.webhook = lc.webhook end
+            if type(lc.linkEvent) == "boolean" then X.luckCfg.linkEvent = lc.linkEvent end
         end
 
         if type(data.gift) == "table" then
@@ -7423,13 +8240,36 @@ end
         end)
 
     sectionTitle(page, "BELI BAHAN", 30)
-    noteLabel(page, "Saat muncul 'Bahan kurang': daging kurang = sesi masak dilewati; bahan toko (Bahan Roti, Bumbu Dapur, Sayuran, Buah, Susu) dibeli di NPC lalu masak diulang sekali.", 31, T.muted, 44)
+    noteLabel(page, "Saat muncul 'Bahan kurang': daging kurang = sesi masak dilewati; bahan toko dibeli di NPC lalu masak diulang sekali. Mode Borong Semua: semua bahan di toko diset qty 100 lalu tombol BELI masing-masing ditekan N kali (bersamaan kalau metode klik Koneksi). Mode Yang Kurang: hanya bahan yang kurang, sesuai Maks Beli per Bahan.", 31, T.muted, 72)
     buildInputRow("Coins Minimum (sisa)", 34, "0",
         function() return autoCfg.buyMinCoins end,
         function(text)
             local v = tonumber((string.gsub(text, "[%.,%s]", "")))
             if v and v == v then
                 autoCfg.buyMinCoins = math.max(0, math.floor(v))
+            else
+                toast("Angka tidak valid", T.warn)
+            end
+        end)
+    buildCycleRow("Mode Beli", 36, {"Borong Semua", "Yang Kurang"},
+        function() return autoCfg.buyMode end,
+        function(v) autoCfg.buyMode = v end)
+    buildInputRow("Borong: Klik BELI per Bahan", 37, "10",
+        function() return autoCfg.buyTimes end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                autoCfg.buyTimes = math.clamp(math.floor(v), 1, 50)
+            else
+                toast("Angka tidak valid (1 - 50)", T.warn)
+            end
+        end)
+    buildInputRow("Borong: Stok Maks per Bahan (0 = bebas)", 38, "5000",
+        function() return autoCfg.buyMaxStock end,
+        function(text)
+            local v = tonumber((string.gsub(text, "[%.,%s]", "")))
+            if v and v == v then
+                autoCfg.buyMaxStock = math.clamp(math.floor(v), 0, 1000000)
             else
                 toast("Angka tidak valid", T.warn)
             end
@@ -7445,9 +8285,9 @@ end
             end
         end)
 
-    sectionTitle(page, "CRATE BAIT", 38)
-    X.crateStatusLbl = noteLabel(page, "Crate: OFF", 39, T.ok, 32)
-    buildInputRow("Maks Buka per Sesi (0 = habis)", 41, "0",
+    sectionTitle(page, "CRATE BAIT", 138)
+    X.crateStatusLbl = noteLabel(page, "Crate: OFF", 139, T.ok, 32)
+    buildInputRow("Maks Buka per Sesi (0 = habis)", 141, "0",
         function() return X.crateCfg.maxOpen end,
         function(text)
             local v = tonumber(text)
@@ -7457,7 +8297,7 @@ end
                 toast("Angka tidak valid", T.warn)
             end
         end)
-    buildInputRow("Sisakan Crate", 42, "0",
+    buildInputRow("Sisakan Crate", 142, "0",
         function() return X.crateCfg.keep end,
         function(text)
             local v = tonumber(text)
@@ -7467,13 +8307,33 @@ end
                 toast("Angka tidak valid", T.warn)
             end
         end)
-    buildInputRow("Berhenti Kalau Dapat", 43, "Storm Bait",
+    buildInputRow("Berhenti Kalau Dapat", 143, "Storm Bait",
         function() return X.crateCfg.stopOn end,
         function(text)
             X.crateCfg.stopOn = string.match(text, "^%s*(.-)%s*$") or ""
             toast(X.crateCfg.stopOn ~= "" and ("Berhenti kalau dapat: " .. X.crateCfg.stopOn) or "Tidak berhenti di bait tertentu", T.muted)
         end)
-    noteLabel(page, "Buka Inventory -> tab Bait dulu, lalu nyalakan. Script menekan BUKA CRATE lalu SKIP berulang sampai crate habis / batas tercapai. Hasil tetap diundi game.", 44, T.muted, 44)
+    noteLabel(page, "Buka Inventory -> tab Bait dulu, lalu nyalakan. Script menekan BUKA CRATE lalu SKIP berulang sampai crate habis / batas tercapai. Hasil tetap diundi game.", 144, T.muted, 44)
+
+    sectionTitle(page, "FAVORITE IKAN", 200)
+    X.fishStatusLbl = noteLabel(page, "Ikan: siap", 201, T.ok, 20)
+    buildInputRow("Cari Nama/Mutasi (kosong = pakai pencarian tas)", 202, "",
+        function() return X.fishCfg.name end,
+        function(text) X.fishCfg.name = (text:gsub("^%s+", ""):gsub("%s+$", "")) end)
+    buildCycleRow("Mutasi", 203, {"Semua", "Bermutasi", "Tidak Bermutasi"},
+        function() return X.fishCfg.mut end,
+        function(v) X.fishCfg.mut = v end)
+    local function kgSetter(field)
+        return function(text)
+            local t = (text:gsub("[%s,]", ""):gsub("kg$", ""))
+            if t == "" then X.fishCfg[field] = 0 return end
+            local v = tonumber(t)
+            if v and v == v and v >= 0 then X.fishCfg[field] = v else toast("Berat tidak valid (contoh: 1000)", T.warn) end
+        end
+    end
+    buildInputRow("Berat Min (kg, 0 = bebas)", 204, "0", function() return X.fishCfg.minW end, kgSetter("minW"))
+    buildInputRow("Berat Max (kg, 0 = bebas)", 205, "0", function() return X.fishCfg.maxW end, kgSetter("maxW"))
+    noteLabel(page, "Paling mudah: buka tas -> tab Ikan, ketik di kotak 'Cari ikan / mutasi' milik game (nama ikan atau nama mutasi), lalu tekan tombol ★ FAV ALL / ☆ UNFAV ALL yang muncul di atas bar filter tas. Yang diproses hanya ikan yang tampil & cocok. Kolom Cari di sini dipakai kalau diisi (mengalahkan kotak pencarian game). Tas dibuka otomatis ke tab Ikan, lalu tombol bintang tiap kartu ditekan sambil menggulir ke bawah. Tekan lagi untuk berhenti. Saring Tampilan & Favorit di Atas hanya mengubah tampilan di layarmu. Filter rarity/sort bawaan game tetap bisa dipakai bersamaan.", 211, T.muted, 72)
 
     sectionTitle(page, "TOOLS", 45)
     noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 48, T.muted, 44)
@@ -7544,7 +8404,7 @@ end
 
     ev = pages.notif
     sectionTitle(ev, "NOTIFIKASI LUCK SERVER", 100)
-    X.luckStatusLbl = noteLabel(ev, "Luck server: OFF", 101, T.ok, 44)
+    X.luckStatusLbl = noteLabel(ev, "Luck server: OFF", 101, T.ok, 58)
     buildInputRow("Ambang Luck Server", 103, "10000000",
         function() return string.format("%d", X.luckCfg.threshold) end,
         function(text)
@@ -7568,6 +8428,7 @@ end
             end
         end, ev)
     noteLabel(ev, "Cek tiap 10 detik. Notifikasi muncul sekali tiap kali luck naik melewati ambang (muncul lagi kalau sempat turun lalu naik). Kalau tulisan 'belum terbaca', buka Pengaturan -> Statistik sekali. Webhook Discord dipakai supaya notif sampai ke HP walau kamu tidak sedang melihat layar; kosongkan kalau tidak perlu.", 106, T.muted, 72)
+    noteLabel(ev, "Combo Auto Event: kalau luck server >= ambang, Auto Teleport Event Amethyst dinyalakan otomatis; kalau 2x cek berturut-turut (sekitar 20 detik) luck di bawah ambang, Auto Event dimatikan dan kalau karakter sedang di gua, ia dipulangkan ke Spot Kembali (atau posisi sebelum teleport). Tetap perlu Spot Event di tab Amethyst Falls. Combo ini jalan walau Notifikasi Luck Server dimatikan.", 109, T.muted, 58)
 
     ev = pages.pet
     sectionTitle(ev, "AUTO PASANG PET PER LOKASI", 0)
