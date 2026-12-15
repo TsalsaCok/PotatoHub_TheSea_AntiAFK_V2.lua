@@ -2316,10 +2316,28 @@ addFeature({
         if not VirtualInputManager then return false end
         scrollIntoView(btn)
 
-        local center = btn.AbsolutePosition + btn.AbsoluteSize / 2
-        local sg = btn:FindFirstAncestorWhichIsA("ScreenGui")
-        if not (sg and sg.IgnoreGuiInset) then
-            center = center + GuiService:GetGuiInset()
+        -- AbsolutePosition selalu dihitung dari bawah top bar (juga untuk ScreenGui
+        -- IgnoreGuiInset), sedangkan VirtualInputManager memakai koordinat layar penuh.
+        -- Terbukti dari diagnosa: klik BELI hanya masuk kalau ditambah GuiInset.
+        local center = btn.AbsolutePosition + btn.AbsoluteSize / 2 + GuiService:GetGuiInset()
+
+        -- panel ArchHub (DisplayOrder lebih tinggi) bisa menutupi tombol game, terutama
+        -- di jendela kecil -> klik virtual kena panel. Sembunyikan sebentar saat klik.
+        local hidden = false
+        if gui and gui.Enabled then
+            local raw = btn.AbsolutePosition + btn.AbsoluteSize / 2
+            for _, f in ipairs({main, miniIcon}) do
+                if f and f.Visible then
+                    local p, sz = f.AbsolutePosition, f.AbsoluteSize
+                    if raw.X >= p.X - 4 and raw.X <= p.X + sz.X + 4 and raw.Y >= p.Y - 4 and raw.Y <= p.Y + sz.Y + 4 then
+                        hidden = true
+                    end
+                end
+            end
+            if hidden then
+                gui.Enabled = false
+                task.wait(0.05)
+            end
         end
 
         local okV = pcall(function()
@@ -2327,6 +2345,10 @@ addFeature({
             task.wait(0.08)
             VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 0)
         end)
+        if hidden then
+            task.wait(0.05)
+            gui.Enabled = true
+        end
         return okV
     end
 
@@ -2427,9 +2449,11 @@ addFeature({
         local order = {}
         if robustPref[kind] then table.insert(order, robustPref[kind]) end
         -- urutan awal mengikuti Metode Klik
-        local first = resolveClickMode() == "Virtual" and {1, 2, 3, 4, 5} or {2, 3, 4, 1, 5}
+        -- mode Virtual (mis. Xeno): getconnections hanya mengembalikan koneksi palsu
+        -- (CoreGui Locales) -> klik virtual diulang dulu baru cara lain.
+        local first = resolveClickMode() == "Virtual" and {1, 1, 2, 3, 4, 5} or {2, 3, 4, 1, 5}
         for _, i in ipairs(first) do
-            if i ~= robustPref[kind] then table.insert(order, i) end
+            if i ~= robustPref[kind] or i == 1 then table.insert(order, i) end
         end
         for _, i in ipairs(order) do
             if not alive() then return false, "dihentikan" end
@@ -6099,9 +6123,9 @@ end)()
         return nil
     end
 
-    local function clickUntil(getBtn, done, token, kind)
+    local function clickUntil(getBtn, done, token, kind, timeout)
         if not X.robustClick then return done() end
-        local ok = X.robustClick(kind or "petBtn", getBtn, done, function() return token == petToken end, 1.8)
+        local ok = X.robustClick(kind or "petBtn", getBtn, done, function() return token == petToken end, timeout or 1.8)
         return ok
     end
 
@@ -6137,7 +6161,15 @@ end)()
                 end, 1, token)
                 -- tunggu animasi popup selesai supaya klik tidak meleset
                 pWait(0.35, token)
-                if clickUntil(equipButton, function() return isEquipped(name) == wantOn end, token, "petEquip") then
+                -- sukses = atribut pet berubah ATAU teks tombol berbalik (atribut kadang telat)
+                local wantText = wantOn and "unequip" or "equip"
+                local okClick = clickUntil(equipButton, function()
+                    if isEquipped(name) == wantOn then return true end
+                    local b = equipButton()
+                    return b ~= nil and b:IsA("TextButton") and string.lower(b.Text) == wantText
+                end, token, "petEquip", 3.5)
+                if okClick then
+                    pUntil(function() return isEquipped(name) == wantOn end, 3, token)
                     return true
                 end
             end
@@ -6426,13 +6458,6 @@ end)()
         return fc ~= nil and shown(fc)
     end
 
-    local function click(btn)
-        if not btn then return false end
-        if X.fireSignal and (X.fireSignal(btn, "Activated") or X.fireSignal(btn, "MouseButton1Click")) then return true end
-        if X.uiClick then return X.uiClick(btn) end
-        return false
-    end
-
     local function openFishTab(token)
         if fishTabOpen() then return true end
         local mf, g = invFrame()
@@ -6440,15 +6465,21 @@ end)()
         if not (mf and shown(mf)) then
             local hb = g:FindFirstChild("HotbarFrame")
             local bag = hb and hb:FindFirstChild("BagButton")
-            if bag then click(bag) end
-            fUntil(function() local m = invFrame() return m and shown(m) end, 2, token)
+            if bag then
+                X.robustClick("bagOpen", function() return bag end,
+                    function() local m = invFrame() return m ~= nil and shown(m) end,
+                    function() return token == favToken end, 2)
+            end
         end
         mf = invFrame()
         local tabs = mf and mf:FindFirstChild("TabsFrame")
         local holder = tabs and tabs:FindFirstChild("FishTabButtonHolder")
         local tb = holder and holder:FindFirstChild("FishTabButton")
-        if tb then click(tb) end
-        return fUntil(fishTabOpen, 2.5, token)
+        if tb then
+            X.robustClick("fishTab", function() return tb end, fishTabOpen,
+                function() return token == favToken end, 2)
+        end
+        return fUntil(fishTabOpen, 1, token)
     end
 
     -- data satu kartu
@@ -6625,14 +6656,9 @@ end)()
                             matched += 1
                             progressed = true
                             if isFav(info) ~= wantFav then
-                                local okC = false
-                                for _ = 1, 3 do
-                                    click(info.favBtn)
-                                    if fUntil(function() return isFav(info) == wantFav end, 1.5, token) then
-                                        okC = true
-                                        break
-                                    end
-                                end
+                                local okC = X.robustClick("fishFav", function() return info.favBtn end,
+                                    function() return isFav(info) == wantFav end,
+                                    function() return token == favToken end, 2.5)
                                 if okC then changed += 1 else failed += 1 end
                                 setFishStatus(string.format("Ikan: %s %d · cocok %d · gagal %d",
                                     wantFav and "favorite" or "unfavorite", changed, matched, failed))
