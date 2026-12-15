@@ -6058,11 +6058,28 @@ end)()
         return (string.lower(tostring(n or "")):gsub("[^%w]", ""))
     end
 
+    -- pet terpasang dibaca dari 2 sumber:
+    --  1) model di karakter "<Nama>_Pundak" / "<Nama>_Pundak2" (pet jalan DAN pet pundak)
+    --  2) atribut FollowPetTool / FollowPetTool2 (hanya pet jalan; pet pundak seperti
+    --     Baby Azure tidak menulis atribut ini -> dulu dianggap belum terpasang -> looping)
     local function equippedPets()
-        local list = {}
+        local list, seen = {}, {}
+        local function add(n)
+            local k = normName(n)
+            if k ~= "" and not seen[k] then seen[k] = true table.insert(list, n) end
+        end
+        local ch = player.Character
+        if ch then
+            for _, m in ipairs(ch:GetChildren()) do
+                if m:IsA("Model") then
+                    local base = string.match(m.Name, "^(.-)_Pundak%d*$")
+                    if base and base ~= "" then add(base) end
+                end
+            end
+        end
         for _, a in ipairs({"FollowPetTool", "FollowPetTool2"}) do
             local v = player:GetAttribute(a)
-            if type(v) == "string" and v ~= "" then table.insert(list, v) end
+            if type(v) == "string" and v ~= "" then add(v) end
         end
         return list
     end
@@ -6182,7 +6199,9 @@ end)()
             pcall(function() hum:EquipTool(tool) end)
             local shown = pUntil(function()
                 local t = menuTitle()
-                return t ~= nil and normName(t) == normName(name) and equipButton() ~= nil
+                if t == nil or equipButton() == nil then return false end
+                local a, b = normName(t), normName(name)
+                return a == b or (a ~= "" and (string.find(a, b, 1, true) or string.find(b, a, 1, true))) ~= nil
             end, 3, token)
             if shown then
                 local want = wantOn and "equip" or "unequip"
@@ -6206,7 +6225,11 @@ end)()
             end
             pWait(0.4 * attempt, token)
         end
-        return isEquipped(name) == wantOn, "tombol " .. (wantOn and "Equip" or "Unequip") .. " tidak berhasil untuk " .. name
+        closeMenu(token)
+        local eqF = equippedPets()
+        local hint = (wantOn and #eqF > 0) and (" (sudah terpasang " .. table.concat(eqF, " + ")
+            .. "; kombinasi ini mungkin tidak diizinkan game)") or ""
+        return isEquipped(name) == wantOn, "tombol " .. (wantOn and "Equip" or "Unequip") .. " tidak berhasil untuk " .. name .. hint
     end
 
     -- tombol Auto memancing milik game: FishingGui.AutoButton (label anak "Text": "Auto: ON/OFF")
@@ -6272,9 +6295,16 @@ end)()
                 if not okU then ok, msg = false, m break end
             end
         end
-        -- 2) pasang pet preset yang belum terpasang
+        -- 2) pasang pet preset yang belum terpasang. Pet pundak (tool tanpa atribut FollowPet,
+        --    mis. Baby Azure) dipasang lebih dulu, baru pet jalan.
+        local order = {}
+        for _, n in ipairs(target) do
+            local t = findPetTool(n)
+            local shoulder = t ~= nil and t:GetAttribute("FollowPet") == nil
+            table.insert(order, shoulder and 1 or #order + 1, n)
+        end
         local function equipMissing()
-            for _, n in ipairs(target) do
+            for _, n in ipairs(order) do
                 if not isEquipped(n) then
                     local okE, m = setPet(n, true, token)
                     if not okE then return false, m end
@@ -6300,7 +6330,8 @@ end)()
         if ok and not sameSet(equippedPets(), target) then
             local eqNow = equippedPets()
             ok, msg = false, "terpasang " .. (#eqNow > 0 and table.concat(eqNow, " + ") or "tidak ada")
-                .. ", preset " .. table.concat(target, " + ") .. " (nama beda?)"
+                .. ", preset " .. table.concat(target, " + ")
+                .. (#target >= 2 and " · game mungkin tidak mengizinkan 2 pet ini dipakai bersamaan (pet pundak menggeser pet lain)" or " (nama beda?)")
         end
         closeMenu(token)
         pcall(function() if hum then hum:UnequipTools() end end)
