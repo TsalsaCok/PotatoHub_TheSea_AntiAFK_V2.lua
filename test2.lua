@@ -7195,9 +7195,27 @@ end)()
     end
 
     local pathPrefix = useFolder and (FOLDER .. "/") or "ArchHub_"
-    local mapFile = pathPrefix .. "map_" .. tostring(game.PlaceId) .. ".json"     -- per map
-    local settingsFile = pathPrefix .. "settings.json"                             -- global
+
+    -- data per akun: ArchHub/users/u_<UserId>/ (UserId tetap walau username diganti)
+    local userKey = "u_" .. tostring(player.UserId)
+    local userPrefix = pathPrefix .. userKey .. "_"
+    if useFolder then
+        local okU = pcall(function()
+            for _, dir in ipairs({FOLDER .. "/users", FOLDER .. "/users/" .. userKey}) do
+                if type(isfolder) ~= "function" or not isfolder(dir) then makefolder(dir) end
+            end
+        end)
+        if okU and type(isfolder) == "function" then
+            local okI, exists = pcall(isfolder, FOLDER .. "/users/" .. userKey)
+            okU = okI and exists == true
+        end
+        if okU then userPrefix = FOLDER .. "/users/" .. userKey .. "/" end
+    end
+
+    local mapFile = userPrefix .. "map_" .. tostring(game.PlaceId) .. ".json"     -- per akun + per map
+    local settingsFile = userPrefix .. "settings.json"                             -- per akun
     local importFile = pathPrefix .. "import.txt"
+    Storage.userFolder = userPrefix
 
     local function fileExists(path)
         if type(isfile) == "function" then
@@ -7206,6 +7224,27 @@ end)()
         end
         return (pcall(readfile, path))
     end
+
+    -- akun yang baru pertama kali memakai penyimpanan per akun: salin data lama (global)
+    -- sebagai titik awal supaya waypoint/setelan tidak hilang.
+    Storage.copiedFromGlobal = false
+    if canWrite then
+        local pairsToCopy = {
+            {pathPrefix .. "map_" .. tostring(game.PlaceId) .. ".json", mapFile},
+            {pathPrefix .. "settings.json", settingsFile},
+        }
+        for _, pr in ipairs(pairsToCopy) do
+            if pr[1] ~= pr[2] and not fileExists(pr[2]) and fileExists(pr[1]) then
+                local okR, raw = pcall(readfile, pr[1])
+                if okR and type(raw) == "string" and raw ~= "" and pcall(writefile, pr[2], raw) then
+                    Storage.copiedFromGlobal = true
+                end
+            end
+        end
+    end
+
+    -- info file per akun untuk profil (nama terakhir, waktu dipakai)
+    Storage.profileFile = userPrefix .. "profile.json"
 
     local function rnd(n, decimals)
         local m = 10 ^ decimals
@@ -8492,12 +8531,90 @@ end)()
 ---------------------------------------------------------------------
 sectionTitle(pages.settings, "SETTINGS", 0)
 
+-- PROFIL USER: data script tersimpan per akun (UserId)
+;(function()
+    sectionTitle(pages.settings, "PROFIL USER", 80)
+    local card = make("Frame", pages.settings, {
+        Size = UDim2.new(1, -6, 0, 76),
+        LayoutOrder = 81,
+        BackgroundColor3 = T.panel2,
+    })
+    corner(card, 8)
+    stroke(card, T.accent, 1, 0.6)
+    local avatar = make("ImageLabel", card, {
+        Size = UDim2.new(0, 60, 0, 60),
+        Position = UDim2.new(0, 8, 0, 8),
+        BackgroundColor3 = T.panel,
+        Image = "",
+    })
+    corner(avatar, 30)
+    local nameLbl = make("TextLabel", card, {
+        Size = UDim2.new(1, -80, 0, 20),
+        Position = UDim2.new(0, 76, 0, 8),
+        BackgroundTransparency = 1,
+        Text = player.DisplayName,
+        TextColor3 = T.text,
+        TextSize = 15,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    })
+    local infoLbl = make("TextLabel", card, {
+        Size = UDim2.new(1, -80, 0, 44),
+        Position = UDim2.new(0, 76, 0, 28),
+        BackgroundTransparency = 1,
+        Text = "",
+        TextColor3 = T.muted,
+        TextSize = 11,
+        Font = Enum.Font.Code,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
+    })
+
+    local prof = {}
+    if Storage.canWrite and Storage.profileFile then
+        local okR, raw = pcall(readfile, Storage.profileFile)
+        if okR and type(raw) == "string" and raw ~= "" then
+            local okJ, d = pcall(function() return HttpService:JSONDecode(raw) end)
+            if okJ and type(d) == "table" then prof = d end
+        end
+    end
+    local now = os.time()
+    local firstUse = tonumber(prof.firstUse) or now
+    local uses = (tonumber(prof.uses) or 0) + 1
+    local oldName = type(prof.name) == "string" and prof.name ~= player.Name and prof.name or nil
+    if Storage.canWrite and Storage.profileFile then
+        pcall(writefile, Storage.profileFile, HttpService:JSONEncode({
+            userId = player.UserId, name = player.Name, displayName = player.DisplayName,
+            firstUse = firstUse, lastUse = now, uses = uses,
+        }))
+    end
+
+    infoLbl.Text = string.format("@%s · ID %d\nUmur akun %d hari · dipakai %dx sejak %s%s",
+        tostring(player.Name), tonumber(player.UserId) or 0, tonumber(player.AccountAge) or 0, uses, os.date("%d/%m/%Y", firstUse),
+        oldName and ("\nNama lama: @" .. oldName) or "")
+
+    noteLabel(pages.settings,
+        Storage.canWrite and ("Waypoint, rekaman, dan semua setelan tersimpan khusus akun ini di:\n"
+            .. tostring(Storage.userFolder) .. (Storage.copiedFromGlobal and "\n(data lama sudah disalin ke akun ini)" or ""))
+        or "writefile/readfile tidak tersedia: setelan tidak bisa disimpan per akun.",
+        82, T.muted, 44)
+
+    task.spawn(function()
+        local okT, img = pcall(function()
+            return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+        end)
+        if okT and type(img) == "string" then avatar.Image = img end
+    end)
+end)()
+
 -- INFO MAP
 do
     sectionTitle(pages.settings, "MAP SAAT INI", 90)
     local mapLbl = noteLabel(pages.settings, "", 91, T.text, 44)
     local function updateMapLbl()
-        mapLbl.Text = string.format("%s\nPlaceId %d · GameId %d · data disimpan di map_%d.json",
+        mapLbl.Text = string.format("%s\nPlaceId %d · GameId %d · data disimpan di map_%d.json (per akun)",
             X.mapName(), X.mapInfo.placeId, X.mapInfo.gameId, X.mapInfo.placeId)
     end
     updateMapLbl()
@@ -8565,7 +8682,7 @@ do
     end
 end
 
-noteLabel(pages.settings, "Waypoint dan rekaman tersimpan per map; hotkey, pin, dan pengaturan tersimpan global di file executor (jika readfile/writefile tersedia). Semua hotkey diatur dari sini.", 999, T.muted, 56)
+noteLabel(pages.settings, "Semua data tersimpan per akun (UserId). Waypoint dan rekaman per map; hotkey, pin, dan pengaturan per akun di file executor (jika readfile/writefile tersedia). Semua hotkey diatur dari sini.", 999, T.muted, 56)
 
 ---------------------------------------------------------------------
 -- TAB SIDEBAR + PENCARIAN FITUR
