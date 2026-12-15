@@ -128,6 +128,9 @@ local autoCfg = {
     bagSell = false,      -- jual makanan ke Token lewat tas sebelum tiap siklus Cook
     autoBuy = false,      -- beli bahan toko (Bahan Roti, Bumbu Dapur, ...) saat bahan kurang
     buyMinCoins = 0,      -- jangan beli kalau Coins sesudah beli di bawah angka ini
+    buyMode = "Borong Semua", -- "Borong Semua" (semua bahan qty 100 x buyTimes) | "Yang Kurang"
+    buyTimes = 10,        -- mode Borong: berapa kali tombol BELI ditekan per bahan
+    buyMaxStock = 5000,   -- mode Borong: bahan yang stoknya sudah >= ini tidak dibeli (0 = tanpa batas)
     buyMax = 500          -- maksimal unit yang dibeli per bahan per siklus
 }
 local autoSpots = {grill = nil, cook = nil, fish = nil, toko = nil, event = nil, eventBack = nil} -- CFrame, disimpan per map
@@ -202,6 +205,7 @@ X.petBusy = false
 X.luckCfg = {
     enabled = false,
     threshold = 10000000, -- notif kalau luck server >= angka ini
+    linkEvent = false,    -- Auto Teleport Event Amethyst ON/OFF mengikuti ambang ini
     interval = 10,        -- detik antar cek
     webhook = ""          -- URL webhook Discord (opsional, untuk notif ke HP)
 }
@@ -2500,7 +2504,7 @@ addFeature({
     end
     end -- blok tas
 
-    local grillCycle, cookCycle
+    local grillCycle, cookCycle, fillStockCycle
     do
     local GRILL_PROMPT = "GilingPrompt_EDIT"
     local COOK_PROMPT = "KomporPrompt_EDIT"
@@ -2928,8 +2932,131 @@ addFeature({
         return true, bought
     end
 
+    -- MODE BORONG: semua bahan di toko diset qty 100 lalu tombol BELI ditekan N kali.
+    -- Klik lewat koneksi -> semua bahan diproses bersamaan; klik virtual -> satu per satu
+    -- (mouse virtual hanya satu, jadi tidak bisa paralel).
+    X.bahanStock = X.bahanStock or {}   -- [nama bahan] = stok terakhir yang terbaca
+
+    local function buyAllBulk(main, token, needs, fillTarget)
+        local needed = {}
+        for _, n in ipairs(needs or {}) do needed[string.lower(n.name)] = true end
+        local cap = fillTarget or autoCfg.buyMaxStock
+        local bagStock = {}
+        local function full(it)
+            if cap <= 0 then return false end
+            -- mode isi stok: hanya percaya angka dari tas (cache sesi bisa basi karena dipakai masak)
+            local st = it.stock or bagStock[it.name] or (not fillTarget and X.bahanStock[it.name] or nil)
+            return st ~= nil and st >= cap
+        end
+        local items = {}
+        for _, d in ipairs(main:GetDescendants()) do
+            if d:IsA("GuiButton") and string.sub(d.Name, 1, 5) == "Beli_" and d.Parent then
+                table.insert(items, {name = string.sub(d.Name, 6), btn = d, frame = d.Parent, done = 0, fail = nil})
+            end
+        end
+        if #items == 0 then return false, "daftar bahan di toko tidak ditemukan" end
+        -- stok dari tas (kalau terbaca) dipakai lebih dulu
+        if X.readBahanStock then
+            local okS, bag = pcall(X.readBahanStock)
+            if okS and type(bag) == "table" then
+                for name, n in pairs(bag) do
+                    X.bahanStock[name] = n
+                    bagStock[name] = n
+                end
+            end
+        end
+        local skipped = {}
+        local kept = {}
+        for _, it in ipairs(items) do
+            -- bahan yang sedang kurang selalu dibeli; lainnya dilewati kalau stok sudah penuh
+            if not needed[string.lower(it.name)] and full(it) then
+                table.insert(skipped, it.name .. " (" .. tostring(X.bahanStock[it.name]) .. ")")
+            else
+                table.insert(kept, it)
+            end
+        end
+        items = kept
+        if #items == 0 then return true, "semua bahan stoknya sudah >= " .. cap .. ", tidak ada yang dibeli" end
+        local parallel = resolveClickMode() ~= "Virtual"
+        local times = math.max(1, autoCfg.buyTimes)
+        if fillTarget then
+            -- isi sampai target: berhenti per bahan begitu stok >= target (batas aman jumlah klik)
+            times = math.ceil(fillTarget / SHOP_MAX) + 3
+        end
+
+        local function runAll(fn)
+            if not parallel then
+                for _, it in ipairs(items) do
+                    if token ~= autoToken then return end
+                    fn(it)
+                end
+                return
+            end
+            local left = #items
+            for _, it in ipairs(items) do
+                task.spawn(function()
+                    pcall(fn, it)
+                    left -= 1
+                end)
+            end
+            waitUntil(function() return left <= 0 end, 120, token)
+        end
+
+        -- 1) qty semua bahan -> 100
+        setAutoStatus(string.format("Beli: set qty %d bahan ke %d%s...", #items, SHOP_MAX, parallel and " (bersamaan)" or ""))
+        runAll(function(it)
+            it.qty = setShopQty(it.frame, SHOP_MAX, token)
+        end)
+        if token ~= autoToken then return false, "Dihentikan" end
+
+        -- 2) tekan BELI tiap bahan N kali
+        local stopCoins = false
+        setAutoStatus(string.format("Beli: borong %d bahan x%d klik...", #items, times))
+        runAll(function(it)
+            if not it.qty or it.qty <= 0 then it.fail = "qty tidak bisa diatur" return end
+            for _ = 1, times do
+                if token ~= autoToken or stopCoins then return end
+                if it.stock and cap > 0 and it.stock >= cap then return end
+                local priceLbl = it.frame:FindFirstChild("PriceLabel")
+                local price = priceLbl and tonumber((string.gsub(priceLbl.Text, "%D", ""))) or 0
+                local coins = getCoins()
+                if coins and coins - price < autoCfg.buyMinCoins then
+                    stopCoins = true
+                    return
+                end
+                -- tunggu tombol siap (bukan sedang "OK!")
+                waitUntil(function() return not string.find(it.btn.Text, "OK", 1, true) end, 2, token)
+                clickButton(it.btn)
+                local okBuy = waitUntil(function() return string.find(it.btn.Text, "OK", 1, true) ~= nil end, 2.5, token)
+                if okBuy then
+                    it.done += 1
+                    local st = tonumber(string.match(it.btn.Text, "[xX](%d+)"))
+                    if st then
+                        it.stock = st
+                        X.bahanStock[it.name] = st
+                    end
+                else
+                    it.miss = (it.miss or 0) + 1
+                    if it.miss >= 3 then it.fail = it.btn.Text return end
+                end
+                autoWait(0.08, token)
+            end
+        end)
+        if token ~= autoToken then return false, "Dihentikan" end
+
+        local parts, total = {}, 0
+        for _, it in ipairs(items) do
+            total += it.done
+            table.insert(parts, string.format("%s %dx%s", it.name, it.done, it.stock and ("(stok " .. it.stock .. ")") or ""))
+        end
+        local msg = string.format("%s %d klik: %s", fillTarget and ("isi stok s/d " .. fillTarget) or "borong", total, table.concat(parts, ", "))
+        if #skipped > 0 then msg = msg .. " · dilewati (stok penuh): " .. table.concat(skipped, ", ") end
+        if stopCoins then msg = msg .. " · berhenti: Coins mencapai batas minimum" end
+        return total > 0, msg
+    end
+
     -- beli semua bahan toko yang kurang, lalu kembali ke posisi sebelum ke toko
-    local function buyIngredients(needs, token)
+    local function buyIngredients(needs, token, fillTarget)
         local root = getAliveRoot()
         local backTo = root and root.CFrame
 
@@ -2960,6 +3087,11 @@ addFeature({
         local done = {}
         -- dibungkus pcall: kalau ada error di tengah beli, toko tetap ditutup
         local okRun, err = pcall(function()
+            if fillTarget or autoCfg.buyMode == "Borong Semua" then
+                local okB, res = buyAllBulk(main, token, needs, fillTarget)
+                if not okB then ok, msg = false, res else table.insert(done, res) end
+                return
+            end
             for _, n in ipairs(needs) do
                 local okOne, res = buyOne(main, n.name, n.qty, token)
                 if not okOne then
@@ -3104,6 +3236,11 @@ addFeature({
         return cookOnce(token, true)
     end
 
+    fillStockCycle = function(token)
+        local target = autoCfg.buyMaxStock > 0 and autoCfg.buyMaxStock or 5000
+        return buyIngredients({}, token, target)
+    end
+
     end -- blok siklus
 
     ---------------------------------------------------------------
@@ -3112,7 +3249,7 @@ addFeature({
     -- (Spot Mancing, atau posisi karakter saat siklus dimulai).
     ---------------------------------------------------------------
     local autoNext = {grill = 0, cook = 0}   -- os.clock() jadwal siklus berikutnya
-    local KIND_LABEL = {grill = "Grill", cook = "Cook", bag = "Tas", bagSell = "Jual"}
+    local KIND_LABEL = {grill = "Grill", cook = "Cook", bag = "Tas", bagSell = "Jual", fillStock = "Isi Stok"}
 
     local function fmtClock(sec)
         return fmtDuration(math.ceil(math.max(sec, 0)))
@@ -3147,7 +3284,8 @@ addFeature({
             grill = grillCycle,
             cook = cookCycle,
             bag = function(t) return bagRoutine(false, t) end,
-            bagSell = function(t) return bagRoutine(true, t) end
+            bagSell = function(t) return bagRoutine(true, t) end,
+            fillStock = fillStockCycle
         })[kind]
         local okRun, ok, msg = pcall(cycle, token)
         if not okRun then
@@ -3488,6 +3626,12 @@ addFeature({
     })
 
     addFeature({
+        id = "fillStockNow", name = "Isi Stok Semua Bahan s/d Stok Maks (1x)", page = "auto", kind = "action", rowOrder = 39,
+        key = nil,
+        run = function() runOnce("fillStock") end
+    })
+
+    addFeature({
         id = "setTokoSpot", name = "Set Spot Toko (posisi sekarang)", page = "auto", kind = "action", rowOrder = 33,
         key = nil,
         run = function()
@@ -3791,6 +3935,22 @@ end)()
             table.insert(lines, "Posisi: menunggu event berikutnya")
         end
         setEventStatus(table.concat(lines, "\n"))
+    end
+
+    -- dipakai combo luck: pulangkan karakter kalau sedang di Spot Event.
+    -- hasil: "home" (sudah dipulangkan), "none" (tidak sedang di spot), "busy" (tunda)
+    X.eventReturnHome = function()
+        if not atSpot then return "none" end
+        local busy = busyReason()
+        if busy then return "busy", busy end
+        local target = autoSpots.eventBack or backFallback
+        if not target or not getAliveRoot() then return "none" end
+        moveTo(target)
+        atSpot = false
+        X.eventHoldSpot = nil
+        backFallback = nil
+        toast("Luck turun: kembali ke " .. (autoSpots.eventBack and "Spot Kembali" or "posisi awal"), T.ok)
+        return "home"
     end
 
     -- mati lalu respawn saat event: teleport ulang ke spot event
@@ -5475,31 +5635,82 @@ end)()
     end
     X.luckSendNotif = sendNotif
 
+    -- Combo: Auto Teleport Event Amethyst ikut luck server
+    local belowCount = 0
+    local function linkEvent(v, thr)
+        if not X.luckCfg.linkEvent then return nil end
+        local def = featureById["eventTeleport"]
+        if not def then return nil end
+        local on = def.get()
+        if v >= thr then
+            belowCount = 0
+            if not on then
+                def.run()
+                updateAllRows()
+                if def.get() then
+                    toast("Luck x" .. fmtNum(v) .. " -> Auto Teleport Event: ON", T.ok)
+                    return "Auto Event dinyalakan"
+                end
+                return "Auto Event gagal dinyalakan (cek map/Spot Event)"
+            end
+            return "Auto Event ON"
+        else
+            belowCount += 1
+            -- dimatikan setelah 2x cek berturut-turut di bawah ambang (hindari salah baca sesaat)
+            if on and belowCount >= 2 then
+                if X.eventReturnHome then
+                    local r, why = X.eventReturnHome()
+                    if r == "busy" then
+                        return "Luck turun · menunggu (" .. tostring(why) .. ") sebelum pulang"
+                    end
+                end
+                def.run()
+                updateAllRows()
+                toast("Luck turun ke x" .. fmtNum(v) .. " -> Auto Teleport Event: OFF", T.muted)
+                return "Auto Event dimatikan, karakter dipulangkan"
+            end
+            return on and "Auto Event ON (cek ulang sebelum dimatikan)" or "Auto Event OFF"
+        end
+    end
+
+    local function loopActive() return luckOn or X.luckCfg.linkEvent end
+    local loopRunning = false
+
     local function luckLoop(token)
-        local misses = 0
-        while luckOn and token == luckToken and gui.Parent do
+        loopRunning = true
+        while loopActive() and token == luckToken and gui.Parent do
             local v, src = readLuck()
             if v then
-                misses = 0
                 lastValue, lastSource = v, src
                 local thr = X.luckCfg.threshold
+                local okL, linkMsg = pcall(linkEvent, v, thr)
+                local tail = (okL and linkMsg) and ("\n" .. linkMsg) or ""
                 if v >= thr then
-                    if not notified then
+                    if luckOn and not notified then
                         notified = true
                         sendNotif("LUCK SERVER x" .. fmtNum(v), "Sudah mencapai ambang x" .. fmtNum(thr) .. ". Ayo mancing!")
                     end
-                    setLuckStatus(string.format("Luck server: x%s (>= x%s) · notifikasi terkirim\nSumber: %s", fmtNum(v), fmtNum(thr), tostring(src)))
+                    setLuckStatus(string.format("Luck server: x%s (>= x%s)%s · sumber: %s%s", fmtNum(v), fmtNum(thr),
+                        luckOn and " · notif terkirim" or "", tostring(src), tail))
                 else
                     notified = false
-                    setLuckStatus(string.format("Luck server: x%s · menunggu x%s\nSumber: %s", fmtNum(v), fmtNum(thr), tostring(src)))
+                    setLuckStatus(string.format("Luck server: x%s · menunggu x%s · sumber: %s%s", fmtNum(v), fmtNum(thr), tostring(src), tail))
                 end
             else
-                misses += 1
                 setLuckStatus("Luck server: belum terbaca. Buka menu Pengaturan -> Statistik sekali supaya angkanya bisa dibaca.")
             end
             local waitT = X.luckCfg.interval
             local t0 = os.clock()
-            while os.clock() - t0 < waitT and luckOn and token == luckToken do task.wait(0.5) end
+            while os.clock() - t0 < waitT and loopActive() and token == luckToken do task.wait(0.5) end
+        end
+        if token == luckToken then loopRunning = false end
+    end
+
+    local function ensureLoop()
+        if loopActive() and not loopRunning then
+            luckToken += 1
+            local token = luckToken
+            task.spawn(function() luckLoop(token) end)
         end
     end
 
@@ -5509,16 +5720,32 @@ end)()
         get = function() return luckOn end,
         run = function()
             luckOn = not luckOn
-            luckToken += 1
             X.luckCfg.enabled = luckOn
             if luckOn then
                 notified = false
-                local token = luckToken
-                task.spawn(function() luckLoop(token) end)
+                ensureLoop()
                 toast("Notifikasi Luck Server: ON", T.ok)
             else
-                setLuckStatus("Luck server: OFF")
+                if not loopActive() then setLuckStatus("Luck server: OFF") end
                 toast("Notifikasi Luck Server: OFF", T.muted)
+            end
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "luckLinkEvent", name = "Auto Event Amethyst Ikut Luck Server", page = "notif", kind = "toggle", rowOrder = 108,
+        key = nil,
+        get = function() return X.luckCfg.linkEvent end,
+        run = function()
+            X.luckCfg.linkEvent = not X.luckCfg.linkEvent
+            belowCount = 0
+            if X.luckCfg.linkEvent then
+                ensureLoop()
+                toast("Combo ON: Auto Event menyala saat luck >= ambang, mati saat di bawah", T.ok)
+            else
+                if not loopActive() then setLuckStatus("Luck server: OFF") end
+                toast("Combo luck -> Auto Event: OFF (Auto Event dibiarkan seperti sekarang)", T.muted)
             end
             scheduleSave()
         end
@@ -5564,11 +5791,9 @@ end)()
         task.wait(2)
         if X.luckCfg.enabled and not luckOn then
             luckOn = true
-            luckToken += 1
-            local token = luckToken
-            task.spawn(function() luckLoop(token) end)
             updateAllRows()
         end
+        ensureLoop()
     end)
 end)()
 
@@ -6714,7 +6939,7 @@ end)()
     end
 
     addFeature({
-        id = "crateAuto", name = "Auto Buka Crate Bait (+ Skip)", page = "auto", kind = "toggle", rowOrder = 40,
+        id = "crateAuto", name = "Auto Buka Crate Bait (+ Skip)", page = "auto", kind = "toggle", rowOrder = 140,
         key = nil,
         get = function() return crateOn end,
         run = function()
@@ -6934,6 +7159,9 @@ end)()
                 bagSell = autoCfg.bagSell,
                 autoBuy = autoCfg.autoBuy,
                 buyMinCoins = autoCfg.buyMinCoins,
+                buyMode = autoCfg.buyMode,
+                buyTimes = autoCfg.buyTimes,
+                buyMaxStock = autoCfg.buyMaxStock,
                 buyMax = autoCfg.buyMax
             },
             machine = {
@@ -6963,6 +7191,7 @@ end)()
             luck = {
                 enabled = X.luckCfg.enabled,
                 threshold = X.luckCfg.threshold,
+                linkEvent = X.luckCfg.linkEvent,
                 webhook = X.luckCfg.webhook
             },
             gift = {
@@ -7143,6 +7372,11 @@ end)()
             if type(a.autoBuy) == "boolean" then autoCfg.autoBuy = a.autoBuy end
             local bmc = tonumber(a.buyMinCoins)
             if bmc and bmc == bmc then autoCfg.buyMinCoins = math.max(0, math.floor(bmc)) end
+            if a.buyMode == "Borong Semua" or a.buyMode == "Yang Kurang" then autoCfg.buyMode = a.buyMode end
+            local bms = tonumber(a.buyMaxStock)
+            if bms and bms == bms then autoCfg.buyMaxStock = math.clamp(math.floor(bms), 0, 1000000) end
+            local bt = tonumber(a.buyTimes)
+            if bt and bt == bt then autoCfg.buyTimes = math.clamp(math.floor(bt), 1, 50) end
             local bm = tonumber(a.buyMax)
             if bm and bm == bm then autoCfg.buyMax = math.clamp(math.floor(bm), 5, 5000) end
             local gi = tonumber(a.grillInterval)
@@ -7203,6 +7437,7 @@ end)()
             local th = tonumber(lc.threshold)
             if th and th == th and th >= 1 then X.luckCfg.threshold = th end
             if type(lc.webhook) == "string" then X.luckCfg.webhook = lc.webhook end
+            if type(lc.linkEvent) == "boolean" then X.luckCfg.linkEvent = lc.linkEvent end
         end
 
         if type(data.gift) == "table" then
@@ -7804,13 +8039,36 @@ end
         end)
 
     sectionTitle(page, "BELI BAHAN", 30)
-    noteLabel(page, "Saat muncul 'Bahan kurang': daging kurang = sesi masak dilewati; bahan toko (Bahan Roti, Bumbu Dapur, Sayuran, Buah, Susu) dibeli di NPC lalu masak diulang sekali.", 31, T.muted, 44)
+    noteLabel(page, "Saat muncul 'Bahan kurang': daging kurang = sesi masak dilewati; bahan toko dibeli di NPC lalu masak diulang sekali. Mode Borong Semua: semua bahan di toko diset qty 100 lalu tombol BELI masing-masing ditekan N kali (bersamaan kalau metode klik Koneksi). Mode Yang Kurang: hanya bahan yang kurang, sesuai Maks Beli per Bahan.", 31, T.muted, 72)
     buildInputRow("Coins Minimum (sisa)", 34, "0",
         function() return autoCfg.buyMinCoins end,
         function(text)
             local v = tonumber((string.gsub(text, "[%.,%s]", "")))
             if v and v == v then
                 autoCfg.buyMinCoins = math.max(0, math.floor(v))
+            else
+                toast("Angka tidak valid", T.warn)
+            end
+        end)
+    buildCycleRow("Mode Beli", 36, {"Borong Semua", "Yang Kurang"},
+        function() return autoCfg.buyMode end,
+        function(v) autoCfg.buyMode = v end)
+    buildInputRow("Borong: Klik BELI per Bahan", 37, "10",
+        function() return autoCfg.buyTimes end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                autoCfg.buyTimes = math.clamp(math.floor(v), 1, 50)
+            else
+                toast("Angka tidak valid (1 - 50)", T.warn)
+            end
+        end)
+    buildInputRow("Borong: Stok Maks per Bahan (0 = bebas)", 38, "5000",
+        function() return autoCfg.buyMaxStock end,
+        function(text)
+            local v = tonumber((string.gsub(text, "[%.,%s]", "")))
+            if v and v == v then
+                autoCfg.buyMaxStock = math.clamp(math.floor(v), 0, 1000000)
             else
                 toast("Angka tidak valid", T.warn)
             end
@@ -7826,9 +8084,9 @@ end
             end
         end)
 
-    sectionTitle(page, "CRATE BAIT", 38)
-    X.crateStatusLbl = noteLabel(page, "Crate: OFF", 39, T.ok, 32)
-    buildInputRow("Maks Buka per Sesi (0 = habis)", 41, "0",
+    sectionTitle(page, "CRATE BAIT", 138)
+    X.crateStatusLbl = noteLabel(page, "Crate: OFF", 139, T.ok, 32)
+    buildInputRow("Maks Buka per Sesi (0 = habis)", 141, "0",
         function() return X.crateCfg.maxOpen end,
         function(text)
             local v = tonumber(text)
@@ -7838,7 +8096,7 @@ end
                 toast("Angka tidak valid", T.warn)
             end
         end)
-    buildInputRow("Sisakan Crate", 42, "0",
+    buildInputRow("Sisakan Crate", 142, "0",
         function() return X.crateCfg.keep end,
         function(text)
             local v = tonumber(text)
@@ -7848,13 +8106,13 @@ end
                 toast("Angka tidak valid", T.warn)
             end
         end)
-    buildInputRow("Berhenti Kalau Dapat", 43, "Storm Bait",
+    buildInputRow("Berhenti Kalau Dapat", 143, "Storm Bait",
         function() return X.crateCfg.stopOn end,
         function(text)
             X.crateCfg.stopOn = string.match(text, "^%s*(.-)%s*$") or ""
             toast(X.crateCfg.stopOn ~= "" and ("Berhenti kalau dapat: " .. X.crateCfg.stopOn) or "Tidak berhenti di bait tertentu", T.muted)
         end)
-    noteLabel(page, "Buka Inventory -> tab Bait dulu, lalu nyalakan. Script menekan BUKA CRATE lalu SKIP berulang sampai crate habis / batas tercapai. Hasil tetap diundi game.", 44, T.muted, 44)
+    noteLabel(page, "Buka Inventory -> tab Bait dulu, lalu nyalakan. Script menekan BUKA CRATE lalu SKIP berulang sampai crate habis / batas tercapai. Hasil tetap diundi game.", 144, T.muted, 44)
 
     sectionTitle(page, "FAVORITE IKAN", 200)
     X.fishStatusLbl = noteLabel(page, "Ikan: siap", 201, T.ok, 20)
@@ -7945,7 +8203,7 @@ end
 
     ev = pages.notif
     sectionTitle(ev, "NOTIFIKASI LUCK SERVER", 100)
-    X.luckStatusLbl = noteLabel(ev, "Luck server: OFF", 101, T.ok, 44)
+    X.luckStatusLbl = noteLabel(ev, "Luck server: OFF", 101, T.ok, 58)
     buildInputRow("Ambang Luck Server", 103, "10000000",
         function() return string.format("%d", X.luckCfg.threshold) end,
         function(text)
@@ -7969,6 +8227,7 @@ end
             end
         end, ev)
     noteLabel(ev, "Cek tiap 10 detik. Notifikasi muncul sekali tiap kali luck naik melewati ambang (muncul lagi kalau sempat turun lalu naik). Kalau tulisan 'belum terbaca', buka Pengaturan -> Statistik sekali. Webhook Discord dipakai supaya notif sampai ke HP walau kamu tidak sedang melihat layar; kosongkan kalau tidak perlu.", 106, T.muted, 72)
+    noteLabel(ev, "Combo Auto Event: kalau luck server >= ambang, Auto Teleport Event Amethyst dinyalakan otomatis; kalau 2x cek berturut-turut (sekitar 20 detik) luck di bawah ambang, Auto Event dimatikan dan kalau karakter sedang di gua, ia dipulangkan ke Spot Kembali (atau posisi sebelum teleport). Tetap perlu Spot Event di tab Amethyst Falls. Combo ini jalan walau Notifikasi Luck Server dimatikan.", 109, T.muted, 58)
 
     ev = pages.pet
     sectionTitle(ev, "AUTO PASANG PET PER LOKASI", 0)
