@@ -6369,6 +6369,13 @@ end)()
         end
         return nil
     end
+    X.petNormName = normName
+    -- pet bahu/pundak = tool pet tanpa atribut FollowPet (mis. Baby Azure); nil kalau tidak ada di tas
+    X.petIsShoulder = function(name)
+        local t = findPetTool(name)
+        if not t then return nil end
+        return t:GetAttribute("FollowPet") == nil
+    end
 
     local function menuFrame()
         local pg = player:FindFirstChild("PlayerGui")
@@ -6717,6 +6724,7 @@ end)()
             if X.petListLbl then
                 X.petListLbl.Text = "Pet di tas: " .. (#owned > 0 and table.concat(owned, ", ") or "(tidak ada)")
             end
+            if X.petCardsRefresh then X.petCardsRefresh(true) end
         end
     })
 
@@ -9348,25 +9356,213 @@ end
     ev = pages.pet
     sectionTitle(ev, "AUTO PASANG PET PER LOKASI", 0)
     X.petStatusLbl = noteLabel(ev, "Auto Pet: OFF", 1, T.ok, 44)
-    local function petInput(label, key, order)
-        buildInputRow(label, order, "Pet A, Pet B",
-            function() return X.petCfg.presets[key] end,
-            function(text)
-                local list = {}
-                for part in string.gmatch(text, "[^,;/+]+") do
-                    local n = part:gsub("^%s+", ""):gsub("%s+$", "")
-                    if n ~= "" then table.insert(list, n) end
-                end
-                if #list > 2 then toast("Maksimal 2 pet, sisanya diabaikan", T.warn) end
-                if #list == 1 then toast("Preset 1 pet: pet lain akan dilepas", T.muted) end
-                X.petCfg.presets[key] = table.concat(list, ", ", 1, math.min(2, #list))
-            end, ev)
+    -- PRESET PET LEWAT CARD: pilih lokasi -> klik card pet hasil scan tas.
+    -- Maks 2 pet jalan; pet bahu (tidak jalan) cukup 1 pet saja. Nama sama = 1 jenis.
+    -- Pet di preset yang tidak terdeteksi di tas tetap tampil abu-abu (bisa diklik untuk batal).
+    local PET_LOCS = {
+        {key = "amethyst", label = "Gua Amethyst"},
+        {key = "natal", label = "Pulau Natal"},
+        {key = "other", label = "Lokasi Lain"},
+    }
+    local petEditKey = "amethyst"
+    local petOwnedCache = nil
+
+    local function pNorm(n)
+        if X.petNormName then return X.petNormName(n) end
+        return (string.lower(tostring(n or "")):gsub("[^%w]", ""))
     end
-    petInput("Gua Event Amethyst", "amethyst", 4)
-    petInput("Pulau Natal", "natal", 5)
-    petInput("Lokasi Lain (kosong = biarkan)", "other", 6)
-    X.petListLbl = noteLabel(ev, "Pet di tas: tekan 'Cek Lokasi & Daftar Pet' untuk melihat nama yang benar.", 9, T.muted, 44)
-    noteLabel(ev, "Tulis nama pet persis seperti di tas, pisahkan dengan koma (boleh 1 atau 2 pet). Lokasi dicek tiap 1,5 detik; pet diganti setelah 3 detik di lokasi baru. Caranya sama seperti manual: pegang pet -> popup -> Unequip pet yang bukan preset -> Equip pet preset yang belum terpasang -> tutup popup, lalu alat yang tadi dipegang (rod) dipegang lagi dan tombol Auto rod dinyalakan kalau masih OFF. Ditunda saat grill/cook, Machine Rod, antar kado, rekam, atau replay berjalan. Gua Event dikenali dari Spot Event yang tersimpan di tab Amethyst Falls.", 10, T.muted, 86)
+    local function presetList(key)
+        local list = {}
+        for part in string.gmatch(X.petCfg.presets[key] or "", "[^,;/+]+") do
+            local n = part:gsub("^%s+", ""):gsub("%s+$", "")
+            if n ~= "" and #list < 2 then table.insert(list, n) end
+        end
+        return list
+    end
+    local function scanOwned()
+        local seen, out = {}, {}
+        local raw = X.petOwnedList and X.petOwnedList() or {}
+        for _, n in ipairs(raw) do
+            local k = pNorm(n)
+            if k ~= "" and not seen[k] then
+                seen[k] = true
+                table.insert(out, {name = n, shoulder = X.petIsShoulder and X.petIsShoulder(n) == true})
+            end
+        end
+        petOwnedCache = out
+        return out
+    end
+
+    local tabRow = make("Frame", ev, {
+        Size = UDim2.new(1, -6, 0, 30), LayoutOrder = 4, BackgroundTransparency = 1
+    })
+    make("UIListLayout", tabRow, {
+        FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    })
+    local petSumLbl = noteLabel(ev, "", 5, T.text, 30)
+    local cardGrid = make("Frame", ev, {
+        Size = UDim2.new(1, -6, 0, 0), LayoutOrder = 6, BackgroundTransparency = 1,
+        AutomaticSize = Enum.AutomaticSize.Y
+    })
+    make("UIGridLayout", cardGrid, {
+        CellSize = UDim2.new(0.5, -4, 0, 40), CellPadding = UDim2.fromOffset(6, 6),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    })
+
+    local tabBtns = {}
+    local refreshCards
+
+    local function setPreset(key, list)
+        X.petCfg.presets[key] = table.concat(list, ", ", 1, math.min(2, #list))
+        scheduleSave()
+    end
+
+    local function togglePet(name, shoulder)
+        local key = petEditKey
+        local list = presetList(key)
+        local nk = pNorm(name)
+        for i, v in ipairs(list) do
+            if pNorm(v) == nk then
+                table.remove(list, i)
+                setPreset(key, list)
+                refreshCards(false)
+                return
+            end
+        end
+        if shoulder then
+            if #list > 0 then toast("Pet bahu: preset cukup 1 pet, pilihan lain diganti", T.muted) end
+            list = {name}
+        else
+            -- pet bahu yang sudah dipilih diganti pet jalan ini
+            local kept = {}
+            for _, v in ipairs(list) do
+                if X.petIsShoulder and X.petIsShoulder(v) == true then
+                    toast("Pet bahu '" .. v .. "' diganti (pet bahu cukup 1 pet)", T.muted)
+                else
+                    table.insert(kept, v)
+                end
+            end
+            list = kept
+            if #list >= 2 then
+                toast("Maksimal 2 pet. Klik card yang terpilih untuk batal dulu", T.warn)
+                return
+            end
+            table.insert(list, name)
+        end
+        setPreset(key, list)
+        refreshCards(false)
+    end
+
+    local function makeCard(order, name, state, tag)
+        -- state: "sel" terpilih, "off" belum dipilih, "missing" di preset tapi tidak terdeteksi
+        local bg = state == "sel" and T.selected or (state == "missing" and T.off or T.panel)
+        local b = make("TextButton", cardGrid, {
+            LayoutOrder = order, BackgroundColor3 = bg, Text = "", AutoButtonColor = true
+        })
+        corner(b, 8)
+        stroke(b, state == "sel" and T.accent or T.line, state == "sel" and 2 or 1, 0)
+        make("TextLabel", b, {
+            Size = UDim2.new(1, -12, 0, 20), Position = UDim2.fromOffset(8, 3),
+            BackgroundTransparency = 1,
+            Text = (state == "sel" and "✓ " or "") .. name,
+            TextColor3 = state == "missing" and T.muted or T.text,
+            TextSize = 12, Font = Enum.Font.GothamBold,
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd
+        })
+        make("TextLabel", b, {
+            Size = UDim2.new(1, -12, 0, 14), Position = UDim2.fromOffset(8, 22),
+            BackgroundTransparency = 1, Text = tag,
+            TextColor3 = state == "missing" and T.warn or (state == "sel" and T.accent or T.muted),
+            TextSize = 10, Font = Enum.Font.Code,
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd
+        })
+        return b
+    end
+
+    refreshCards = function(rescan)
+        if rescan or not petOwnedCache then scanOwned() end
+        for _, c in ipairs(cardGrid:GetChildren()) do
+            if c:IsA("GuiObject") then c:Destroy() end
+        end
+        for _, info in ipairs(PET_LOCS) do
+            local btn = tabBtns[info.key]
+            if btn then
+                local on = info.key == petEditKey
+                btn.BackgroundColor3 = on and T.accent or T.panel2
+                btn.TextColor3 = on and T.dark or T.text
+            end
+        end
+        local sel = presetList(petEditKey)
+        local selSet = {}
+        for i, v in ipairs(sel) do selSet[pNorm(v)] = i end
+        local ownedSet = {}
+        local order = 0
+        -- pet preset yang tidak terdeteksi di tas: tetap tampil paling atas (abu-abu)
+        for _, p in ipairs(petOwnedCache) do ownedSet[pNorm(p.name)] = true end
+        for _, v in ipairs(sel) do
+            if not ownedSet[pNorm(v)] then
+                order += 1
+                local b = makeCard(order, v, "missing", "tidak terdeteksi di tas · klik = batal")
+                b.MouseButton1Click:Connect(function() togglePet(v, false) end)
+            end
+        end
+        for _, p in ipairs(petOwnedCache) do
+            order += 1
+            local idx = selSet[pNorm(p.name)]
+            local tag = (p.shoulder and "pet bahu · 1 pet saja" or "pet jalan")
+            if idx then tag = "dipilih #" .. idx .. " · " .. tag end
+            local b = makeCard(order, p.name, idx and "sel" or "off", tag)
+            b.MouseButton1Click:Connect(function() togglePet(p.name, p.shoulder) end)
+        end
+        if #petOwnedCache == 0 and #sel == 0 then
+            order += 1
+            makeCard(order, "(belum ada pet)", "missing", "tekan Cek Lokasi & Daftar Pet")
+        end
+        local locLabel = petEditKey
+        for _, info in ipairs(PET_LOCS) do if info.key == petEditKey then locLabel = info.label end end
+        petSumLbl.Text = "Preset " .. locLabel .. ": "
+            .. (#sel > 0 and table.concat(sel, " + ") or (petEditKey == "other" and "(kosong = pet tidak diubah)" or "(kosong)"))
+        if X.petListLbl then
+            local names = {}
+            for _, p in ipairs(petOwnedCache) do table.insert(names, p.name) end
+            X.petListLbl.Text = "Pet di tas (" .. #names .. " jenis): " .. (#names > 0 and table.concat(names, ", ") or "(tidak ada)")
+        end
+    end
+    X.petCardsRefresh = refreshCards
+
+    for i, info in ipairs(PET_LOCS) do
+        local b = make("TextButton", tabRow, {
+            Size = UDim2.new(0.25, -5, 1, 0), LayoutOrder = i, BackgroundColor3 = T.panel2,
+            Text = info.label, TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 11,
+            AutoButtonColor = true, TextTruncate = Enum.TextTruncate.AtEnd
+        })
+        corner(b, 6)
+        tabBtns[info.key] = b
+        b.MouseButton1Click:Connect(function()
+            petEditKey = info.key
+            refreshCards(false)
+        end)
+    end
+    local clearB = make("TextButton", tabRow, {
+        Size = UDim2.new(0.25, -5, 1, 0), LayoutOrder = 9, BackgroundColor3 = T.panel2,
+        Text = "Kosongkan", TextColor3 = T.danger, Font = Enum.Font.GothamBold, TextSize = 11,
+        AutoButtonColor = true
+    })
+    corner(clearB, 6)
+    clearB.MouseButton1Click:Connect(function()
+        setPreset(petEditKey, {})
+        refreshCards(false)
+        toast("Preset dikosongkan", T.muted)
+    end)
+
+    -- scan otomatis tiap tab Pet dibuka, dan sekali di awal
+    ev:GetPropertyChangedSignal("Visible"):Connect(function()
+        if ev.Visible then pcall(refreshCards, true) end
+    end)
+    task.delay(3, function() pcall(refreshCards, true) end)
+    X.petListLbl = noteLabel(ev, "Pet di tas: tekan 'Cek Lokasi & Daftar Pet' untuk scan.", 9, T.muted, 30)
+    noteLabel(ev, "Pilih lokasi di atas, lalu klik card pet untuk memasukkan ke preset (klik lagi = batal). Maks 2 pet jalan; pet bahu cukup 1 pet (memilih pet bahu mengganti pilihan lain). Pet dengan nama sama dihitung 1. Card abu-abu = pet di preset yang tidak terdeteksi di tas (cek kalau pet hilang). Lokasi dicek tiap 1,5 detik; pet diganti setelah 3 detik di lokasi baru. Caranya sama seperti manual: pegang pet -> popup -> Unequip pet yang bukan preset -> Equip pet preset yang belum terpasang -> tutup popup, lalu alat yang tadi dipegang (rod) dipegang lagi dan tombol Auto rod dinyalakan kalau masih OFF. Ditunda saat grill/cook, Machine Rod, antar kado, rekam, atau replay berjalan. Gua Event dikenali dari Spot Event yang tersimpan di tab Amethyst Falls.", 10, T.muted, 100)
 
     ev = pages.amethyst
     sectionTitle(ev, "MACHINE ROD · KALIBRASI MUTASI", 70)
