@@ -83,6 +83,13 @@ local connections = {}
 
 -- Bersihkan koneksi input dari eksekusi ArchHub sebelumnya (jika executor menyediakan getgenv).
 local runtimeEnv = (type(getgenv) == "function" and getgenv()) or _G
+-- Re-execute: matikan instance lama DULU (simpan datanya, hentikan semua loop, kunci
+-- penyimpanannya) supaya instance lama tidak menimpa file setelah instance baru memuat.
+if type(runtimeEnv.__ARCHHUB_SHUTDOWN) == "function" then
+    pcall(runtimeEnv.__ARCHHUB_SHUTDOWN)
+    runtimeEnv.__ARCHHUB_SHUTDOWN = nil
+    task.wait(0.3) -- beri waktu loop lama berhenti
+end
 if type(runtimeEnv.__ARCHHUB_CONNECTIONS) == "table" then
     for _, oldConnection in ipairs(runtimeEnv.__ARCHHUB_CONNECTIONS) do
         pcall(function() oldConnection:Disconnect() end)
@@ -2060,19 +2067,30 @@ maxBtn.MouseButton1Click:Connect(function()
     end
 end)
 
--- close: hentikan semuanya, simpan, putus koneksi, hapus GUI
-closeBtn.MouseButton1Click:Connect(function()
+-- close / re-execute: hentikan semuanya, simpan, putus koneksi, hapus GUI
+local function shutdownHub()
+    if X.dead then return end
+
     routeRunning = false
     routeToken += 1
     stopRecording("Tersimpan")
     stopPlayback("")
     if stopAuto then stopAuto("") end
-    if saveNow then saveNow() end
+    if saveNow then pcall(saveNow) end
+    -- sesudah disimpan terakhir kali, instance ini tidak boleh menulis file lagi
+    X.dead = true
     for _, c in ipairs(connections) do
-        c:Disconnect()
+        pcall(function() c:Disconnect() end)
     end
-    gui:Destroy()
-end)
+    pcall(function() gui:Destroy() end)
+    for _, name in ipairs({"ArchHubFishBar", "ArchHubMiniIcon"}) do
+        local o = playerGui:FindFirstChild(name)
+        if o then pcall(function() o:Destroy() end) end
+    end
+end
+X.shutdown = shutdownHub
+runtimeEnv.__ARCHHUB_SHUTDOWN = shutdownHub
+closeBtn.MouseButton1Click:Connect(shutdownHub)
 
 ---------------------------------------------------------------------
 -- FITUR + HOTKEY KUSTOM
@@ -2651,17 +2669,32 @@ addFeature({
     end
 
     -- tekan tombol jual; kalau berubah jadi konfirmasi, tekan sekali lagi
+    -- tombol sedang cooldown server ("Tolong tunggu...")
+    local function isWaiting(btn)
+        local t = string.upper(faceText(btn))
+        return string.find(t, "TUNGGU", 1, true) ~= nil or string.find(t, "WAIT", 1, true) ~= nil
+            or string.find(t, "...", 1, true) ~= nil
+    end
+
+    local SELL_GAP = 1.5   -- jeda aman antar penjualan (server menolak kalau terlalu cepat)
+    local lastSellAt = 0
+
     -- tekan 1x -> teks berubah jadi konfirmasi ("Apakah anda yakin?") -> tekan lagi
     local function pressSell(btn, token)
+        -- tunggu tombol tidak "Tolong tunggu" dan beri jeda dari penjualan sebelumnya
+        waitUntil(function() return not isWaiting(btn) end, 6, token)
+        local gap = SELL_GAP - (os.clock() - lastSellAt)
+        if gap > 0 and not autoWait(gap, token) then return false end
         local before = faceText(btn)
         clickButton(btn)
         local changed = waitUntil(function()
             return needsConfirm(btn) or (faceText(btn) ~= before and faceText(btn) ~= "")
         end, 1.2, token)
         if changed and needsConfirm(btn) then
-            if not autoWait(0.25, token) then return false end
+            if not autoWait(0.6, token) then return false end
             clickButton(btn)
         end
+        lastSellAt = os.clock()
         return true
     end
 
@@ -2690,7 +2723,7 @@ addFeature({
 
         -- Makanan Saja
         local soldNames, failed = {}, {}
-        local tried = {}
+        local tried, retries = {}, {}
         for _ = 1, 40 do
             if token and token ~= autoToken then break end
             body = sellGui()
@@ -2722,12 +2755,19 @@ addFeature({
                         if row.name == target.name then return false end
                     end
                     return true
-                end, 3, token)
-                if gone then table.insert(soldNames, target.name) else table.insert(failed, target.name) end
+                end, 4, token)
+                if not gone and isWaiting(sellBtn) then
+                    -- ditolak karena terlalu cepat: tunggu cooldown lalu ulangi item ini (maks 3x)
+                    waitUntil(function() return not isWaiting(sellBtn) end, 8, token)
+                    retries[target.name] = (retries[target.name] or 0) + 1
+                    if retries[target.name] <= 3 then tried[target.name] = nil else table.insert(failed, target.name) end
+                    setAutoStatus("Jual: " .. target.name .. " · menunggu cooldown, ulangi")
+                elseif gone then table.insert(soldNames, target.name)
+                else table.insert(failed, target.name) end
             else
                 table.insert(failed, target.name)
             end
-            if not autoWait(0.3, token) then break end
+            if not autoWait(0.8, token) then break end
         end
         closeSellGui(token)
         if #soldNames == 0 and #failed == 0 then return true, "tidak ada makanan (daging dibiarkan)" end
@@ -8166,7 +8206,7 @@ end)()
     local saveWarned = false
 
     saveNow = function()
-        if not canWrite then return false end
+        if not canWrite or X.dead then return false end
 
         local mapData = {
             version = 1,
@@ -8302,7 +8342,7 @@ end)()
     -- auto-save: ditunda 1 detik supaya banyak perubahan beruntun hanya menulis satu kali
     local saveToken = 0
     scheduleSave = function()
-        if not autosaveEnabled or not canWrite then return end
+        if not autosaveEnabled or not canWrite or X.dead then return end
         saveToken += 1
         local token = saveToken
         task.delay(1, function()
