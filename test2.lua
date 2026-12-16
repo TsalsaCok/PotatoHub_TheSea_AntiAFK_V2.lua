@@ -1,5 +1,4 @@
 -- ARCHHUB  ·  Cyber Blueprint
--- LOCAL ONLY. No server manipulation.
 --
 -- Tab Waypoint : simpan / rename / favorite / delete / teleport (tombol atau klik 2x), delay per waypoint
 -- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame) + storage + export/import
@@ -217,6 +216,17 @@ X.crateCfg = {
     keep = 0,      -- berhenti kalau sisa crate <= angka ini
     delay = 0.3,   -- jeda antar buka (detik)
     stopOn = "Storm Bait" -- berhenti kalau dapat bait ini (kosong = tidak berhenti)
+}
+
+-- Mancing Cepat (akselerator siklus mancing; lantai dibaca dari server)
+X.ffCfg = {
+    profile = "Seimbang",   -- "Seimbang" | "Maksimal" | "Aman" | "Kustom"
+    scale = 0.35,           -- pengali jeda client (0 = sependek yang diizinkan klem)
+    margin = 0.12,          -- detik tambahan di atas interval pacing server
+    autoTune = true,        -- margin naik otomatis tiap kali server menolak
+    minInterval = 0,        -- 0 = ikut server; > server = sengaja lebih lambat
+    spoof = true,           -- tulis HasFishingSpeed lokal (membalik cabang cepat)
+    autoPressAuto = true    -- tombol AUTO game ikut dinyalakan saat fitur ON
 }
 
 -- map yang sedang dimainkan (nama diisi async lewat MarketplaceService)
@@ -746,6 +756,7 @@ pages.rec = make("Frame", pageHost, {
     Visible = false
 })
 pages.auto = newScroll(pageHost)
+pages.fish = newScroll(pageHost)
 pages.amethyst = newScroll(pageHost)
 pages.xmas = newScroll(pageHost)
 pages.notif = newScroll(pageHost)
@@ -7232,6 +7243,540 @@ end)()
 end)()
 
 ---------------------------------------------------------------------
+-- AUTO MANCING CEPAT (Fast Fishing)
+-- Memangkas jeda sisi client di FishingSystem game (jeda lempar, jeda
+-- gigitan, jarak tap minigame, jeda kirim tangkapan), lalu mengeklem
+-- hasilnya supaya permintaan tangkapan tidak pernah mendahului jendela
+-- server. Lantai server dibaca dari CatchResult argumen ke-6 (detik per
+-- tangkapan): 5 tanpa gamepass speed, 3.3333 dengan gamepass.
+-- Loop AUTO tetap milik game; script tidak mengirim RemoteEvent sendiri.
+---------------------------------------------------------------------
+;(function()
+    local RS = game:GetService("ReplicatedStorage")
+
+    local MIN_WAIT = 0.03    -- jeda terpendek yang boleh dikembalikan
+    local PACED_MIN = 0.8    -- jeda >= ini dianggap jeda gigitan berpacing
+
+    local ffOn = false
+    local ffToken = 0
+    local ffHookReady = false
+    local ffHookNote = "belum dicek"
+
+    -- Telemetry selalu hidup (hanya membaca CatchResult) supaya lantai
+    -- server sudah diketahui sebelum fitur dinyalakan.
+    local tele = {
+        interval = nil,   -- CatchResult arg6 apa adanya
+        lastCatch = nil,  -- os.clock() tangkapan terakhir
+        lastPaced = nil,  -- os.clock() saat jeda berpacing selesai
+        tail = 1.0,       -- perkiraan waktu jeda-selesai -> tangkapan mendarat
+        catches = 0, rejects = 0, clean = 0,
+        sum = 0, n = 0, last = nil, best = nil
+    }
+    X.ffTele = tele
+
+    local function setFfStatus(text, color)
+        if X.ffStatusLbl then
+            X.ffStatusLbl.Text = text
+            X.ffStatusLbl.TextColor3 = color or T.ok
+        end
+    end
+
+    local function fishingFolder()
+        return RS:FindFirstChild("FishingSystem")
+    end
+
+    ---------------------------------------------------------------
+    -- TOMBOL AUTO MILIK GAME (FishingGui.AutoButton, label anak "Text")
+    ---------------------------------------------------------------
+    local function autoButton()
+        local fg = playerGui:FindFirstChild("FishingGui")
+        local btn = fg and fg:FindFirstChild("AutoButton")
+        if btn and btn:IsA("TextButton") then return btn end
+        return nil
+    end
+
+    local function autoButtonOn(btn)
+        btn = btn or autoButton()
+        if not btn then return nil end
+        local lbl = btn:FindFirstChild("Text")
+        local t = string.upper(((lbl and lbl.Text) or btn.Text) or "")
+        if string.find(t, "OFF", 1, true) then return false end
+        if string.find(t, "ON", 1, true) then return true end
+        return nil
+    end
+
+    local function ensureGameAuto()
+        local btn = autoButton()
+        if not btn then return false, "tombol AUTO game belum ada (pegang rod dulu)" end
+        if autoButtonOn(btn) == true then return true, "AUTO game sudah ON" end
+        if type(X.fireSignal) ~= "function" then return false, "getconnections tidak ada, nyalakan AUTO manual" end
+
+        local fired = X.fireSignal(btn, "MouseButton1Click")
+        if not fired then fired = X.fireSignal(btn, "Activated") end
+        if not fired then return false, "tombol AUTO tidak merespons, nyalakan manual" end
+
+        local t = 0
+        while t < 1.5 do
+            task.wait(0.1)
+            t += 0.1
+            if autoButtonOn(btn) == true then return true, "AUTO game dinyalakan" end
+        end
+        return autoButtonOn(btn) == true, "status AUTO game tidak berubah"
+    end
+
+    ---------------------------------------------------------------
+    -- PAKSA MODE CEPAT: atribut dibaca client saat dipakai, jadi menulis
+    -- lokal sudah membalik semua cabang cepat. Tulisan tidak replikasi.
+    -- Hanya menulis atribut yang memang belum bernilai benar, supaya akun
+    -- yang asli punya gamepass tidak kehilangan nilainya saat fitur OFF.
+    ---------------------------------------------------------------
+    local wrote = {has = false, dis = false}
+
+    local function applySpoof()
+        local ok = true
+        if player:GetAttribute("HasFishingSpeed") ~= true then
+            ok = pcall(function() player:SetAttribute("HasFishingSpeed", true) end) and ok
+            wrote.has = true
+        end
+        if player:GetAttribute("DisableFishingSpeed") == true then
+            ok = pcall(function() player:SetAttribute("DisableFishingSpeed", false) end) and ok
+            wrote.dis = true
+        end
+        return ok
+    end
+
+    local function restoreSpoof()
+        if wrote.has then
+            pcall(function() player:SetAttribute("HasFishingSpeed", nil) end)
+            wrote.has = false
+        end
+        if wrote.dis then
+            pcall(function() player:SetAttribute("DisableFishingSpeed", nil) end)
+            wrote.dis = false
+        end
+    end
+
+    ---------------------------------------------------------------
+    -- HITUNGAN PACING
+    ---------------------------------------------------------------
+    local function effInterval()
+        local srv = tele.interval
+        if type(srv) ~= "number" or srv ~= srv or srv <= 0 then return nil end
+        local manual = X.ffCfg.minInterval
+        if type(manual) == "number" and manual > srv then return manual end
+        return srv
+    end
+
+    -- Jeda terpendek yang masih membuat tangkapan mendarat pada atau
+    -- sesudah lastCatch + interval + margin.
+    local function pacedFloor()
+        local iv = effInterval()
+        if not iv or not tele.lastCatch then return nil end
+        local remain = tele.lastCatch + iv + X.ffCfg.margin - os.clock() - tele.tail
+        if remain < 0 then remain = 0 end
+        return remain
+    end
+
+    ---------------------------------------------------------------
+    -- DAFTAR SCRIPT YANG BOLEH DISENTUH SCALER
+    ---------------------------------------------------------------
+    local ffScripts = {}
+    local ffScriptsAt = 0
+
+    local function buildFfScripts()
+        local list = {}
+        local ps = player:FindFirstChild("PlayerScripts")
+        local s = ps and ps:FindFirstChild("FishingSystem")
+        if s then list[s] = true end
+
+        local root = fishingFolder()
+        local mods = root and root:FindFirstChild("FishingModules")
+        if mods then
+            for _, c in ipairs(mods:GetChildren()) do
+                if c:IsA("ModuleScript") then list[c] = true end
+            end
+        end
+
+        ffScripts = list
+        ffScriptsAt = os.clock()
+
+        local n = 0
+        for _ in pairs(list) do n += 1 end
+        return n
+    end
+
+    local getCaller = (type(getcallingscript) == "function" and getcallingscript) or nil
+
+    local function callerIsFishing()
+        if not getCaller then return false end
+        local ok, src = pcall(getCaller)
+        if not ok or not src then return false end
+        if ffScripts[src] then return true end
+        -- PlayerScripts.FishingSystem baru ada sesudah join; segarkan daftar
+        -- paling sering sekali per detik.
+        if os.clock() - ffScriptsAt > 1 then
+            buildFfScripts()
+            return ffScripts[src] == true
+        end
+        return false
+    end
+
+    ---------------------------------------------------------------
+    -- SCALER task.wait / task.delay (butuh hookfunction + getcallingscript)
+    ---------------------------------------------------------------
+    local realWait, realDelay
+    local ffScalerOk = false   -- false => ffWait/ffDelay jadi passthrough
+
+    local function scaleShort(d)
+        local v = d * X.ffCfg.scale
+        if v < MIN_WAIT then v = MIN_WAIT end
+        if v > d then v = d end
+        return v
+    end
+
+    local function ffWait(d)
+        if not realWait then
+            -- jendela teoretis sebelum closure asli tersimpan; tiru durasinya
+            -- lewat Heartbeat supaya tidak pernah jadi jeda nol.
+            local t = 0
+            local target = (type(d) == "number" and d == d and d > 0) and d or 0
+            while t < target do
+                t += RunService.Heartbeat:Wait()
+            end
+            return t
+        end
+        if not (ffOn and ffScalerOk) or type(d) ~= "number" or d ~= d or d <= 0 then
+            return realWait(d)
+        end
+        if not callerIsFishing() then
+            return realWait(d)
+        end
+
+        if d >= PACED_MIN then
+            local floorV = pacedFloor()
+            if not floorV then
+                -- lantai server belum diketahui: jalankan penuh daripada menebak
+                local e = realWait(d)
+                tele.lastPaced = os.clock()
+                return e
+            end
+            local v = scaleShort(d)
+            if v < floorV then v = floorV end
+            if v > d then v = d end
+            local e = realWait(v)
+            tele.lastPaced = os.clock()
+            return e
+        end
+
+        return realWait(scaleShort(d))
+    end
+
+    local function ffDelay(d, fn, ...)
+        if not realDelay then
+            return task.defer(fn, ...)
+        end
+        if not (ffOn and ffScalerOk) or type(d) ~= "number" or d ~= d or d <= 0 then
+            return realDelay(d, fn, ...)
+        end
+        -- jeda panjang di script ini adalah watchdog 12 detik dan retry
+        -- kiriman server; biarkan apa adanya.
+        if d > 0.6 or not callerIsFishing() then
+            return realDelay(d, fn, ...)
+        end
+        return realDelay(scaleShort(d), fn, ...)
+    end
+
+    local function installHook()
+        if ffHookReady then return true end
+
+        local hook = (type(hookfunction) == "function" and hookfunction)
+            or (type(replaceclosure) == "function" and replaceclosure) or nil
+
+        if not getCaller then
+            ffHookNote = "getcallingscript tidak ada - hanya mode paksa cepat"
+            return false
+        end
+        if not hook then
+            ffHookNote = "hookfunction tidak ada - hanya mode paksa cepat"
+            return false
+        end
+
+        buildFfScripts()
+
+        local okW, oW = pcall(hook, task.wait, ffWait)
+        if not okW or type(oW) ~= "function" then
+            ffHookNote = "hook task.wait gagal - hanya mode paksa cepat"
+            return false
+        end
+        realWait = oW
+
+        local okD, oD = pcall(hook, task.delay, ffDelay)
+        if not okD or type(oD) ~= "function" then
+            pcall(hook, ffWait, realWait)   -- batalkan hook pertama
+            realWait = nil
+            ffHookNote = "hook task.delay gagal - hanya mode paksa cepat"
+            return false
+        end
+        realDelay = oD
+
+        -- Uji yield: sebagian executor gagal yield lintas batas C pada
+        -- closure hasil hook. Kalau gagal, scaler dimatikan permanen dan
+        -- hook hanya meneruskan ke closure asli.
+        local testOk, testDone = false, false
+        task.spawn(function()
+            testOk = pcall(function() realWait(0.05) end)
+            testDone = true
+        end)
+        local waited = 0
+        while not testDone and waited < 1 do
+            waited += RunService.Heartbeat:Wait()
+        end
+        if not testOk then
+            ffScalerOk = false
+            ffHookReady = false
+            ffHookNote = "hook tidak bisa yield di executor ini - hanya mode paksa cepat"
+            return false
+        end
+
+        ffScalerOk = true
+        ffHookReady = true
+        ffHookNote = "scaler aktif"
+        return true
+    end
+
+    ---------------------------------------------------------------
+    -- TELEMETRY: CatchResult(rarity, nama, id, big, retryAfter, interval)
+    -- rarity == nil + retryAfter angka  => server menolak, tangkapan
+    -- ditunda dan dikirim ulang sendiri oleh script game.
+    ---------------------------------------------------------------
+    local function onReject(retryAfter)
+        tele.rejects += 1
+        tele.clean = 0
+        if X.ffCfg.autoTune then
+            X.ffCfg.margin = math.clamp(X.ffCfg.margin + 0.15, 0.06, 1.5)
+            setFfStatus(string.format(
+                "Mancing Cepat: server menolak (tunggu %.1fs) -> margin naik ke %.2fs",
+                retryAfter or 0, X.ffCfg.margin), T.warn)
+        else
+            setFfStatus(string.format(
+                "Mancing Cepat: server menolak (tunggu %.1fs) · auto-tune OFF",
+                retryAfter or 0), T.warn)
+        end
+    end
+
+    local function onCatch(pacing)
+        local now = os.clock()
+
+        if type(pacing) == "number" and pacing == pacing and pacing > 0 then
+            tele.interval = pacing
+        end
+
+        if tele.lastCatch then
+            local measured = now - tele.lastCatch
+            tele.last = measured
+            tele.sum += measured
+            tele.n += 1
+            if not tele.best or measured < tele.best then tele.best = measured end
+        end
+
+        if tele.lastPaced then
+            local observed = now - tele.lastPaced
+            if observed > 0 and observed < 15 then
+                tele.tail = math.clamp(tele.tail * 0.75 + observed * 0.25, 0.15, 4)
+            end
+            tele.lastPaced = nil
+        end
+
+        tele.lastCatch = now
+        tele.catches += 1
+        tele.clean += 1
+
+        if X.ffCfg.autoTune and tele.clean >= 6 then
+            tele.clean = 0
+            X.ffCfg.margin = math.clamp(X.ffCfg.margin - 0.02, 0.06, 1.5)
+        end
+    end
+
+    local function attachTelemetry()
+        local root = fishingFolder()
+        local cr = root and root:FindFirstChild("CatchResult")
+        if not cr or not cr:IsA("RemoteEvent") then return false end
+
+        table.insert(connections, cr.OnClientEvent:Connect(function(rarity, _name, _id, _big, retryAfter, pacing)
+            if rarity == nil then
+                if type(retryAfter) == "number" and retryAfter == retryAfter and retryAfter >= 0 then
+                    onReject(retryAfter)
+                end
+                return
+            end
+            onCatch(pacing)
+        end))
+        return true
+    end
+
+    task.spawn(function()
+        for _ = 1, 30 do
+            if attachTelemetry() then return end
+            task.wait(1)
+        end
+    end)
+
+    table.insert(connections, player:GetAttributeChangedSignal("HasFishingSpeed"):Connect(function()
+        if ffOn and X.ffCfg.spoof and player:GetAttribute("HasFishingSpeed") ~= true then
+            applySpoof()
+        end
+    end))
+    table.insert(connections, player:GetAttributeChangedSignal("DisableFishingSpeed"):Connect(function()
+        if ffOn and X.ffCfg.spoof and player:GetAttribute("DisableFishingSpeed") == true then
+            applySpoof()
+        end
+    end))
+
+    ---------------------------------------------------------------
+    -- STATUS
+    ---------------------------------------------------------------
+    local function statusText()
+        local iv = effInterval()
+        local avg = tele.n > 0 and (tele.sum / tele.n) or nil
+        return string.format(
+            "Mancing Cepat: %s · %s\nSiklus: terakhir %s · rata-rata %s · terbaik %s · %s ikan/jam\nLantai server %s + margin %.2fs · tangkapan %d · ditolak %d",
+            ffOn and "ON" or "OFF",
+            ffHookReady and (ffOn and "paksa cepat + scaler" or "scaler siaga") or ffHookNote,
+            tele.last and string.format("%.2fs", tele.last) or "-",
+            avg and string.format("%.2fs", avg) or "-",
+            tele.best and string.format("%.2fs", tele.best) or "-",
+            avg and string.format("%.0f", 3600 / avg) or "-",
+            iv and string.format("%.3fs", iv) or "belum terbaca",
+            X.ffCfg.margin, tele.catches, tele.rejects
+        )
+    end
+
+    X.ffStatusText = statusText
+
+    local function ffStatusLoop(token)
+        while ffOn and token == ffToken and gui.Parent do
+            setFfStatus(statusText(), tele.rejects > 0 and T.warn or T.ok)
+            task.wait(1)
+        end
+    end
+
+    ---------------------------------------------------------------
+    -- PROFIL
+    ---------------------------------------------------------------
+    X.ffApplyProfile = function(name)
+        if name == "Maksimal" then
+            X.ffCfg.scale, X.ffCfg.margin = 0.0, 0.08
+        elseif name == "Seimbang" then
+            X.ffCfg.scale, X.ffCfg.margin = 0.35, 0.12
+        elseif name == "Aman" then
+            X.ffCfg.scale, X.ffCfg.margin = 0.7, 0.45
+        else
+            return false
+        end
+        X.ffCfg.profile = name
+        return true
+    end
+
+    addFeature({
+        id = "fastFish", name = "Mancing Cepat", page = "fish", kind = "toggle", rowOrder = 10,
+        key = nil,
+        get = function() return ffOn end,
+        run = function()
+            ffOn = not ffOn
+            ffToken += 1
+
+            if ffOn then
+                if X.ffCfg.spoof then applySpoof() end
+                installHook()
+
+                local token = ffToken
+                task.spawn(function() ffStatusLoop(token) end)
+
+                if X.ffCfg.autoPressAuto then
+                    task.spawn(function()
+                        local ok, note = ensureGameAuto()
+                        toast("Mancing Cepat: " .. note, ok and T.ok or T.warn)
+                    end)
+                end
+
+                if ffHookReady then
+                    toast("Mancing Cepat: ON", T.ok)
+                else
+                    toast("Mancing Cepat: ON · " .. ffHookNote, T.warn)
+                end
+            else
+                restoreSpoof()
+                setFfStatus(statusText(), T.muted)
+                toast("Mancing Cepat: OFF", T.muted)
+            end
+            updateAllRows()
+        end
+    })
+
+    addFeature({
+        id = "fastFishSpoof", name = "Paksa Mode Cepat (atribut)", page = "fish", kind = "toggle", rowOrder = 16,
+        key = nil,
+        get = function() return X.ffCfg.spoof end,
+        run = function()
+            X.ffCfg.spoof = not X.ffCfg.spoof
+            if ffOn then
+                if X.ffCfg.spoof then applySpoof() else restoreSpoof() end
+            end
+            toast(X.ffCfg.spoof and "Paksa Mode Cepat: ON" or "Paksa Mode Cepat: OFF",
+                X.ffCfg.spoof and T.ok or T.muted)
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "fastFishTune", name = "Auto-tune Margin", page = "fish", kind = "toggle", rowOrder = 17,
+        key = nil,
+        get = function() return X.ffCfg.autoTune end,
+        run = function()
+            X.ffCfg.autoTune = not X.ffCfg.autoTune
+            toast(X.ffCfg.autoTune and "Auto-tune Margin: ON" or "Auto-tune Margin: OFF (margin manual)",
+                X.ffCfg.autoTune and T.ok or T.warn)
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "fastFishPressAuto", name = "Nyalakan AUTO Game saat ON", page = "fish", kind = "toggle", rowOrder = 18,
+        key = nil,
+        get = function() return X.ffCfg.autoPressAuto end,
+        run = function()
+            X.ffCfg.autoPressAuto = not X.ffCfg.autoPressAuto
+            toast(X.ffCfg.autoPressAuto and "Tombol AUTO game ikut dinyalakan" or "Tombol AUTO game dibiarkan manual",
+                T.muted)
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "fastFishAuto", name = "Nyalakan AUTO Game Sekarang", page = "fish", kind = "action", rowOrder = 20,
+        key = nil,
+        run = function()
+            task.spawn(function()
+                local ok, note = ensureGameAuto()
+                toast("AUTO game: " .. note, ok and T.ok or T.warn)
+            end)
+        end
+    })
+
+    addFeature({
+        id = "fastFishReset", name = "Reset Statistik Mancing", page = "fish", kind = "action", rowOrder = 22,
+        key = nil,
+        run = function()
+            tele.catches, tele.rejects, tele.clean = 0, 0, 0
+            tele.sum, tele.n, tele.last, tele.best = 0, 0, nil, nil
+            tele.tail = 1.0
+            setFfStatus(statusText(), T.muted)
+            toast("Statistik mancing direset", T.muted)
+        end
+    })
+end)()
+
+---------------------------------------------------------------------
 -- PENYIMPANAN (writefile / readfile) + EXPORT / IMPORT + MIGRASI
 -- Hanya memakai file API executor; tidak mengirim data ke server.
 --   map_<PlaceId>.json : waypoint + rekaman (per map)
@@ -7491,6 +8036,15 @@ end)()
                 maxOpen = X.crateCfg.maxOpen,
                 keep = X.crateCfg.keep
             },
+            fastfish = {
+                profile = X.ffCfg.profile,
+                scale = X.ffCfg.scale,
+                margin = X.ffCfg.margin,
+                autoTune = X.ffCfg.autoTune,
+                minInterval = X.ffCfg.minInterval,
+                spoof = X.ffCfg.spoof,
+                autoPressAuto = X.ffCfg.autoPressAuto
+            },
             fish = {
                 name = X.fishCfg.name, mut = X.fishCfg.mut,
                 minW = X.fishCfg.minW, maxW = X.fishCfg.maxW,
@@ -7721,6 +8275,23 @@ end)()
             local kp = tonumber(data.crate.keep)
             if kp and kp == kp then X.crateCfg.keep = math.clamp(math.floor(kp), 0, 100000) end
             if type(data.crate.stopOn) == "string" then X.crateCfg.stopOn = data.crate.stopOn end
+        end
+
+        if type(data.fastfish) == "table" then
+            local ff = data.fastfish
+            if ff.profile == "Seimbang" or ff.profile == "Maksimal"
+                or ff.profile == "Aman" or ff.profile == "Kustom" then
+                X.ffCfg.profile = ff.profile
+            end
+            local sc = tonumber(ff.scale)
+            if sc and sc == sc then X.ffCfg.scale = math.clamp(sc, 0, 1) end
+            local mg = tonumber(ff.margin)
+            if mg and mg == mg then X.ffCfg.margin = math.clamp(mg, 0.06, 1.5) end
+            local mi = tonumber(ff.minInterval)
+            if mi and mi == mi and mi >= 0 then X.ffCfg.minInterval = math.clamp(mi, 0, 60) end
+            if type(ff.autoTune) == "boolean" then X.ffCfg.autoTune = ff.autoTune end
+            if type(ff.spoof) == "boolean" then X.ffCfg.spoof = ff.spoof end
+            if type(ff.autoPressAuto) == "boolean" then X.ffCfg.autoPressAuto = ff.autoPressAuto end
         end
 
         if type(data.fish) == "table" then
@@ -8170,7 +8741,7 @@ end
 -- isi baris fitur ke tiap halaman
 do
     local holders = {route = pages.route, rec = recRight, settings = pages.settings, auto = pages.auto,
-        amethyst = pages.amethyst, xmas = pages.xmas, notif = pages.notif, pet = pages.pet}
+        fish = pages.fish, amethyst = pages.amethyst, xmas = pages.xmas, notif = pages.notif, pet = pages.pet}
     for _, def in ipairs(features) do
         if holders[def.page] then
             buildFeatureRow(holders[def.page], def, def.rowOrder or def.order)
@@ -8599,6 +9170,56 @@ end
             end
         end, ev)
     noteLabel(ev, "Nyalakan Auto Kalibrasi, lalu lakukan manual: buka Machine Rod -> pilih rod -> pilih ikan Azure -> Mulai Kalibrasi. Begitu layar bar muncul, 4 bar ditekan otomatis saat paling dekat penuh. STOP hanya ditekan kalau isi bar saat itu >= Ambang PERFECT; kalau puncak ini meleset, script menunggu putaran berikutnya (bar terus bolak-balik). Sesudah Batas Tunggu, ambang turun ke 0.95. Mode Presisi membantu mengarahkan frame ke puncak; FPS tinggi menambah peluang per putaran.", 80, T.muted, 72)
+
+    -- PAGE MANCING: Mancing Cepat (lantai pacing dibaca dari server)
+    ev = pages.fish
+    sectionTitle(ev, "MANCING CEPAT", 0)
+    X.ffStatusLbl = noteLabel(ev, "Mancing Cepat: OFF · lantai server belum terbaca", 1, T.ok, 58)
+
+    buildCycleRow("Profil", 4, {"Seimbang", "Maksimal", "Aman"},
+        function() return X.ffCfg.profile end,
+        function(v)
+            if X.ffApplyProfile and X.ffApplyProfile(v) then
+                toast(string.format("Profil %s · skala %.2f · margin %.2fs", v, X.ffCfg.scale, X.ffCfg.margin), T.muted)
+            end
+        end, ev)
+    buildInputRow("Skala Jeda (0 = sependek mungkin)", 5, "0.35",
+        function() return string.format("%.2f", X.ffCfg.scale) end,
+        function(text)
+            local v = tonumber((string.gsub(text, ",", ".")))
+            if v and v == v then
+                X.ffCfg.scale = math.clamp(v, 0, 1)
+                X.ffCfg.profile = "Kustom"
+            else
+                toast("Angka tidak valid (0 - 1)", T.warn)
+            end
+        end, ev)
+    buildInputRow("Margin Aman (detik)", 6, "0.12",
+        function() return string.format("%.2f", X.ffCfg.margin) end,
+        function(text)
+            local v = tonumber((string.gsub(text, ",", ".")))
+            if v and v == v then
+                X.ffCfg.margin = math.clamp(v, 0.06, 1.5)
+                X.ffCfg.profile = "Kustom"
+            else
+                toast("Angka tidak valid (0.06 - 1.5)", T.warn)
+            end
+        end, ev)
+    buildInputRow("Interval Minimum (0 = ikut server)", 7, "0",
+        function() return string.format("%.2f", X.ffCfg.minInterval) end,
+        function(text)
+            local v = tonumber((string.gsub(text, ",", ".")))
+            if v and v == v and v >= 0 then
+                X.ffCfg.minInterval = math.clamp(v, 0, 60)
+                toast(v > 0 and string.format("Mancing dibatasi minimal %.2fs per ikan", v)
+                    or "Mengikuti lantai server", T.muted)
+            else
+                toast("Angka tidak valid (0 - 60)", T.warn)
+            end
+        end, ev)
+    noteLabel(ev, "Batas kecepatan ditentukan server, bukan script: tiap tangkapan membawa interval pacing (5 detik tanpa gamepass Fishing Speed, 3,33 detik dengan gamepass). Yang dipangkas di sini hanya jeda sisi client. Kalau permintaan tangkapan mendahului jendela server, game menampilkan 'Menunggu batas waktu mancing' dan mengirim ulang sendiri - ikan tidak hilang, hanya tertunda; Auto-tune Margin akan menaikkan margin sampai tidak terjadi lagi.", 8, T.muted, 86)
+    noteLabel(ev, "Cara pakai: pegang rod, nyalakan Mancing Cepat (tombol AUTO game ikut dinyalakan kalau opsinya ON). Siklus pertama jalan panjang kalau belum pernah ada tangkapan di sesi ini - itu normal, lantai server baru terbaca dari tangkapan pertama. Profil Maksimal mengejar lantai server, Aman menyisakan jarak lebih lebar. Akun yang sudah punya gamepass Fishing Speed tidak mendapat tambahan dari Paksa Mode Cepat, hanya dari Skala Jeda.", 9, T.muted, 86)
+    noteLabel(ev, "Scaler jeda butuh hookfunction + getcallingscript dari executor. Kalau tidak tersedia, fitur tetap jalan dalam mode paksa cepat saja (atribut) dan statusnya ditulis di baris status.", 10, T.muted, 44)
 end)()
 
 ---------------------------------------------------------------------
@@ -8824,12 +9445,13 @@ end
 makeTab("wp", "Waypoint", 1)
 makeTab("rec", "Record", 3)
 makeTab("auto", "Cook & Grill", 4)
-makeTab("amethyst", "Amethyst Falls", 5)
-makeTab("xmas", "Christmas", 6)
-makeTab("pet", "Pet", 7)
-makeTab("notif", "Notifikasi", 8)
-makeTab("pinned", "Pinned", 9)
-makeTab("settings", "Settings", 10)
+makeTab("fish", "Mancing", 5)
+makeTab("amethyst", "Amethyst Falls", 6)
+makeTab("xmas", "Christmas", 7)
+makeTab("pet", "Pet", 8)
+makeTab("notif", "Notifikasi", 9)
+makeTab("pinned", "Pinned", 10)
+makeTab("settings", "Settings", 11)
 
 showTab = function(name)
     for id, page in pairs(pages) do
