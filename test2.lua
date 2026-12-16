@@ -130,6 +130,7 @@ local autoCfg = {
     cookPlus = 0,         -- berapa kali klik tombol +
     cookWait = 450,       -- detik sesi masak (7m30s); masak lagi baru bisa setelah sesi selesai
     clickMode = "Koneksi", -- "Koneksi" (panggil fungsi tombol) | "Virtual" (klik mouse virtual)
+    rodBack = true,       -- sesudah siklus grill/cook & balik ke spot: pegang rod lagi + Auto rod ON
     bagRefresh = true,    -- buka tas + bolak-balik tab sebelum grill supaya daftar ikan ter-refresh
     bagSell = false,      -- jual makanan (-> Diamond) lewat tas sebelum tiap siklus Cook
     sellMode = "Makanan Saja", -- "Makanan Saja" (daging tidak dijual, dipakai masak) | "Semua + Daging"
@@ -3642,6 +3643,28 @@ addFeature({
         end
     end
 
+    -- rod dipegang lagi sesudah siklus, lalu tombol Auto game dinyalakan kalau tadinya ON.
+    -- Selama grill/cook game melepas alat yang dipegang, jadi tanpa ini mancing berhenti.
+    local function restoreRod(tool, wantAuto, token)
+        if not tool or not tool.Parent then return nil end
+        local ch = player.Character
+        local hum = getHumanoid()
+        if not ch or not hum then return nil end
+        if tool.Parent ~= ch then
+            pcall(function() hum:UnequipTools() end)
+            if not autoWait(0.25, token) then return nil end
+            pcall(function() hum:EquipTool(tool) end)
+            waitUntil(function() return tool.Parent == ch end, 2.5, token)
+        end
+        if tool.Parent ~= ch then return "rod gagal dipegang lagi" end
+        if not wantAuto then return "rod dipegang lagi" end
+        if X.ensureAutoRod then
+            local okR, msg = pcall(X.ensureAutoRod)
+            if okR then return "rod dipegang lagi · " .. tostring(msg) end
+        end
+        return "rod dipegang lagi"
+    end
+
     -- satu siklus + kembali ke tempat mancing
     local function runCycle(kind, token)
         local root = getAliveRoot()
@@ -3655,6 +3678,11 @@ addFeature({
             giftWait += 0.2
         end
         X.autoCycleBusy = true
+
+        -- alat yang dipegang sebelum siklus (rod) + status tombol Auto game
+        local heldRod = player.Character and player.Character:FindFirstChildOfClass("Tool")
+        if heldRod and heldRod:GetAttribute("IsPet") == true then heldRod = nil end
+        local rodAutoBefore = X.autoRodState ~= nil and X.autoRodState() == true
 
         local cycle = ({
             grill = grillCycle,
@@ -3674,6 +3702,10 @@ addFeature({
         if X.closeShop then X.closeShop() end
         cleanupBag()
         returnToOrigin(origin)
+        if autoCfg.rodBack then
+            local okR, rodMsg = pcall(restoreRod, heldRod, rodAutoBefore, token)
+            if okR and rodMsg then msg = tostring(msg) .. " · " .. rodMsg end
+        end
         X.autoCycleBusy = false
 
         return ok, msg
@@ -3897,6 +3929,16 @@ addFeature({
         key = nil,
         get = function() return autoCookOn end,
         run = function() setKindEnabled("cook", not autoCookOn) end
+    })
+
+    addFeature({
+        id = "autoRodBack", name = "Pegang Rod & Auto Rod Lagi Sesudah Grill/Cook", page = "auto", kind = "toggle", rowOrder = 4,
+        key = nil,
+        get = function() return autoCfg.rodBack end,
+        run = function()
+            autoCfg.rodBack = not autoCfg.rodBack
+            scheduleSave()
+        end
     })
 
     addFeature({
@@ -6511,6 +6553,8 @@ end)()
         end
         return "gagal menyalakan Auto rod"
     end
+    -- dipakai modul lain (mis. sesudah siklus grill/cook): nyalakan Auto rod game
+    X.ensureAutoRod = function() return ensureAutoRod(petToken) end
 
     local function applyPreset(key, token)
         local target = parseList(X.petCfg.presets[key] or "")
@@ -8248,6 +8292,7 @@ end)()
                 cookPlus = autoCfg.cookPlus,
                 cookWait = autoCfg.cookWait,
                 clickMode = autoCfg.clickMode,
+                rodBack = autoCfg.rodBack,
                 bagRefresh = autoCfg.bagRefresh,
                 bagSell = autoCfg.bagSell,
                 sellMode = autoCfg.sellMode,
@@ -8470,6 +8515,7 @@ end)()
             if a.clickMode == "Virtual" or a.clickMode == "Koneksi" then
                 autoCfg.clickMode = a.clickMode
             end
+            if type(a.rodBack) == "boolean" then autoCfg.rodBack = a.rodBack end
             if type(a.bagRefresh) == "boolean" then autoCfg.bagRefresh = a.bagRefresh end
             if type(a.bagSell) == "boolean" then autoCfg.bagSell = a.bagSell end
             if a.sellMode == "Makanan Saja" or a.sellMode == "Semua + Daging" then autoCfg.sellMode = a.sellMode end
