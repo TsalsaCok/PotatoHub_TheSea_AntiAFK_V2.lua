@@ -2609,6 +2609,7 @@ addFeature({
     local function needsConfirm(btn)
         local t = string.upper(faceText(btn))
         return string.find(t, "YAKIN", 1, true) ~= nil or string.find(t, "KLIK LAGI", 1, true) ~= nil
+            or string.find(t, "?", 1, true) ~= nil or string.find(t, "SURE", 1, true) ~= nil
     end
 
     local function closeSellGui(token)
@@ -2650,9 +2651,14 @@ addFeature({
     end
 
     -- tekan tombol jual; kalau berubah jadi konfirmasi, tekan sekali lagi
+    -- tekan 1x -> teks berubah jadi konfirmasi ("Apakah anda yakin?") -> tekan lagi
     local function pressSell(btn, token)
+        local before = faceText(btn)
         clickButton(btn)
-        if waitUntil(function() return needsConfirm(btn) end, 1.0, token) then
+        local changed = waitUntil(function()
+            return needsConfirm(btn) or (faceText(btn) ~= before and faceText(btn) ~= "")
+        end, 1.2, token)
+        if changed and needsConfirm(btn) then
             if not autoWait(0.25, token) then return false end
             clickButton(btn)
         end
