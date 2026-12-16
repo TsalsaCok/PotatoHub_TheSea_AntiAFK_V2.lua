@@ -224,7 +224,10 @@ X.crateCfg = {
     maxOpen = 0,   -- 0 = tanpa batas (sampai crate habis)
     keep = 0,      -- berhenti kalau sisa crate <= angka ini
     delay = 0.3,   -- jeda antar buka (detik)
-    stopOn = "Storm Bait" -- berhenti kalau dapat bait ini (kosong = tidak berhenti)
+    stopOn = "Storm Bait", -- berhenti kalau dapat bait ini (kosong = tidak berhenti)
+    -- Auto Buka Crate OPEN 1x/5x (popup crate dengan tombol OPEN 1x & OPEN 5x)
+    b5Btn = "OPEN 5x",    -- tombol yang ditekan: "OPEN 5x" | "OPEN 1x"
+    b5Max = 0             -- maks berapa kali tombol ditekan per sesi (0 = sampai habis)
 }
 
 -- Mancing Cepat (akselerator siklus mancing; lantai dibaca dari server)
@@ -3683,6 +3686,14 @@ addFeature({
         local heldRod = player.Character and player.Character:FindFirstChildOfClass("Tool")
         if heldRod and heldRod:GetAttribute("IsPet") == true then heldRod = nil end
         local rodAutoBefore = X.autoRodState ~= nil and X.autoRodState() == true
+        -- selama grill/cook karakter tidak memegang apa-apa: Auto rod game dimatikan
+        -- dulu, lalu rod dilepas. Keduanya dikembalikan sesudah balik ke spot.
+        if autoCfg.rodBack and heldRod then
+            if rodAutoBefore and X.setAutoRodOff then pcall(X.setAutoRodOff) end
+            local humStart = getHumanoid()
+            if humStart then pcall(function() humStart:UnequipTools() end) end
+            autoWait(0.25, token)
+        end
 
         local cycle = ({
             grill = grillCycle,
@@ -3932,7 +3943,7 @@ addFeature({
     })
 
     addFeature({
-        id = "autoRodBack", name = "Pegang Rod & Auto Rod Lagi Sesudah Grill/Cook", page = "auto", kind = "toggle", rowOrder = 4,
+        id = "autoRodBack", name = "Lepas Rod saat Grill/Cook, Pegang Lagi Sesudahnya", page = "auto", kind = "toggle", rowOrder = 4,
         key = nil,
         get = function() return autoCfg.rodBack end,
         run = function()
@@ -6555,6 +6566,15 @@ end)()
     end
     -- dipakai modul lain (mis. sesudah siklus grill/cook): nyalakan Auto rod game
     X.ensureAutoRod = function() return ensureAutoRod(petToken) end
+    -- matikan tombol Auto rod game (dipakai sebelum siklus grill/cook)
+    X.setAutoRodOff = function()
+        local token = petToken
+        if autoRodState() ~= true then return "Auto rod sudah OFF" end
+        if clickUntil(autoRodButton, function() return autoRodState() ~= true end, token, "autoRod") then
+            return "Auto rod dimatikan"
+        end
+        return "gagal mematikan Auto rod"
+    end
 
     local function applyPreset(key, token)
         local target = parseList(X.petCfg.presets[key] or "")
@@ -7210,15 +7230,17 @@ end)()
 ---------------------------------------------------------------------
 ;(function()
     local crateOn = false
+    local open5On = false      -- Auto Buka Crate OPEN 1x/5x (popup crate biasa)
     local crateToken = 0
     local opened = 0
+    local batches = 0
     local CLOSE_WORDS = {"OK", "OKE", "TUTUP", "AMBIL", "KLAIM", "LANJUT", "CLOSE", "MANTAP"}
 
     local function setCrateStatus(text)
         if X.crateStatusLbl then X.crateStatusLbl.Text = text end
     end
 
-    local function alive(token) return token == crateToken and crateOn and gui.Parent ~= nil end
+    local function alive(token) return token == crateToken and (crateOn or open5On) and gui.Parent ~= nil end
 
     local function cWait(sec, token)
         local t = 0
@@ -7282,6 +7304,35 @@ end)()
         return findButton(function(t) return string.find(t, "SKIP", 1, true) ~= nil end)
     end
 
+    -- tombol OPEN 1x / OPEN 5x (spasi diabaikan: "OPEN 5X" = "OPEN5X" = "BUKA 5X")
+    local function openNButton(n)
+        local keys = {"OPEN" .. n .. "X", "BUKA" .. n .. "X", "OPEN" .. n, "BUKA" .. n}
+        return findButton(function(t)
+            local c = string.gsub(t, "%s+", "")
+            for _, k in ipairs(keys) do
+                if string.find(c, k, 1, true) then return true end
+            end
+            return false
+        end)
+    end
+    local function b5Count() return X.crateCfg.b5Btn == "OPEN 1x" and 1 or 5 end
+    local function b5Button() return openNButton(b5Count()) end
+
+    -- tombol jangkar = tombol yang tetap ada di balik popup hasil (BUKA CRATE / OPEN 1x / OPEN 5x)
+    local function anchorButton()
+        for _, d in ipairs(playerGui:GetDescendants()) do
+            if d:IsA("GuiButton") and not d:IsDescendantOf(gui) then
+                local t = buttonText(d)
+                local c = string.gsub(t, "%s+", "")
+                if string.find(t, "BUKA CRATE", 1, true)
+                    or string.find(c, "OPEN5X", 1, true) or string.find(c, "OPEN1X", 1, true) then
+                    return d
+                end
+            end
+        end
+        return nil
+    end
+
     -- "Punya: 65"
     local function crateCount()
         for _, d in ipairs(playerGui:GetDescendants()) do
@@ -7297,13 +7348,7 @@ end)()
     -- (berhenti sebelum naik ke bingkai yang juga memuat tombol BUKA CRATE, supaya
     --  yang dianggap popup bukan seluruh jendela Inventory)
     local function popupRoot(btn)
-        local openBtn
-        for _, d in ipairs(playerGui:GetDescendants()) do
-            if d:IsA("GuiButton") and not d:IsDescendantOf(gui) and string.find(buttonText(d), "BUKA CRATE", 1, true) then
-                openBtn = d
-                break
-            end
-        end
+        local openBtn = anchorButton()
         local o = btn
         while o and o.Parent and not o.Parent:IsA("ScreenGui")
             and not (openBtn and openBtn:IsDescendantOf(o.Parent)) do
@@ -7502,6 +7547,124 @@ end)()
         updateAllRows()
     end
 
+    ---------------------------------------------------------------
+    -- AUTO BUKA CRATE OPEN 1x / 5x (popup crate dengan tombol OPEN 1x & OPEN 5x)
+    -- Alurnya sama seperti Crate Bait: tekan tombol OPEN -> SKIP animasi ->
+    -- tutup popup hasil -> ulang. Hasil tetap diundi server.
+    ---------------------------------------------------------------
+    local function openBatch(token)
+        local btn = b5Button()
+        if not btn then return false, "Tombol " .. X.crateCfg.b5Btn .. " tidak terlihat" end
+
+        local root
+        local rolled = function()
+            local s = skipButton()
+            if s then root = root or popupRoot(s) return true end
+            return b5Button() == nil
+        end
+        setCrateStatus(string.format("Crate %s: tekan ke-%d...", X.crateCfg.b5Btn, batches + 1))
+        if not smartClick("open5", b5Button, rolled, token, 2.5) then
+            return false, "Tombol " .. X.crateCfg.b5Btn .. " tidak merespons"
+        end
+
+        -- SKIP animasi; OPEN 5x bisa memutar beberapa kali berturut-turut
+        local skips = 0
+        for _ = 1, b5Count() + 3 do
+            if not alive(token) then return false, "Dihentikan" end
+            if not cUntil(function()
+                local sb = skipButton()
+                if sb then root = root or popupRoot(sb) end
+                return sb ~= nil
+            end, 1.5, token) then break end
+            if smartClick("skip", skipButton, function() return skipButton() == nil end, token, 1.5) then
+                skips += 1
+            end
+            cWait(0.15, token)
+        end
+        if not alive(token) then return false, "Dihentikan" end
+
+        -- tunggu popup hasil selesai; tutup kalau ada tombol OK/Ambil/Tutup
+        local got
+        local closed = cUntil(function()
+            got = got or resultText(root)
+            return root == nil or not visible(root)
+        end, 2.5, token)
+        if not closed then
+            got = got or resultText(root)
+            closePopup(root, token)
+            closed = cUntil(function() return root == nil or not visible(root) end, 2, token)
+        end
+        if not closed and not b5Button() then
+            return false, "Popup hasil tidak tertutup (kirim dump supaya bisa saya tambahkan)"
+        end
+        batches += 1
+        opened += b5Count()
+        return true, got or (skips > 0 and (skips .. "x skip") or nil)
+    end
+
+    local function open5Loop(token)
+        batches, opened = 0, 0
+        local fails = 0
+        while alive(token) do
+            if X.autoCycleBusy then
+                setCrateStatus("Crate: menunggu siklus grill/cook selesai...")
+                cWait(1, token)
+            elseif skipButton() then
+                smartClick("skip", skipButton, function() return skipButton() == nil end, token, 1.5)
+                cWait(0.4, token)
+            elseif not b5Button() then
+                setCrateStatus("Crate: buka popup crate dulu (tombol " .. X.crateCfg.b5Btn .. " harus terlihat)")
+                cWait(1, token)
+            else
+                local ok, info = openBatch(token)
+                if not alive(token) then break end
+                if ok then
+                    fails = 0
+                    setCrateStatus(string.format("Crate %s: %d tekan · %d crate%s", X.crateCfg.b5Btn,
+                        batches, opened, info and (" · " .. tostring(info)) or ""))
+                    if X.crateCfg.b5Max > 0 and batches >= X.crateCfg.b5Max then
+                        open5On = false
+                        setCrateStatus(string.format("Crate %s: selesai, %d tekan (batas %d)",
+                            X.crateCfg.b5Btn, batches, X.crateCfg.b5Max))
+                        toast("Auto Buka Crate " .. X.crateCfg.b5Btn .. " selesai: " .. batches .. " tekan", T.ok)
+                        break
+                    end
+                    cWait(X.crateCfg.delay, token)
+                else
+                    fails += 1
+                    setCrateStatus("Crate: " .. tostring(info))
+                    if fails >= 3 then
+                        open5On = false
+                        toast("Auto Buka Crate " .. X.crateCfg.b5Btn .. " berhenti: " .. tostring(info), T.warn)
+                        break
+                    end
+                    cWait(1, token)
+                end
+            end
+        end
+        updateAllRows()
+    end
+
+    addFeature({
+        id = "crateOpen5", name = "Auto Buka Crate OPEN 1x/5x (+ Skip)", page = "auto", kind = "toggle", rowOrder = 145,
+        key = nil,
+        get = function() return open5On end,
+        run = function()
+            open5On = not open5On
+            crateToken += 1
+            if open5On then
+                crateOn = false   -- tidak bersamaan dengan Auto Buka Crate Bait
+                local token = crateToken
+                task.spawn(function() open5Loop(token) end)
+                toast("Auto Buka Crate " .. X.crateCfg.b5Btn .. ": ON", T.ok)
+            else
+                setCrateStatus(string.format("Crate: OFF · %d tekan (%d crate)", batches, opened))
+                toast("Auto Buka Crate " .. X.crateCfg.b5Btn .. ": OFF", T.muted)
+            end
+            updateAllRows()
+        end
+    })
+
     addFeature({
         id = "crateAuto", name = "Auto Buka Crate Bait (+ Skip)", page = "auto", kind = "toggle", rowOrder = 140,
         key = nil,
@@ -7510,6 +7673,7 @@ end)()
             crateOn = not crateOn
             crateToken += 1
             if crateOn then
+                open5On = false   -- tidak bersamaan dengan Auto Buka Crate OPEN 1x/5x
                 local token = crateToken
                 task.spawn(function() crateLoop(token) end)
                 toast("Auto Buka Crate: ON", T.ok)
@@ -8315,7 +8479,9 @@ end)()
             crate = {
                 stopOn = X.crateCfg.stopOn,
                 maxOpen = X.crateCfg.maxOpen,
-                keep = X.crateCfg.keep
+                keep = X.crateCfg.keep,
+                b5Btn = X.crateCfg.b5Btn,
+                b5Max = X.crateCfg.b5Max
             },
             fastfish = {
                 profile = X.ffCfg.profile,
@@ -8558,6 +8724,9 @@ end)()
             local kp = tonumber(data.crate.keep)
             if kp and kp == kp then X.crateCfg.keep = math.clamp(math.floor(kp), 0, 100000) end
             if type(data.crate.stopOn) == "string" then X.crateCfg.stopOn = data.crate.stopOn end
+            if data.crate.b5Btn == "OPEN 5x" or data.crate.b5Btn == "OPEN 1x" then X.crateCfg.b5Btn = data.crate.b5Btn end
+            local b5m = tonumber(data.crate.b5Max)
+            if b5m and b5m == b5m then X.crateCfg.b5Max = math.clamp(math.floor(b5m), 0, 100000) end
         end
 
         if type(data.fastfish) == "table" then
@@ -9283,6 +9452,22 @@ end
             toast(X.crateCfg.stopOn ~= "" and ("Berhenti kalau dapat: " .. X.crateCfg.stopOn) or "Tidak berhenti di bait tertentu", T.muted)
         end)
     noteLabel(page, "Buka Inventory -> tab Bait dulu, lalu nyalakan. Script menekan BUKA CRATE lalu SKIP berulang sampai crate habis / batas tercapai. Hasil tetap diundi game.", 144, T.muted, 44)
+
+    sectionTitle(page, "CRATE OPEN 1x / 5x", 146)
+    buildCycleRow("Tombol yang Ditekan", 147, {"OPEN 5x", "OPEN 1x"},
+        function() return X.crateCfg.b5Btn end,
+        function(v) X.crateCfg.b5Btn = v end)
+    buildInputRow("Maks Tekan per Sesi (0 = sampai habis)", 148, "0",
+        function() return X.crateCfg.b5Max end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                X.crateCfg.b5Max = math.clamp(math.floor(v), 0, 100000)
+            else
+                toast("Angka tidak valid", T.warn)
+            end
+        end)
+    noteLabel(page, "Untuk popup crate yang punya tombol OPEN 1x & OPEN 5x. Buka popup crate-nya dulu, lalu nyalakan. Script menekan tombolnya, men-skip semua animasi, menutup popup hasil, lalu mengulang. Tidak bisa jalan bersamaan dengan Auto Buka Crate Bait.", 149, T.muted, 58)
 
     sectionTitle(page, "FAVORITE IKAN", 200)
     X.fishStatusLbl = noteLabel(page, "Ikan: siap", 201, T.ok, 20)
