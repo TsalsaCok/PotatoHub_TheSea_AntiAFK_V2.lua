@@ -2997,6 +2997,21 @@ addFeature({
         return true, prompt
     end
 
+    -- Tombol BELI tidak memeriksa posisi karakter: selama menu Toko Bahan
+    -- terbuka, pembelian tetap masuk. fireproximityprompt juga memicu prompt
+    -- tanpa harus berdiri di dekat NPC. Jadi urutannya dibalik: coba di
+    -- tempat dulu, pindah hanya kalau itu gagal.
+    local function openShopInPlace(token)
+        if menuOpen(SHOP_UI) then return true, "menu Toko sudah terbuka" end
+
+        local prompt = findPrompt("toko", SHOP_PROMPT)
+        if not prompt then return false end
+        if openMenu(prompt, SHOP_UI, token) then
+            return true, "menu Toko dibuka dari tempat berdiri"
+        end
+        return false
+    end
+
     -- set jumlah di toko lewat tombol < > ; return jumlah akhir
     local function setShopQty(frame, target, token)
         local lbl = frame:FindFirstChild("QtyLabel")
@@ -3206,22 +3221,35 @@ addFeature({
 
     -- beli semua bahan toko yang kurang, lalu kembali ke posisi sebelum ke toko
     local function buyIngredients(needs, token, fillTarget)
-        local root = getAliveRoot()
-        local backTo = root and root.CFrame
+        local moved = false
+        local backTo = nil
 
-        local okGo, prompt = goToShop(token)
-        if not okGo then return false, prompt end
+        local opened, howOpen = openShopInPlace(token)
+        if opened then
+            setAutoStatus("Beli: " .. howOpen)
+            if not autoWait(0.2, token) then
+                closeShop()
+                return false, "Dihentikan"
+            end
+        else
+            local root = getAliveRoot()
+            backTo = root and root.CFrame
+            moved = true
 
-        setAutoStatus("Beli: membuka Toko Bahan...")
-        if not openMenu(prompt, SHOP_UI, token) then
-            -- menu bisa saja terbuka terlambat: pastikan tidak tertinggal
-            task.wait(0.5)
-            closeShop()
-            return false, "Toko Bahan tidak terbuka"
-        end
-        if not autoWait(0.6, token) then
-            closeShop()
-            return false, "Dihentikan"
+            local okGo, prompt = goToShop(token)
+            if not okGo then return false, prompt end
+
+            setAutoStatus("Beli: membuka Toko Bahan...")
+            if not openMenu(prompt, SHOP_UI, token) then
+                -- menu bisa saja terbuka terlambat: pastikan tidak tertinggal
+                task.wait(0.5)
+                closeShop()
+                return false, "Toko Bahan tidak terbuka"
+            end
+            if not autoWait(0.6, token) then
+                closeShop()
+                return false, "Dihentikan"
+            end
         end
 
         local _, main = getMenu(SHOP_UI)
@@ -3263,7 +3291,9 @@ addFeature({
         else
             toast("Toko gagal ditutup: " .. how, T.danger)
         end
-        if backTo and token == autoToken then
+
+        -- hanya pulang kalau memang sempat dipindahkan
+        if moved and backTo and token == autoToken then
             local r = getAliveRoot()
             if r then
                 r.AssemblyLinearVelocity = Vector3.zero
@@ -8923,7 +8953,7 @@ end
         end)
 
     sectionTitle(page, "BELI BAHAN", 30)
-    noteLabel(page, "Saat muncul 'Bahan kurang': daging kurang = sesi masak dilewati; bahan toko dibeli di NPC lalu masak diulang sekali. Mode Borong Semua: semua bahan di toko diset qty 100 lalu tombol BELI masing-masing ditekan N kali (bersamaan kalau metode klik Koneksi). Mode Yang Kurang: hanya bahan yang kurang, sesuai Maks Beli per Bahan.", 31, T.muted, 72)
+    noteLabel(page, "Saat muncul 'Bahan kurang': daging kurang = sesi masak dilewati; bahan toko dibeli lalu masak diulang sekali. Menu Toko dibuka dari tempat berdiri; karakter hanya dipindahkan kalau menu gagal dibuka di tempat, dan dipulangkan sesudahnya. Mode Borong Semua: semua bahan di toko diset qty 100 lalu tombol BELI masing-masing ditekan N kali (bersamaan kalau metode klik Koneksi). Mode Yang Kurang: hanya bahan yang kurang, sesuai Maks Beli per Bahan.", 31, T.muted, 72)
     buildInputRow("Coins Minimum (sisa)", 34, "0",
         function() return autoCfg.buyMinCoins end,
         function(text)
