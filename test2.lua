@@ -124,7 +124,8 @@ local autoCfg = {
     cookWait = 450,       -- detik sesi masak (7m30s); masak lagi baru bisa setelah sesi selesai
     clickMode = "Koneksi", -- "Koneksi" (panggil fungsi tombol) | "Virtual" (klik mouse virtual)
     bagRefresh = true,    -- buka tas + bolak-balik tab sebelum grill supaya daftar ikan ter-refresh
-    bagSell = false,      -- jual makanan ke Token lewat tas sebelum tiap siklus Cook
+    bagSell = false,      -- jual makanan (-> Diamond) lewat tas sebelum tiap siklus Cook
+    sellMode = "Makanan Saja", -- "Makanan Saja" (daging tidak dijual, dipakai masak) | "Semua + Daging"
     autoBuy = false,      -- beli bahan toko (Bahan Roti, Bumbu Dapur, ...) saat bahan kurang
     buyMinCoins = 0,      -- jangan beli kalau Coins sesudah beli di bawah angka ini
     buyMode = "Borong Semua", -- "Borong Semua" (semua bahan qty 100 x buyTimes) | "Yang Kurang"
@@ -2528,10 +2529,12 @@ addFeature({
     ---------------------------------------------------------------
     -- TAS: refresh ikan + jual makanan ke Token
     -- Alur: buka tas -> tab Makanan -> (Jual -> Token) -> tab Ikan -> tutup tas
-    -- Hanya menekan SellFoodTokenButton (bukan Coins/Rarity/SellAll ikan).
+    -- Jual: SellFoodTokenButton -> popup FoodSellGui (Diamond). Daging tidak dijual
+    -- kecuali Mode Jual = "Semua + Daging".
     ---------------------------------------------------------------
     local bagRoutine, cleanupBag
     do
+    local sellFoodPopup
     local INV_UI = "CustomInventoryGui"
     local bagOpenedByUs = false
 
@@ -2581,6 +2584,152 @@ addFeature({
         end
     end
 
+    ---------------------------------------------------------------
+    -- POPUP JUAL MAKANAN & DAGING (FoodSellGui, hasil Diamond)
+    --  Makanan Saja : tiap baris non-"Daging ..." -> pilih -> MAX -> JUAL Nx
+    --                 (daging dibiarkan karena dipakai Auto Cook)
+    --  Semua+Daging : JUAL SEMUA -> "YAKIN JUAL SEMUA? KLIK LAGI" -> klik lagi
+    ---------------------------------------------------------------
+    local function sellGui()
+        local sg = playerGui:FindFirstChild("FoodSellGui")
+        local panel = sg and sg:FindFirstChild("Panel")
+        if panel and guiVisible(panel) then return panel:FindFirstChild("Body") end
+        return nil
+    end
+
+    local function faceText(btn)
+        if not btn then return "" end
+        if btn:IsA("TextButton") and btn.Text ~= "" then return btn.Text end
+        for _, d in ipairs(btn:GetDescendants()) do
+            if d:IsA("TextLabel") and d.Text ~= "" then return d.Text end
+        end
+        return ""
+    end
+
+    local function needsConfirm(btn)
+        local t = string.upper(faceText(btn))
+        return string.find(t, "YAKIN", 1, true) ~= nil or string.find(t, "KLIK LAGI", 1, true) ~= nil
+    end
+
+    local function closeSellGui(token)
+        local body = sellGui()
+        if not body then return true end
+        local closeBtn = findPath(body, "CloseHolder", "Face")
+        for _ = 1, 3 do
+            if closeBtn then clickButton(closeBtn) end
+            if waitUntil(function() return sellGui() == nil end, 1.2, token) then return true end
+            if token and token ~= autoToken then break end
+        end
+        pcall(function() playerGui.FoodSellGui.Panel.Visible = false end)
+        pcall(function() playerGui.FoodSellGui.Dim.Visible = false end)
+        return sellGui() == nil
+    end
+
+    -- "Lobster Platter  x3" -> "Lobster Platter"
+    local function baseItemName(t)
+        t = tostring(t or ""):gsub("%s+x%d+%s*$", "")
+        return (t:gsub("^%s+", ""):gsub("%s+$", ""))
+    end
+
+    local function sellRows(body)
+        local list = findPath(body, "ListBg", "List")
+        local rows = {}
+        if not list then return rows end
+        for _, row in ipairs(list:GetChildren()) do
+            if row:IsA("GuiButton") and row.Visible then
+                local lbl = row:FindFirstChild("ItemName")
+                local name = lbl and lbl:IsA("TextLabel") and baseItemName(lbl.Text) or ""
+                if name ~= "" then table.insert(rows, {btn = row, name = name}) end
+            end
+        end
+        return rows
+    end
+
+    local function isMeat(name)
+        return string.find(string.lower(name), "^daging") ~= nil
+    end
+
+    -- tekan tombol jual; kalau berubah jadi konfirmasi, tekan sekali lagi
+    local function pressSell(btn, token)
+        clickButton(btn)
+        if waitUntil(function() return needsConfirm(btn) end, 1.0, token) then
+            if not autoWait(0.25, token) then return false end
+            clickButton(btn)
+        end
+        return true
+    end
+
+    sellFoodPopup = function(token)
+        if not waitUntil(function() return sellGui() ~= nil end, 3, token) then
+            return false, "popup Jual Makanan tidak muncul"
+        end
+        if not autoWait(0.5, token) then closeSellGui(token) return false, "Dihentikan" end
+
+        local body = sellGui()
+        if autoCfg.sellMode == "Semua + Daging" then
+            local allBtn = findPath(body, "SellAllHolder", "Face")
+            if not allBtn then closeSellGui(token) return false, "tombol JUAL SEMUA tidak ada" end
+            local before = faceText(allBtn)
+            if string.find(before, "%(0 ") then closeSellGui(token) return true, "tidak ada yang bisa dijual" end
+            setAutoStatus("Jual: JUAL SEMUA " .. before)
+            pressSell(allBtn, token)
+            local ok = waitUntil(function()
+                local b = sellGui()
+                local f = b and findPath(b, "SellAllHolder", "Face")
+                return f ~= nil and string.find(faceText(f), "%(0 ") ~= nil
+            end, 4, token)
+            closeSellGui(token)
+            return ok, ok and ("semua terjual " .. before) or "JUAL SEMUA tidak terkonfirmasi"
+        end
+
+        -- Makanan Saja
+        local soldNames, failed = {}, {}
+        local tried = {}
+        for _ = 1, 40 do
+            if token and token ~= autoToken then break end
+            body = sellGui()
+            if not body then break end
+            local target = nil
+            for _, row in ipairs(sellRows(body)) do
+                if not isMeat(row.name) and not tried[row.name] then target = row break end
+            end
+            if not target then break end
+            tried[target.name] = true
+            setAutoStatus("Jual: " .. target.name)
+            clickButton(target.btn)
+            local detailOk = waitUntil(function()
+                local b = sellGui()
+                local lbl = b and findPath(b, "Detail", "ItemName")
+                return lbl ~= nil and baseItemName(lbl.Text) == target.name
+            end, 1.5, token)
+            local maxBtn = findPath(body, "Detail", "QtyRow", "Max", "Face")
+            local sellBtn = findPath(body, "Detail", "SellHolder", "Face")
+            if detailOk and maxBtn and sellBtn then
+                clickButton(maxBtn)
+                autoWait(0.3, token)
+                pressSell(sellBtn, token)
+                -- sukses = baris item hilang dari daftar
+                local gone = waitUntil(function()
+                    local b = sellGui()
+                    if not b then return true end
+                    for _, row in ipairs(sellRows(b)) do
+                        if row.name == target.name then return false end
+                    end
+                    return true
+                end, 3, token)
+                if gone then table.insert(soldNames, target.name) else table.insert(failed, target.name) end
+            else
+                table.insert(failed, target.name)
+            end
+            if not autoWait(0.3, token) then break end
+        end
+        closeSellGui(token)
+        if #soldNames == 0 and #failed == 0 then return true, "tidak ada makanan (daging dibiarkan)" end
+        local info = #soldNames .. " jenis makanan terjual"
+        if #failed > 0 then info = info .. ", gagal: " .. table.concat(failed, ", ") end
+        return #soldNames > 0, info
+    end
+
     bagRoutine = function(sell, token)
         local sg = playerGui:FindFirstChild(INV_UI)
         if not sg then return false, "Tas tidak ditemukan" end
@@ -2621,10 +2770,12 @@ addFeature({
             local btnShown = sellBtn ~= nil and guiVisible(sellBtn)
             -- jangan menekan apa pun kalau tidak yakin sedang di tab Makanan
             if onFood and btnShown then
-                setAutoStatus("Tas: Jual -> Token")
-                sold = clickButton(sellBtn)
-                if not sold then sellInfo = " (klik gagal)" end
-                if not autoWait(1.0, token) then return false, "Dihentikan" end
+                setAutoStatus("Tas: membuka menu Jual Makanan")
+                clickButton(sellBtn)
+                local okSell, info = sellFoodPopup(token)
+                sold = okSell
+                sellInfo = info or ""
+                if token and token ~= autoToken then return false, "Dihentikan" end
             else
                 sellInfo = string.format(" (tab Makanan=%s, tombol=%s)", tostring(onFood), tostring(btnShown))
             end
@@ -2638,8 +2789,8 @@ addFeature({
         closeInventory(token)
 
         if sell then
-            if sold then return true, "makanan dijual ke Token" end
-            return false, "Jual -> Token gagal" .. sellInfo
+            if sold then return true, "jual makanan: " .. sellInfo end
+            return false, "jual makanan gagal" .. (sellInfo ~= "" and (" (" .. sellInfo .. ")") or "")
         end
         return true, "ikan ter-refresh"
     end
@@ -3776,7 +3927,7 @@ addFeature({
     })
 
     addFeature({
-        id = "bagSell", name = "Auto Jual Makanan -> Token", page = "auto", kind = "toggle", rowOrder = 27,
+        id = "bagSell", name = "Auto Jual Makanan -> Diamond", page = "auto", kind = "toggle", rowOrder = 27,
         key = nil,
         get = function() return autoCfg.bagSell end,
         run = function()
@@ -3787,7 +3938,7 @@ addFeature({
     })
 
     addFeature({
-        id = "bagSellNow", name = "Jual Makanan -> Token Sekarang (1x)", page = "auto", kind = "action", rowOrder = 28,
+        id = "bagSellNow", name = "Jual Makanan Sekarang (1x)", page = "auto", kind = "action", rowOrder = 28,
         key = nil,
         run = function() runOnce("bagSell") end
     })
@@ -8045,6 +8196,7 @@ end)()
                 clickMode = autoCfg.clickMode,
                 bagRefresh = autoCfg.bagRefresh,
                 bagSell = autoCfg.bagSell,
+                sellMode = autoCfg.sellMode,
                 autoBuy = autoCfg.autoBuy,
                 buyMinCoins = autoCfg.buyMinCoins,
                 buyMode = autoCfg.buyMode,
@@ -8266,6 +8418,7 @@ end)()
             end
             if type(a.bagRefresh) == "boolean" then autoCfg.bagRefresh = a.bagRefresh end
             if type(a.bagSell) == "boolean" then autoCfg.bagSell = a.bagSell end
+            if a.sellMode == "Makanan Saja" or a.sellMode == "Semua + Daging" then autoCfg.sellMode = a.sellMode end
             if type(a.autoBuy) == "boolean" then autoCfg.autoBuy = a.autoBuy end
             local bmc = tonumber(a.buyMinCoins)
             if bmc and bmc == bmc then autoCfg.buyMinCoins = math.max(0, math.floor(bmc)) end
@@ -8964,6 +9117,9 @@ end
                 toast("Angka tidak valid", T.warn)
             end
         end)
+    buildCycleRow("Mode Jual Makanan", 29, {"Makanan Saja", "Semua + Daging"},
+        function() return autoCfg.sellMode end,
+        function(v) autoCfg.sellMode = v end)
     buildCycleRow("Mode Beli", 36, {"Borong Semua", "Yang Kurang"},
         function() return autoCfg.buyMode end,
         function(v) autoCfg.buyMode = v end)
