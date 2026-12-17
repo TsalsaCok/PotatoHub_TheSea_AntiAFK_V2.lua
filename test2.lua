@@ -7077,22 +7077,32 @@ end)()
             return (cTop + card.AbsoluteSize.Y) > top + 2 and cTop < bottom - 2
         end
 
-        -- Kartu yang cocok filter tapi status favoritnya belum sesuai, diambil dari
-        -- sisi yang paling dekat batas favorit, supaya kartu target lain TIDAK ikut
-        -- bergeser saat satu kartu diklik:
-        --   unfav : ambil yang paling BAWAH (favorit di atasnya tetap di tempatnya)
-        --   fav   : ambil yang paling ATAS (non-favorit di bawahnya tetap di tempatnya)
+        -- Urutan kerja mengikuti grid kartu supaya kartu target lain tidak bergeser:
+        --   UNFAV: gulir ke paling bawah dulu, lalu baris paling bawah -> atas,
+        --          tiap baris dari KANAN ke KIRI (favorit terakhir lebih dulu)
+        --   FAV  : gulir ke paling atas dulu, lalu baris paling atas -> bawah,
+        --          tiap baris dari KIRI ke KANAN (non-favorit pertama lebih dulu)
         local fromBottom = (wantFav == false)
+        local ROW_TOL = 6   -- piksel; kartu dengan selisih Y sekecil ini dianggap satu baris
+
+        local function better(x, y, bx, by)
+            if by == nil then return true end
+            if math.abs(y - by) > ROW_TOL then
+                if fromBottom then return y > by else return y < by end
+            end
+            if fromBottom then return x > bx else return x < bx end
+        end
+
         local function findTarget()
-            local best, bestY = nil, nil
+            local best, bx, by = nil, nil, nil
             for _, card in ipairs(cards()) do
                 if (shown(card) or card:GetAttribute("ArchHidden")) and inView(card)
                     and (tries[card] or 0) < 2 then
                     local info = readCard(card)
                     if info and matches(info) and isFav(info) ~= wantFav then
-                        local y = card.AbsolutePosition.Y
-                        if bestY == nil or (fromBottom and y > bestY) or (not fromBottom and y < bestY) then
-                            best, bestY = info, y
+                        local p = card.AbsolutePosition
+                        if better(p.X, p.Y, bx, by) then
+                            best, bx, by = info, p.X, p.Y
                         end
                     end
                 end
@@ -7100,12 +7110,36 @@ end)()
             return best
         end
 
+        local function stepScroll()
+            -- true kalau masih bisa digulir ke arah kerja
+            if not isScroll() then return false end
+            local y, maxY = fc.CanvasPosition.Y, maxScroll()
+            local step = math.max(100, fc.AbsoluteWindowSize.Y * 0.8)
+            if fromBottom then
+                if y <= 2 then return false end
+                scrollTo(math.max(0, y - step))
+            else
+                if y >= maxY - 2 then return false end
+                scrollTo(math.min(maxY, y + step))
+            end
+            return true
+        end
+
         local pass = 0
         while token == favToken and pass < MAX_PASS do
             pass += 1
             local changedInPass = 0
-            scrollTo(0)
-            fWait(0.3, token)
+            scrollTo(fromBottom and maxScroll() or 0)
+            fWait(0.35, token)
+            -- kanvas bisa memanjang setelah kartu terbawah dimuat; pastikan benar-benar di dasar
+            if fromBottom and isScroll() then
+                for _ = 1, 3 do
+                    local m = maxScroll()
+                    if fc.CanvasPosition.Y >= m - 2 then break end
+                    scrollTo(m)
+                    fWait(0.25, token)
+                end
+            end
             while token == favToken do
                 local info = findTarget()
                 if info then
@@ -7122,14 +7156,9 @@ end)()
                     setFishStatus(string.format("Ikan: %s %d · putaran %d%s",
                         wantFav and "favorite" or "unfavorite", changed, pass,
                         failed > 0 and (" · gagal " .. failed) or ""))
-                    -- daftar baru saja menyusun ulang; jendela ini dicek ulang dulu
-                    -- (kartu yang pindah ke sini ikut kebagian), baru gulir lagi
                     fWait(0.15, token)
                 else
-                    if not isScroll() then break end
-                    local y, maxY = fc.CanvasPosition.Y, maxScroll()
-                    if y >= maxY - 2 then break end
-                    scrollTo(math.min(maxY, y + math.max(100, fc.AbsoluteWindowSize.Y * 0.8)))
+                    if not stepScroll() then break end
                     fWait(0.35, token)
                 end
             end
