@@ -10158,6 +10158,22 @@ end
     noteLabel(ev, "Nyalakan Auto Kalibrasi, lalu lakukan manual: buka Machine Rod -> pilih rod -> pilih ikan Azure -> Mulai Kalibrasi. Begitu layar bar muncul, 4 bar ditekan otomatis saat paling dekat penuh. STOP hanya ditekan kalau isi bar saat itu >= Ambang PERFECT; kalau puncak ini meleset, script menunggu putaran berikutnya (bar terus bolak-balik). Sesudah Batas Tunggu, ambang turun ke 0.95. Mode Presisi membantu mengarahkan frame ke puncak; FPS tinggi menambah peluang per putaran.", 80, T.muted, 72)
 
     -- PAGE MANCING: Mancing Cepat (lantai pacing dibaca dari server)
+    sectionTitle(pages.settings, "PERFORMA", 72)
+    X.perfStatusLbl = noteLabel(pages.settings, "Mode Ringan: OFF", 74, T.ok, 32)
+    buildInputRow("Batas FPS (0 = tanpa batas)", 76, "30",
+        function() return X.perfCfg.fpsCap end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                X.perfCfg.fpsCap = math.clamp(math.floor(v), 0, 360)
+                if X.perfApplyCap then X.perfApplyCap() end
+                scheduleSave()
+            else
+                toast("Angka tidak valid (0 - 360)", T.warn)
+            end
+        end, pages.settings)
+    noteLabel(pages.settings, "Mode Ringan menurunkan kualitas grafis ke level terendah, mematikan bayangan, ombak & pantulan air, dan mematikan semua efek partikel/asap/api di map, lalu membatasi FPS. Semua nilai aslinya disimpan dan dikembalikan saat dimatikan. Batas FPS butuh executor yang punya setfpscap. Buat hemat CPU paling terasa, pakai juga opsi game sendiri: Pengaturan -> Tampilan -> Sembunyikan pemain lain.", 78, T.muted, 72)
+
     ev = pages.fish
     sectionTitle(ev, "MANCING CEPAT", 0)
     X.ffStatusLbl = noteLabel(ev, "Mancing Cepat: OFF · lantai server belum terbaca", 1, T.ok, 58)
@@ -10217,22 +10233,6 @@ sectionTitle(pages.settings, "SETTINGS", 0)
 ;(function()
     sectionTitle(pages.settings, "TAMPILAN", 69)
     noteLabel(pages.settings, "Sembunyikan Karakter Sendiri hanya berlaku di layarmu, sama seperti opsi 'Sembunyikan pemain lain' milik game: karaktermu tetap dikirim server, jadi pemain lain tetap melihatmu. Tidak ada cara dari sisi script untuk benar-benar menghilang dari layar pemain lain. Yang ikut hilang untuk orang lain cuma label nama di atas kepala, karena pengaturan itu memang direplikasi game.", 72, T.muted, 72)
-
-    sectionTitle(pages.settings, "PERFORMA", 72)
-    X.perfStatusLbl = noteLabel(pages.settings, "Mode Ringan: OFF", 74, T.ok, 32)
-    buildInputRow("Batas FPS (0 = tanpa batas)", 76, "30",
-        function() return X.perfCfg.fpsCap end,
-        function(text)
-            local v = tonumber(text)
-            if v and v == v then
-                X.perfCfg.fpsCap = math.clamp(math.floor(v), 0, 360)
-                if X.perfApplyCap then X.perfApplyCap() end
-                scheduleSave()
-            else
-                toast("Angka tidak valid (0 - 360)", T.warn)
-            end
-        end, pages.settings)
-    noteLabel(pages.settings, "Mode Ringan menurunkan kualitas grafis ke level terendah, mematikan bayangan, ombak & pantulan air, dan mematikan semua efek partikel/asap/api di map, lalu membatasi FPS. Semua nilai aslinya disimpan dan dikembalikan saat dimatikan. Batas FPS butuh executor yang punya setfpscap. Buat hemat CPU paling terasa, pakai juga opsi game sendiri: Pengaturan -> Tampilan -> Sembunyikan pemain lain.", 78, T.muted, 72)
 
     sectionTitle(pages.settings, "PROFIL USER", 80)
     local card = make("Frame", pages.settings, {
