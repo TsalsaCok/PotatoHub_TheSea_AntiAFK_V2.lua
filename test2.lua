@@ -7077,16 +7077,23 @@ end)()
             return (cTop + card.AbsoluteSize.Y) > top + 2 and cTop < bottom - 2
         end
 
-        -- kartu paling atas yang cocok filter tapi status favoritnya belum sesuai
+        -- Kartu yang cocok filter tapi status favoritnya belum sesuai, diambil dari
+        -- sisi yang paling dekat batas favorit, supaya kartu target lain TIDAK ikut
+        -- bergeser saat satu kartu diklik:
+        --   unfav : ambil yang paling BAWAH (favorit di atasnya tetap di tempatnya)
+        --   fav   : ambil yang paling ATAS (non-favorit di bawahnya tetap di tempatnya)
+        local fromBottom = (wantFav == false)
         local function findTarget()
-            local best, bestY = nil, math.huge
+            local best, bestY = nil, nil
             for _, card in ipairs(cards()) do
                 if (shown(card) or card:GetAttribute("ArchHidden")) and inView(card)
                     and (tries[card] or 0) < 2 then
                     local info = readCard(card)
                     if info and matches(info) and isFav(info) ~= wantFav then
                         local y = card.AbsolutePosition.Y
-                        if y < bestY then best, bestY = info, y end
+                        if bestY == nil or (fromBottom and y > bestY) or (not fromBottom and y < bestY) then
+                            best, bestY = info, y
+                        end
                     end
                 end
             end
