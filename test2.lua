@@ -230,6 +230,12 @@ X.crateCfg = {
     b5Max = 0             -- maks berapa kali tombol ditekan per sesi (0 = sampai habis)
 }
 
+-- Mode Ringan / FPS Boost
+X.perfCfg = {
+    on = false,
+    fpsCap = 30    -- 0 = tanpa batas; butuh executor dengan setfpscap
+}
+
 -- Mancing Cepat (akselerator siklus mancing; lantai dibaca dari server)
 X.ffCfg = {
     profile = "Seimbang",   -- "Seimbang" | "Maksimal" | "Aman" | "Kustom"
@@ -3003,7 +3009,9 @@ addFeature({
     -- SATU SIKLUS GRILL
     ---------------------------------------------------------------
     grillCycle = function(token)
-        if autoCfg.bagRefresh or autoCfg.bagSell then
+        -- tas hanya dibuka kalau "Refresh Tas" ON. Kalau OFF, siklus giling tidak
+        -- menyentuh tas sama sekali; penjualan makanan tetap jalan di siklus Cook.
+        if autoCfg.bagRefresh then
             local okB, msgB = bagRoutine(autoCfg.bagSell, token)
             if token ~= autoToken then return false, "Dihentikan" end
             if autoCfg.bagSell then
@@ -7039,57 +7047,91 @@ end)()
     ---------------------------------------------------------------
     -- FAVORITE ALL / UNFAVORITE ALL (hanya ikan yang lolos filter)
     ---------------------------------------------------------------
+    -- Daftar ikan menyusun ulang sendiri tiap kali satu kartu di-fav/unfav
+    -- (favorit naik ke atas), jadi menyusuri kartu sekali dari atas ke bawah
+    -- selalu melewatkan kartu yang pindah. Karena itu: selalu ambil kartu
+    -- teratas yang terlihat & belum sesuai, lalu ulangi dari atas sampai
+    -- satu putaran penuh tidak mengubah apa pun.
     local function setFavAll(wantFav, token)
         if not openFishTab(token) then return false, "tab Ikan di tas tidak bisa dibuka" end
         local fc = fishContent()
-        local changed, failed, matched = 0, 0, 0
-        local seen = {}
-        local stuck = 0
-        if fc:IsA("ScrollingFrame") then fc.CanvasPosition = Vector2.new(0, 0) end
-        fWait(0.3, token)
-        while token == favToken do
-            local progressed = false
+        if not fc then return false, "daftar ikan tidak ditemukan" end
+        local changed, failed = 0, 0
+        local tries = {}          -- kartu yang gagal diklik: maks 2 percobaan
+        local MAX_PASS = 30
+
+        local function isScroll() return fc:IsA("ScrollingFrame") end
+        local function scrollTo(y)
+            if isScroll() then fc.CanvasPosition = Vector2.new(0, math.max(0, y)) end
+        end
+        local function maxScroll()
+            if not isScroll() then return 0 end
+            return math.max(0, fc.AbsoluteCanvasSize.Y - fc.AbsoluteWindowSize.Y)
+        end
+        -- klik virtual butuh kartu yang benar-benar terlihat di jendela daftar
+        local function inView(card)
+            if not isScroll() then return true end
+            local top = fc.AbsolutePosition.Y
+            local bottom = top + fc.AbsoluteWindowSize.Y
+            local cTop = card.AbsolutePosition.Y
+            return (cTop + card.AbsoluteSize.Y) > top + 2 and cTop < bottom - 2
+        end
+
+        -- kartu paling atas yang cocok filter tapi status favoritnya belum sesuai
+        local function findTarget()
+            local best, bestY = nil, math.huge
             for _, card in ipairs(cards()) do
-                if token ~= favToken then break end
-                if shown(card) or card:GetAttribute("ArchHidden") then
+                if (shown(card) or card:GetAttribute("ArchHidden")) and inView(card)
+                    and (tries[card] or 0) < 2 then
                     local info = readCard(card)
-                    if info and matches(info) then
-                        local sig = info.key .. "#" .. tostring(card)
-                        if not seen[sig] then
-                            seen[sig] = true
-                            matched += 1
-                            progressed = true
-                            if isFav(info) ~= wantFav then
-                                local okC = X.robustClick("fishFav", function() return info.favBtn end,
-                                    function() return isFav(info) == wantFav end,
-                                    function() return token == favToken end, 2.5)
-                                if okC then changed += 1 else failed += 1 end
-                                setFishStatus(string.format("Ikan: %s %d · cocok %d · gagal %d",
-                                    wantFav and "favorite" or "unfavorite", changed, matched, failed))
-                                fWait(0.12, token)
-                            end
-                        end
+                    if info and matches(info) and isFav(info) ~= wantFav then
+                        local y = card.AbsolutePosition.Y
+                        if y < bestY then best, bestY = info, y end
                     end
                 end
             end
-            -- gulir ke bawah supaya kartu berikutnya dimuat
-            if fc:IsA("ScrollingFrame") then
-                local maxY = math.max(0, fc.AbsoluteCanvasSize.Y - fc.AbsoluteWindowSize.Y)
-                local y = fc.CanvasPosition.Y
-                if y >= maxY - 2 then
-                    if progressed then stuck = 0 else stuck += 1 end
-                    if stuck >= 2 then break end
+            return best
+        end
+
+        local pass = 0
+        while token == favToken and pass < MAX_PASS do
+            pass += 1
+            local changedInPass = 0
+            scrollTo(0)
+            fWait(0.3, token)
+            while token == favToken do
+                local info = findTarget()
+                if info then
+                    local okC = X.robustClick("fishFav", function() return info.favBtn end,
+                        function() return isFav(info) == wantFav end,
+                        function() return token == favToken end, 2.5)
+                    if okC then
+                        changed += 1
+                        changedInPass += 1
+                    else
+                        failed += 1
+                        tries[info.card] = (tries[info.card] or 0) + 1
+                    end
+                    setFishStatus(string.format("Ikan: %s %d · putaran %d%s",
+                        wantFav and "favorite" or "unfavorite", changed, pass,
+                        failed > 0 and (" · gagal " .. failed) or ""))
+                    -- daftar baru saja menyusun ulang; jendela ini dicek ulang dulu
+                    -- (kartu yang pindah ke sini ikut kebagian), baru gulir lagi
+                    fWait(0.15, token)
                 else
-                    fc.CanvasPosition = Vector2.new(0, math.min(maxY, y + math.max(100, fc.AbsoluteWindowSize.Y * 0.8)))
+                    if not isScroll() then break end
+                    local y, maxY = fc.CanvasPosition.Y, maxScroll()
+                    if y >= maxY - 2 then break end
+                    scrollTo(math.min(maxY, y + math.max(100, fc.AbsoluteWindowSize.Y * 0.8)))
+                    fWait(0.35, token)
                 end
-                fWait(0.35, token)
-            else
-                break
             end
+            if changedInPass == 0 then break end
         end
         if token ~= favToken then return false, "dihentikan" end
-        return true, string.format("%s %d ikan (cocok filter %d%s)", wantFav and "Difavoritkan" or "Favorit dilepas",
-            changed, matched, failed > 0 and (", gagal " .. failed) or "")
+        return true, string.format("%s %d ikan dalam %d putaran%s",
+            wantFav and "Difavoritkan" or "Favorit dilepas", changed, pass,
+            failed > 0 and (", gagal " .. failed) or "")
     end
 
     local function runFav(wantFav)
@@ -7683,6 +7725,281 @@ end)()
             end
         end
     })
+end)()
+
+---------------------------------------------------------------------
+-- SEMBUNYIKAN KARAKTER SENDIRI (hanya di layar sendiri)
+-- Meniru opsi game "Sembunyikan pemain lain", tapi untuk karakter kita.
+-- CATATAN PENTING: ini efek sisi client. Posisi & karakter kita tetap
+-- dikirim server ke pemain lain, jadi pemain lain TETAP melihat kita.
+-- Yang bisa ikut hilang untuk orang lain cuma label nama di atas kepala
+-- (opsi terpisah), karena pengaturan Humanoid itu memang direplikasi.
+---------------------------------------------------------------------
+;(function()
+    local hideOn = false
+    local hideTagOn = false
+    local renderConn = nil
+    local charConn = nil
+    local tagState = nil   -- {dist = ..., type = ...} nilai asli sebelum disembunyikan
+
+    local function setHidden(ch, on)
+        if not ch then return end
+        for _, d in ipairs(ch:GetDescendants()) do
+            if d:IsA("BasePart") then
+                d.LocalTransparencyModifier = on and 1 or 0
+            elseif d:IsA("Decal") or d:IsA("Texture") then
+                d.LocalTransparencyModifier = on and 1 or 0
+            elseif d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") then
+                if on then
+                    if d:GetAttribute("ArchHubWasOn") == nil then d:SetAttribute("ArchHubWasOn", d.Enabled) end
+                    d.Enabled = false
+                elseif d:GetAttribute("ArchHubWasOn") ~= nil then
+                    d.Enabled = d:GetAttribute("ArchHubWasOn") == true
+                    d:SetAttribute("ArchHubWasOn", nil)
+                end
+            end
+        end
+    end
+
+    local function stopHide()
+        if renderConn then renderConn:Disconnect() renderConn = nil end
+        if charConn then charConn:Disconnect() charConn = nil end
+        setHidden(player.Character, false)
+    end
+
+    local function startHide()
+        stopHide()
+        -- LocalTransparencyModifier di-reset tiap frame oleh kamera, jadi dipasang ulang terus
+        renderConn = RunService.RenderStepped:Connect(function()
+            if not hideOn or not gui.Parent then return end
+            setHidden(player.Character, true)
+        end)
+        table.insert(connections, renderConn)
+        charConn = player.CharacterAdded:Connect(function(ch)
+            if not hideOn then return end
+            task.wait(0.5)
+            setHidden(ch, true)
+        end)
+        table.insert(connections, charConn)
+        setHidden(player.Character, true)
+    end
+
+    -- label nama/health di atas kepala milik kita sendiri
+    local function setTag(on)
+        local ch = player.Character
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        if not hum then return false end
+        if on then
+            tagState = tagState or {dist = hum.NameDisplayDistance, type = hum.DisplayDistanceType}
+            pcall(function()
+                hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+                hum.NameDisplayDistance = 0
+                hum.HealthDisplayDistance = 0
+            end)
+        elseif tagState then
+            pcall(function()
+                hum.DisplayDistanceType = tagState.type
+                hum.NameDisplayDistance = tagState.dist
+            end)
+            tagState = nil
+        end
+        return true
+    end
+
+    addFeature({
+        id = "hideSelf", name = "Sembunyikan Karakter Sendiri (layar sendiri)", page = "settings", kind = "toggle", rowOrder = 70,
+        key = nil,
+        get = function() return hideOn end,
+        run = function()
+            hideOn = not hideOn
+            if hideOn then
+                startHide()
+                toast("Karakter disembunyikan di layarmu (pemain lain tetap melihatmu)", T.ok)
+            else
+                stopHide()
+                toast("Karakter ditampilkan lagi", T.muted)
+            end
+        end
+    })
+
+    addFeature({
+        id = "hideSelfTag", name = "Sembunyikan Nama di Atas Kepala Sendiri", page = "settings", kind = "toggle", rowOrder = 71,
+        key = nil,
+        get = function() return hideTagOn end,
+        run = function()
+            hideTagOn = not hideTagOn
+            if not setTag(hideTagOn) then
+                hideTagOn = not hideTagOn
+                toast("Karakter belum siap", T.warn)
+                return
+            end
+            toast(hideTagOn and "Label nama disembunyikan" or "Label nama ditampilkan lagi", hideTagOn and T.ok or T.muted)
+        end
+    })
+
+    table.insert(connections, player.CharacterAdded:Connect(function()
+        task.wait(1)
+        if hideTagOn then setTag(true) end
+    end))
+end)()
+
+---------------------------------------------------------------------
+-- MODE RINGAN / FPS BOOST
+-- Menurunkan beban render: kualitas grafis minimum, bayangan & air mati,
+-- semua efek partikel/asap/api dimatikan, plus batas FPS (butuh executor
+-- yang punya setfpscap). Semua perubahan disimpan nilai aslinya dan
+-- dikembalikan saat mode dimatikan. Tidak mengirim apa pun ke server.
+---------------------------------------------------------------------
+;(function()
+    local Lighting = game:GetService("Lighting")
+    local perfOn = false
+    local saved = nil
+    local fxConn = nil
+
+    local function setPerfStatus(text)
+        if X.perfStatusLbl then X.perfStatusLbl.Text = text end
+    end
+
+    local function isFx(d)
+        return d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam")
+            or d:IsA("Smoke") or d:IsA("Fire") or d:IsA("Sparkles")
+    end
+
+    local function offFx(d)
+        if d.Enabled ~= false then
+            d:SetAttribute("ArchFxOn", true)
+            d.Enabled = false
+        end
+    end
+
+    -- jalan bertahap supaya tidak bikin lag sesaat di map besar
+    local function sweepFx(on)
+        local n = 0
+        local okAll = pcall(function()
+            for i, d in ipairs(workspace:GetDescendants()) do
+                if isFx(d) then
+                    if on then
+                        offFx(d)
+                        n += 1
+                    elseif d:GetAttribute("ArchFxOn") ~= nil then
+                        d.Enabled = true
+                        d:SetAttribute("ArchFxOn", nil)
+                        n += 1
+                    end
+                end
+                if i % 2000 == 0 then task.wait() end
+            end
+        end)
+        return okAll and n or 0
+    end
+
+    local function capFps(v)
+        local setCap = (type(setfpscap) == "function" and setfpscap)
+            or (type(set_fps_cap) == "function" and set_fps_cap) or nil
+        if not setCap then return false end
+        return (pcall(setCap, v))
+    end
+
+    local function applyPerf(on)
+        if on then
+            if not saved then
+                saved = {}
+                pcall(function() saved.shadow = Lighting.GlobalShadows end)
+                pcall(function()
+                    saved.decor = workspace.Terrain.Decoration
+                    saved.wave = workspace.Terrain.WaterWaveSize
+                    saved.waveSpd = workspace.Terrain.WaterWaveSpeed
+                    saved.refl = workspace.Terrain.WaterReflectance
+                end)
+                pcall(function() saved.quality = settings().Rendering.QualityLevel end)
+                if type(getfpscap) == "function" then pcall(function() saved.cap = getfpscap() end) end
+            end
+            pcall(function() Lighting.GlobalShadows = false end)
+            pcall(function()
+                workspace.Terrain.Decoration = false
+                workspace.Terrain.WaterWaveSize = 0
+                workspace.Terrain.WaterWaveSpeed = 0
+                workspace.Terrain.WaterReflectance = 0
+            end)
+            pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+            pcall(function()
+                local ugs = UserSettings():GetService("UserGameSettings")
+                ugs.SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
+            end)
+            local n = sweepFx(true)
+            -- efek baru yang muncul kemudian ikut dimatikan
+            if not fxConn then
+                fxConn = workspace.DescendantAdded:Connect(function(d)
+                    if perfOn and isFx(d) then
+                        task.defer(function() if perfOn then pcall(offFx, d) end end)
+                    end
+                end)
+                table.insert(connections, fxConn)
+            end
+            local capped = X.perfCfg.fpsCap > 0 and capFps(X.perfCfg.fpsCap)
+            setPerfStatus(string.format("Mode Ringan: ON · %d efek dimatikan · FPS %s", n,
+                capped and ("dibatasi " .. X.perfCfg.fpsCap) or "tidak dibatasi (executor tidak mendukung)"))
+        else
+            if fxConn then fxConn:Disconnect() fxConn = nil end
+            local n = sweepFx(false)
+            if saved then
+                pcall(function() Lighting.GlobalShadows = saved.shadow end)
+                pcall(function()
+                    workspace.Terrain.Decoration = saved.decor
+                    workspace.Terrain.WaterWaveSize = saved.wave
+                    workspace.Terrain.WaterWaveSpeed = saved.waveSpd
+                    workspace.Terrain.WaterReflectance = saved.refl
+                end)
+                pcall(function() settings().Rendering.QualityLevel = saved.quality end)
+                pcall(function()
+                    local ugs = UserSettings():GetService("UserGameSettings")
+                    ugs.SavedQualityLevel = Enum.SavedQualitySetting.Automatic
+                end)
+                if saved.cap and saved.cap > 0 then capFps(saved.cap) else capFps(240) end
+                saved = nil
+            end
+            setPerfStatus(string.format("Mode Ringan: OFF · %d efek dinyalakan lagi", n))
+        end
+    end
+
+    addFeature({
+        id = "perfLite", name = "Mode Ringan (FPS Boost, hemat CPU)", page = "settings", kind = "toggle", rowOrder = 73,
+        key = nil,
+        get = function() return perfOn end,
+        run = function()
+            perfOn = not perfOn
+            X.perfCfg.on = perfOn
+            task.spawn(function() applyPerf(perfOn) end)
+            toast(perfOn and "Mode Ringan: ON" or "Mode Ringan: OFF", perfOn and T.ok or T.muted)
+            scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "perfSweep", name = "Matikan Efek yang Baru Muncul (1x)", page = "settings", kind = "action", rowOrder = 75,
+        key = nil,
+        run = function()
+            task.spawn(function()
+                local n = sweepFx(true)
+                toast(n .. " efek dimatikan", T.ok)
+                setPerfStatus("Mode Ringan: " .. (perfOn and "ON" or "OFF") .. " · " .. n .. " efek dimatikan manual")
+            end)
+        end
+    })
+
+    X.perfApplyCap = function()
+        if perfOn and X.perfCfg.fpsCap > 0 then return capFps(X.perfCfg.fpsCap) end
+        return false
+    end
+
+    task.defer(function()
+        task.wait(3)
+        if X.perfCfg.on and not perfOn then
+            perfOn = true
+            applyPerf(true)
+            updateAllRows()
+        end
+    end)
 end)()
 
 ---------------------------------------------------------------------
@@ -8476,6 +8793,10 @@ end)()
                 leadMs = X.mrCfg.leadMs,
                 fpsBoost = X.mrCfg.fpsBoost
             },
+            perf = {
+                on = X.perfCfg.on,
+                fpsCap = X.perfCfg.fpsCap
+            },
             crate = {
                 stopOn = X.crateCfg.stopOn,
                 maxOpen = X.crateCfg.maxOpen,
@@ -8716,6 +9037,12 @@ end)()
             local lm = tonumber(m.leadMs)
             if lm and lm == lm then X.mrCfg.leadMs = math.clamp(lm, -100, 200) end
             if type(m.fpsBoost) == "boolean" then X.mrCfg.fpsBoost = m.fpsBoost end
+        end
+
+        if type(data.perf) == "table" then
+            if type(data.perf.on) == "boolean" then X.perfCfg.on = data.perf.on end
+            local fc = tonumber(data.perf.fpsCap)
+            if fc and fc == fc then X.perfCfg.fpsCap = math.clamp(math.floor(fc), 0, 360) end
         end
 
         if type(data.crate) == "table" then
@@ -9888,6 +10215,25 @@ sectionTitle(pages.settings, "SETTINGS", 0)
 
 -- PROFIL USER: data script tersimpan per akun (UserId)
 ;(function()
+    sectionTitle(pages.settings, "TAMPILAN", 69)
+    noteLabel(pages.settings, "Sembunyikan Karakter Sendiri hanya berlaku di layarmu, sama seperti opsi 'Sembunyikan pemain lain' milik game: karaktermu tetap dikirim server, jadi pemain lain tetap melihatmu. Tidak ada cara dari sisi script untuk benar-benar menghilang dari layar pemain lain. Yang ikut hilang untuk orang lain cuma label nama di atas kepala, karena pengaturan itu memang direplikasi game.", 72, T.muted, 72)
+
+    sectionTitle(pages.settings, "PERFORMA", 72)
+    X.perfStatusLbl = noteLabel(pages.settings, "Mode Ringan: OFF", 74, T.ok, 32)
+    buildInputRow("Batas FPS (0 = tanpa batas)", 76, "30",
+        function() return X.perfCfg.fpsCap end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                X.perfCfg.fpsCap = math.clamp(math.floor(v), 0, 360)
+                if X.perfApplyCap then X.perfApplyCap() end
+                scheduleSave()
+            else
+                toast("Angka tidak valid (0 - 360)", T.warn)
+            end
+        end, pages.settings)
+    noteLabel(pages.settings, "Mode Ringan menurunkan kualitas grafis ke level terendah, mematikan bayangan, ombak & pantulan air, dan mematikan semua efek partikel/asap/api di map, lalu membatasi FPS. Semua nilai aslinya disimpan dan dikembalikan saat dimatikan. Batas FPS butuh executor yang punya setfpscap. Buat hemat CPU paling terasa, pakai juga opsi game sendiri: Pengaturan -> Tampilan -> Sembunyikan pemain lain.", 78, T.muted, 72)
+
     sectionTitle(pages.settings, "PROFIL USER", 80)
     local card = make("Frame", pages.settings, {
         Size = UDim2.new(1, -6, 0, 76),
