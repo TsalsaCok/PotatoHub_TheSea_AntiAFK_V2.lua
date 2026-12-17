@@ -7060,19 +7060,47 @@ end)()
         local tries = {}          -- kartu yang gagal diklik: maks 2 percobaan
         local MAX_PASS = 30
 
-        local function isScroll() return fc:IsA("ScrollingFrame") end
+        -- kartu ikan: anak langsung FishContent, atau di dalam bingkai gulir di bawahnya
+        local function allCards()
+            local list = cards()
+            if #list > 0 then return list end
+            for _, d in ipairs(fc:GetDescendants()) do
+                if d:IsA("GuiObject") and d.Name == "FishCard" then table.insert(list, d) end
+            end
+            return list
+        end
+
+        -- bingkai yang benar-benar bisa digulir (FishContent sendiri atau induk kartu)
+        local sc = nil
+        if fc:IsA("ScrollingFrame") then
+            sc = fc
+        else
+            local first = allCards()[1]
+            local o = first and first.Parent
+            while o and o ~= fc.Parent do
+                if o:IsA("ScrollingFrame") then sc = o break end
+                o = o.Parent
+            end
+            if not sc then
+                for _, d in ipairs(fc:GetDescendants()) do
+                    if d:IsA("ScrollingFrame") then sc = d break end
+                end
+            end
+        end
+
+        local function isScroll() return sc ~= nil end
         local function scrollTo(y)
-            if isScroll() then fc.CanvasPosition = Vector2.new(0, math.max(0, y)) end
+            if sc then sc.CanvasPosition = Vector2.new(sc.CanvasPosition.X, math.max(0, y)) end
         end
         local function maxScroll()
-            if not isScroll() then return 0 end
-            return math.max(0, fc.AbsoluteCanvasSize.Y - fc.AbsoluteWindowSize.Y)
+            if not sc then return 0 end
+            return math.max(0, sc.AbsoluteCanvasSize.Y - sc.AbsoluteWindowSize.Y)
         end
         -- klik virtual butuh kartu yang benar-benar terlihat di jendela daftar
         local function inView(card)
-            if not isScroll() then return true end
-            local top = fc.AbsolutePosition.Y
-            local bottom = top + fc.AbsoluteWindowSize.Y
+            if not sc then return true end
+            local top = sc.AbsolutePosition.Y
+            local bottom = top + sc.AbsoluteWindowSize.Y
             local cTop = card.AbsolutePosition.Y
             return (cTop + card.AbsoluteSize.Y) > top + 2 and cTop < bottom - 2
         end
@@ -7095,7 +7123,7 @@ end)()
 
         local function findTarget()
             local best, bx, by = nil, nil, nil
-            for _, card in ipairs(cards()) do
+            for _, card in ipairs(allCards()) do
                 if (shown(card) or card:GetAttribute("ArchHidden")) and inView(card)
                     and (tries[card] or 0) < 2 then
                     local info = readCard(card)
@@ -7113,8 +7141,8 @@ end)()
         local function stepScroll()
             -- true kalau masih bisa digulir ke arah kerja
             if not isScroll() then return false end
-            local y, maxY = fc.CanvasPosition.Y, maxScroll()
-            local step = math.max(100, fc.AbsoluteWindowSize.Y * 0.8)
+            local y, maxY = sc.CanvasPosition.Y, maxScroll()
+            local step = math.max(100, sc.AbsoluteWindowSize.Y * 0.8)
             if fromBottom then
                 if y <= 2 then return false end
                 scrollTo(math.max(0, y - step))
@@ -7133,12 +7161,23 @@ end)()
             fWait(0.35, token)
             -- kanvas bisa memanjang setelah kartu terbawah dimuat; pastikan benar-benar di dasar
             if fromBottom and isScroll() then
-                for _ = 1, 3 do
+                for _ = 1, 4 do
                     local m = maxScroll()
-                    if fc.CanvasPosition.Y >= m - 2 then break end
+                    if sc.CanvasPosition.Y >= m - 2 then break end
                     scrollTo(m)
                     fWait(0.25, token)
                 end
+            end
+            if pass == 1 then
+                local where
+                if not isScroll() then
+                    where = "daftar tidak bisa digulir, semua kartu dicek langsung"
+                elseif fromBottom then
+                    where = string.format("mulai dari bawah (gulir %d/%d)", math.floor(sc.CanvasPosition.Y), math.floor(maxScroll()))
+                else
+                    where = "mulai dari atas"
+                end
+                setFishStatus("Ikan: " .. (wantFav and "favorite" or "unfavorite") .. " · " .. where)
             end
             while token == favToken do
                 local info = findTarget()
