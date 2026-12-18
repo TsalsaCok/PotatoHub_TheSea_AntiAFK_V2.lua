@@ -5416,10 +5416,21 @@ end)()
     local function pickerFrame()
         local sg = playerGui:FindFirstChild("XmasGiftPicker")
         local picker = sg and sg:FindFirstChild("Picker")
-        -- versi lama: Picker.Frame berisi baris per rarity. Kalau "Frame" tidak ada,
-        -- seluruh Picker (atau ScreenGui-nya) dipakai sebagai akar pencarian.
-        local frame = picker and picker:FindFirstChild("Frame")
-        return picker, frame or picker or sg
+        -- Picker punya DUA anak bernama "Frame": yang pertama header (judul, Tas kado,
+        -- tombol X), yang kedua daftar baris (UIGridLayout + Common/Uncommon/...).
+        -- FindFirstChild("Frame") selalu dapat header, jadi baris tidak pernah ketemu.
+        -- Ambil Frame yang benar-benar berisi baris.
+        local rows = nil
+        if picker then
+            for _, c in ipairs(picker:GetChildren()) do
+                if c:IsA("GuiObject") and (c:FindFirstChild("Common") or c:FindFirstChildOfClass("UIGridLayout")
+                    or c:FindFirstChildOfClass("UIListLayout")) then
+                    rows = c
+                    break
+                end
+            end
+        end
+        return picker, rows or picker or sg
     end
 
     local function pickerOpen()
@@ -5513,6 +5524,9 @@ end)()
     end
 
     local function pickerTotal(frame)
+        -- "Tas kado: 10/60" ada di header, bukan di daftar baris: cari di seluruh Picker
+        local picker = pickerFrame()
+        frame = picker or frame
         if frame then
             for _, d in ipairs(frame:GetDescendants()) do
                 if d:IsA("TextLabel") then
@@ -5525,11 +5539,12 @@ end)()
     end
 
     local function closePicker()
-        local picker, frame = pickerFrame()
+        local picker = pickerFrame()
         if not picker then return true, "sudah tertutup" end
         local xBtn
-        if frame then
-            for _, d in ipairs(frame:GetDescendants()) do
+        do
+            -- tombol X ada di header: cari di seluruh Picker
+            for _, d in ipairs(picker:GetDescendants()) do
                 if d:IsA("TextButton") and string.upper(string.gsub(d.Text, "%s+", "")) == "X" then xBtn = d break end
             end
         end
