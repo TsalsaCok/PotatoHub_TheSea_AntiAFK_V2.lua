@@ -5431,17 +5431,39 @@ end)()
     end
 
     -- baca baris warna: makanan, isi tas, tombol +1/+5
+    -- (dibuat lebih longgar: label/tombol boleh bersarang, format teks boleh
+    --  "Makanan 5 · Tas 0", "Makanan: 5 | Tas: 0", atau dua label terpisah)
+    local function plainText(o)
+        return (string.gsub(o.Text or "", "<[^>]->", ""))
+    end
     local function pickerRow(frame, rarity)
-        local row = frame and frame:FindFirstChild(rarity)
+        local row = frame and (frame:FindFirstChild(rarity) or frame:FindFirstChild(rarity, true))
         if not row then return nil end
         local info = {food = nil, bag = nil}
-        for _, d in ipairs(row:GetChildren()) do
+        for _, d in ipairs(row:GetDescendants()) do
             if d:IsA("TextLabel") then
-                local f, b = string.match(d.Text, "Makanan%s*(%d+)%D+Tas%s*(%d+)")
-                if f then info.food, info.bag = tonumber(f), tonumber(b) end
-            elseif d:IsA("TextButton") and visible(d) then
-                if d.Text == "+1" then info.plus1 = d
-                elseif d.Text == "+5" then info.plus5 = d end
+                local t = plainText(d)
+                local f, b = string.match(t, "[Mm][Aa][Kk][Aa][Nn][Aa][Nn]%D*(%d+)%D+[Tt][Aa][Ss]%D*(%d+)")
+                if f then
+                    info.food, info.bag = tonumber(f), tonumber(b)
+                else
+                    local f2 = string.match(t, "[Mm][Aa][Kk][Aa][Nn][Aa][Nn]%D*(%d+)")
+                    if f2 and info.food == nil then info.food = tonumber(f2) end
+                    local b2 = string.match(t, "^%s*[Tt][Aa][Ss]%D*(%d+)")
+                    if b2 and info.bag == nil then info.bag = tonumber(b2) end
+                end
+            elseif d:IsA("GuiButton") and visible(d) then
+                local t = d:IsA("TextButton") and string.gsub(plainText(d), "%s+", "") or ""
+                if t == "" then
+                    for _, c in ipairs(d:GetDescendants()) do
+                        if c:IsA("TextLabel") then
+                            t = string.gsub(plainText(c), "%s+", "")
+                            if t ~= "" then break end
+                        end
+                    end
+                end
+                if t == "+1" then info.plus1 = d
+                elseif t == "+5" then info.plus5 = d end
             end
         end
         return info
@@ -5535,6 +5557,10 @@ end)()
                     -- catat makanan & isi tas dari menu (dipakai untuk melewati warna yang makanannya habis)
                     if row.food then srv.food[r] = row.food srv.at = os.clock() end
                     if row.bag then srv.bag[r] = row.bag end
+                    if row.food == nil then
+                        table.insert(msgs, "stok makanan " .. GIFT_COLOR[r] .. " tidak terbaca")
+                        break
+                    end
                     if (row.food or 0) <= 0 and (req[r] or 0) > 0 and (row.bag or 0) <= 0 then
                         table.insert(msgs, "makanan " .. GIFT_COLOR[r] .. " habis")
                         break
@@ -5547,7 +5573,10 @@ end)()
                         break
                     end
                     local useFive = need >= 5 and row.plus5 ~= nil
-                    if not (row.plus5 or row.plus1) then break end
+                    if not (row.plus5 or row.plus1) then
+                        table.insert(msgs, "tombol +1/+5 " .. GIFT_COLOR[r] .. " tidak ketemu")
+                        break
+                    end
                     local before = bagTotal()
                     setGiftStatus(string.format("Kado: bungkus %s (%d/%d) · tas %d/%d", GIFT_COLOR[r], row.bag or 0, target, total or 0, cap or 60))
                     local getBtn = function()
@@ -5771,11 +5800,16 @@ end)()
                     skip = {}
                     toast("Kado: " .. tostring(msg), ok and T.ok or T.warn)
                     if not ok then lastWrapFail = os.clock() end
+                    X.giftLastWrap = tostring(msg)
                     setGiftStatus("Kado: " .. tostring(msg))
                 else
                     skip = {}
+                    local waitWrap = os.clock() - lastWrapFail <= 60
                     setGiftStatus("Kado: tidak ada permintaan yang bisa dipenuhi.\nPermintaan rumah " .. wantedSummary() ..
-                        "\n(warna mati / kado & makanannya habis). Cek lagi tiap 5 detik.")
+                        (waitWrap and X.giftLastWrap
+                            and ("\nBungkus terakhir gagal: " .. X.giftLastWrap .. " · coba lagi "
+                                .. math.ceil(60 - (os.clock() - lastWrapFail)) .. " dtk")
+                            or "\n(warna mati / kado & makanannya habis). Cek lagi tiap 5 detik."))
                     if not gWait(5, token) then break end
                 end
             end
@@ -5787,6 +5821,36 @@ end)()
     ---------------------------------------------------------------
     -- FITUR (tab Event)
     ---------------------------------------------------------------
+    -- alat bantu: salin struktur menu Meja Bungkus Kado (buka menunya manual dulu)
+    addFeature({
+        id = "giftDumpPicker", name = "Salin Struktur Menu Kado (buka menunya dulu)", page = "xmas", kind = "action", rowOrder = 96,
+        key = nil,
+        run = function()
+            local sg = playerGui:FindFirstChild("XmasGiftPicker")
+            if not sg then
+                toast("Buka dulu menu Meja Bungkus Kado (tekan E di meja), lalu tekan ini", T.warn)
+                return
+            end
+            local lines = {"ArchHub dump XmasGiftPicker · " .. os.date("%Y-%m-%d %H:%M:%S")}
+            local function walk(o, depth)
+                if depth > 10 or #lines > 800 then return end
+                local extra = ""
+                if o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") then
+                    extra = ' = "' .. (string.gsub(tostring(o.Text), "\n", " / ")) .. '"'
+                end
+                if o:IsA("GuiObject") and not o.Visible then extra = extra .. " [hidden]" end
+                table.insert(lines, string.rep("  ", depth) .. o.Name .. " (" .. o.ClassName .. ")" .. extra)
+                for _, c in ipairs(o:GetChildren()) do walk(c, depth + 1) end
+            end
+            walk(sg, 0)
+            local out = table.concat(lines, "\n")
+            local saved = type(writefile) == "function" and pcall(writefile, "ArchHub_dump_kado.txt", out)
+            local clip = (type(setclipboard) == "function" and setclipboard) or (type(toclipboard) == "function" and toclipboard)
+            if clip then pcall(clip, out) end
+            toast("Struktur menu kado " .. (clip and "disalin" or "") .. (saved and " + ArchHub_dump_kado.txt" or ""), T.ok)
+        end
+    })
+
     addFeature({
         id = "giftAuto", name = "Auto Antar Kado ke Rumah", page = "xmas", kind = "toggle", rowOrder = 82,
         key = nil,
