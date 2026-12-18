@@ -5416,7 +5416,10 @@ end)()
     local function pickerFrame()
         local sg = playerGui:FindFirstChild("XmasGiftPicker")
         local picker = sg and sg:FindFirstChild("Picker")
-        return picker, picker and picker:FindFirstChild("Frame")
+        -- versi lama: Picker.Frame berisi baris per rarity. Kalau "Frame" tidak ada,
+        -- seluruh Picker (atau ScreenGui-nya) dipakai sebagai akar pencarian.
+        local frame = picker and picker:FindFirstChild("Frame")
+        return picker, frame or picker or sg
     end
 
     local function pickerOpen()
@@ -5436,8 +5439,48 @@ end)()
     local function plainText(o)
         return (string.gsub(o.Text or "", "<[^>]->", ""))
     end
+    -- jumlah label judul baris ("Kado PUTIH", "Kado BIRU", ...) di dalam o
+    local function kadoTitleCount(o)
+        local n = 0
+        for _, d in ipairs(o:GetDescendants()) do
+            if d:IsA("TextLabel") and string.match(string.upper(plainText(d)), "^%s*KADO%s+%a+%s*$") then
+                n += 1
+            end
+        end
+        return n
+    end
+
+    -- baris warna: cari dari nama (rarity/warna), kalau tidak ada dari label "Kado WARNA".
+    -- Dari label itu naik ke induk terbesar yang masih berisi SATU judul kado saja,
+    -- supaya teks Makanan/Tas dan tombol Jual/+1/+5 di baris yang sama ikut terambil.
+    local function findRow(frame, rarity)
+        if not frame then return nil end
+        local color = GIFT_COLOR[rarity]
+        local named = frame:FindFirstChild(rarity) or frame:FindFirstChild(rarity, true)
+            or (color and (frame:FindFirstChild(color, true) or frame:FindFirstChild("Kado " .. color, true)))
+        if named and not named:IsA("TextLabel") then
+            -- hanya dipakai kalau benar-benar baris (berisi teks Makanan), bukan ikon/warna
+            for _, d in ipairs(named:GetDescendants()) do
+                if d:IsA("TextLabel") and string.find(string.upper(plainText(d)), "MAKANAN", 1, true) then
+                    return named
+                end
+            end
+        end
+        if not color then return nil end
+        for _, d in ipairs(frame:GetDescendants()) do
+            if d:IsA("TextLabel") and string.match(string.upper(plainText(d)), "^%s*KADO%s+" .. color .. "%s*$") then
+                local o = d
+                while o.Parent and o.Parent ~= frame.Parent and kadoTitleCount(o.Parent) <= 1 do
+                    o = o.Parent
+                end
+                return o
+            end
+        end
+        return nil
+    end
+
     local function pickerRow(frame, rarity)
-        local row = frame and (frame:FindFirstChild(rarity) or frame:FindFirstChild(rarity, true))
+        local row = findRow(frame, rarity)
         if not row then return nil end
         local info = {food = nil, bag = nil}
         for _, d in ipairs(row:GetDescendants()) do
@@ -5471,7 +5514,7 @@ end)()
 
     local function pickerTotal(frame)
         if frame then
-            for _, d in ipairs(frame:GetChildren()) do
+            for _, d in ipairs(frame:GetDescendants()) do
                 if d:IsA("TextLabel") then
                     local n, cap = string.match(d.Text, "(%d+)%s*/%s*(%d+)")
                     if n and string.find(d.Text, "Tas", 1, true) then return tonumber(n), tonumber(cap) end
@@ -5486,8 +5529,8 @@ end)()
         if not picker then return true, "sudah tertutup" end
         local xBtn
         if frame then
-            for _, d in ipairs(frame:GetChildren()) do
-                if d:IsA("TextButton") and d.Text == "X" then xBtn = d break end
+            for _, d in ipairs(frame:GetDescendants()) do
+                if d:IsA("TextButton") and string.upper(string.gsub(d.Text, "%s+", "")) == "X" then xBtn = d break end
             end
         end
         return closeGui(pickerOpen, xBtn, picker)
