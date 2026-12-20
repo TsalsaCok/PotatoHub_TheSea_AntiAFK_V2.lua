@@ -130,6 +130,7 @@ local autoCfg = {
     cookWait = 450,       -- detik sesi masak (7m30s); masak lagi baru bisa setelah sesi selesai
     clickMode = "Koneksi", -- "Koneksi" (panggil fungsi tombol) | "Virtual" (klik mouse virtual)
     rodBack = true,       -- sesudah siklus grill/cook & balik ke spot: pegang rod lagi + Auto rod ON
+    settleDelay = 1,      -- detik; jeda sesudah tombol Giling/Masak ditekan sebelum teleport balik
     bagRefresh = true,    -- buka tas + bolak-balik tab sebelum grill supaya daftar ikan ter-refresh
     bagSell = false,      -- jual makanan (-> Diamond) lewat tas sebelum tiap siklus Cook
     sellMode = "Makanan Saja", -- "Makanan Saja" (daging tidak dijual, dipakai masak) | "Semua + Daging"
@@ -3040,14 +3041,33 @@ addFeature({
             return true, "Tidak ada item " .. autoCfg.grillTab .. " untuk digiling"
         end
 
-        setAutoStatus("Grill: pilih semua (" .. count .. " item)")
-        clickButton(selectAll)
-        if not autoWait(0.5, token) then return false, "Dihentikan" end
+        -- Pilih semua lalu Giling. Tombol Giling diklik dengan verifikasi: dianggap
+        -- berhasil hanya kalau menu tertutup atau daftar item berkurang. Kalau gagal
+        -- (klik meleset / belum ada yang terpilih), pilih semua + Giling diulang 1x.
+        local listFrame = body and body:FindFirstChild("List")
+        local okGrind = false
+        for attempt = 1, 2 do
+            setAutoStatus("Grill: pilih semua (" .. count .. " item)"
+                .. (attempt > 1 and " · ulang" or ""))
+            clickButton(selectAll)
+            if not autoWait(0.5, token) then return false, "Dihentikan" end
 
-        clickButton(grindBtn)
+            setAutoStatus("Grill: menekan Giling...")
+            okGrind = X.robustClick("grillGo", function() return grindBtn end, function()
+                if not menuOpen("GrinderMenuUI") then return true end
+                return countVisible(listFrame, "SelectBtn") < count
+            end, function() return token == autoToken end, 4)
+            if token ~= autoToken then return false, "Dihentikan" end
+            if okGrind or not menuOpen("GrinderMenuUI") then break end
+        end
         waitUntil(function() return not menuOpen("GrinderMenuUI") end, 6, token)
         closeMenu("GrinderMenuUI", token) -- jaga-jaga kalau belum menutup sendiri
+        -- jeda supaya hasil giling sempat masuk sebelum karakter teleport balik
+        autoWait(autoCfg.settleDelay, token)
 
+        if not okGrind then
+            return false, "Tombol Giling tidak merespons (tidak ada yang digiling)"
+        end
         return true, string.format("Giling selesai (%d item %s)", count, autoCfg.grillTab)
     end
 
@@ -7859,6 +7879,7 @@ end)()
                 cookWait = autoCfg.cookWait,
                 clickMode = autoCfg.clickMode,
                 rodBack = autoCfg.rodBack,
+                settleDelay = autoCfg.settleDelay,
                 bagRefresh = autoCfg.bagRefresh,
                 bagSell = autoCfg.bagSell,
                 sellMode = autoCfg.sellMode,
@@ -8083,6 +8104,8 @@ end)()
                 autoCfg.clickMode = a.clickMode
             end
             if type(a.rodBack) == "boolean" then autoCfg.rodBack = a.rodBack end
+            local sd = tonumber(a.settleDelay)
+            if sd and sd == sd then autoCfg.settleDelay = math.clamp(sd, 0, 10) end
             if type(a.bagRefresh) == "boolean" then autoCfg.bagRefresh = a.bagRefresh end
             if type(a.bagSell) == "boolean" then autoCfg.bagSell = a.bagSell end
             if a.sellMode == "Makanan Saja" or a.sellMode == "Semua + Daging" then autoCfg.sellMode = a.sellMode end
@@ -8736,6 +8759,18 @@ end
                 autoCfg.grillInterval = math.clamp(v, 5, 3600)
             else
                 toast("Jeda tidak valid (contoh: 30s, 1m)", T.warn)
+            end
+        end)
+
+    buildInputRow("Jeda Sesudah Giling (detik)", 18, "1",
+        function() return string.format("%.1f", autoCfg.settleDelay) end,
+        function(text)
+            local v = tonumber((string.gsub(text, ",", ".")))
+            if v and v == v then
+                autoCfg.settleDelay = math.clamp(v, 0, 10)
+                scheduleSave()
+            else
+                toast("Angka tidak valid (0 - 10)", T.warn)
             end
         end)
 
