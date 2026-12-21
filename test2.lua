@@ -2,7 +2,7 @@
 --
 -- Tab Waypoint : simpan / rename / favorite / delete / teleport (tombol atau klik 2x), delay per waypoint
 -- Tab Record   : rekam pergerakan + replay hibrid (Humanoid + koreksi CFrame) + storage + export/import
--- Tab Auto     : Auto Grill (menu giling) + Auto Cook (menu resep) lewat prompt E dan klik tombol GUI
+-- Tab Cook & Grill : Auto Grill (menu giling) + Auto Cook (menu resep) lewat prompt E dan klik tombol GUI
 --                + Auto Beli Bahan di Toko Bahan (NPC) saat "Bahan kurang"; daging kurang = sesi dilewati
 -- Tab Amethyst : Auto Teleport Event Amethyst Falls (Azure: 30m aktif / 30m istirahat)
 --                + Auto Kalibrasi Perfect Machine Rod (langkah 1-3 manual, 4 bar otomatis)
@@ -130,12 +130,15 @@ local autoCfg = {
     cookWait = 450,       -- detik sesi masak (7m30s); masak lagi baru bisa setelah sesi selesai
     clickMode = "Koneksi", -- "Koneksi" (panggil fungsi tombol) | "Virtual" (klik mouse virtual)
     rodBack = true,       -- sesudah siklus grill/cook & balik ke spot: pegang rod lagi + Auto rod ON
+    settleDelay = 1,      -- detik; jeda sesudah tombol Giling/Masak ditekan sebelum teleport balik
     bagRefresh = true,    -- buka tas + bolak-balik tab sebelum grill supaya daftar ikan ter-refresh
     bagSell = false,      -- jual makanan (-> Diamond) lewat tas sebelum tiap siklus Cook
     sellMode = "Makanan Saja", -- "Makanan Saja" (daging tidak dijual, dipakai masak) | "Semua + Daging"
     autoBuy = false,      -- beli bahan toko (Bahan Roti, Bumbu Dapur, ...) saat bahan kurang
     buyMinCoins = 0,      -- jangan beli kalau Coins sesudah beli di bawah angka ini
-    buyMode = "Borong Semua", -- "Borong Semua" (semua bahan qty 100 x buyTimes) | "Yang Kurang"
+    buyMode = "Borong Semua", -- "Borong Semua" | "Borong Terpilih" | "Yang Kurang"
+    buySelected = {},    -- [nama bahan] = true
+    buyCatalog = {},     -- cache nama bahan hasil Scan Toko
     buyTimes = 10,        -- mode Borong: berapa kali tombol BELI ditekan per bahan
     buyMaxStock = 5000,   -- mode Borong: bahan yang stoknya sudah >= ini tidak dibeli (0 = tanpa batas)
     buyMax = 500          -- maksimal unit yang dibeli per bahan per siklus
@@ -766,6 +769,7 @@ pages.rec = make("Frame", pageHost, {
     Visible = false
 })
 pages.auto = newScroll(pageHost)
+pages.crate = newScroll(pageHost)
 pages.fish = newScroll(pageHost)
 pages.amethyst = newScroll(pageHost)
 pages.notif = newScroll(pageHost)
@@ -3040,14 +3044,33 @@ addFeature({
             return true, "Tidak ada item " .. autoCfg.grillTab .. " untuk digiling"
         end
 
-        setAutoStatus("Grill: pilih semua (" .. count .. " item)")
-        clickButton(selectAll)
-        if not autoWait(0.5, token) then return false, "Dihentikan" end
+        -- Pilih semua lalu Giling. Tombol Giling diklik dengan verifikasi: dianggap
+        -- berhasil hanya kalau menu tertutup atau daftar item berkurang. Kalau gagal
+        -- (klik meleset / belum ada yang terpilih), pilih semua + Giling diulang 1x.
+        local listFrame = body and body:FindFirstChild("List")
+        local okGrind = false
+        for attempt = 1, 2 do
+            setAutoStatus("Grill: pilih semua (" .. count .. " item)"
+                .. (attempt > 1 and " · ulang" or ""))
+            clickButton(selectAll)
+            if not autoWait(0.5, token) then return false, "Dihentikan" end
 
-        clickButton(grindBtn)
+            setAutoStatus("Grill: menekan Giling...")
+            okGrind = X.robustClick("grillGo", function() return grindBtn end, function()
+                if not menuOpen("GrinderMenuUI") then return true end
+                return countVisible(listFrame, "SelectBtn") < count
+            end, function() return token == autoToken end, 4)
+            if token ~= autoToken then return false, "Dihentikan" end
+            if okGrind or not menuOpen("GrinderMenuUI") then break end
+        end
         waitUntil(function() return not menuOpen("GrinderMenuUI") end, 6, token)
         closeMenu("GrinderMenuUI", token) -- jaga-jaga kalau belum menutup sendiri
+        -- jeda supaya hasil giling sempat masuk sebelum karakter teleport balik
+        autoWait(autoCfg.settleDelay, token)
 
+        if not okGrind then
+            return false, "Tombol Giling tidak merespons (tidak ada yang digiling)"
+        end
         return true, string.format("Giling selesai (%d item %s)", count, autoCfg.grillTab)
     end
 
@@ -3293,6 +3316,33 @@ addFeature({
     -- Klik lewat koneksi -> semua bahan diproses bersamaan; klik virtual -> satu per satu
     -- (mouse virtual hanya satu, jadi tidak bisa paralel).
     X.bahanStock = X.bahanStock or {}   -- [nama bahan] = stok terakhir yang terbaca
+    autoCfg.buySelected = autoCfg.buySelected or {}
+    autoCfg.buyCatalog = autoCfg.buyCatalog or {}
+
+    local function scanShop(main)
+        if not main then local _, found = getMenu(SHOP_UI); main = found end
+        if not main then return 0 end
+        local names, seen = {}, {}
+        for _, d in ipairs(main:GetDescendants()) do
+            if d:IsA("GuiButton") and string.sub(d.Name, 1, 5) == "Beli_" and d.Parent then
+                local name = string.sub(d.Name, 6)
+                if name ~= "" and not seen[name] then
+                    seen[name] = true
+                    table.insert(names, name)
+                    local stock = tonumber(string.match(d.Text, "[xX](%d+)"))
+                    if stock then X.bahanStock[name] = stock end
+                end
+            end
+        end
+        table.sort(names)
+        if #names > 0 then
+            autoCfg.buyCatalog = names
+            if scheduleSave then scheduleSave() end
+        end
+        if X.refreshBuyCards then pcall(X.refreshBuyCards) end
+        return #names
+    end
+    X.scanShop = scanShop
 
     local function buyAllBulk(main, token, needs, fillTarget)
         local needed = {}
@@ -3312,6 +3362,7 @@ addFeature({
             end
         end
         if #items == 0 then return false, "daftar bahan di toko tidak ditemukan" end
+        scanShop(main)
         -- stok dari tas (kalau terbaca) dipakai lebih dulu
         if X.readBahanStock then
             local okS, bag = pcall(X.readBahanStock)
@@ -3322,11 +3373,20 @@ addFeature({
                 end
             end
         end
+        local selectedCount = 0
+        for _, chosen in pairs(autoCfg.buySelected) do if chosen then selectedCount += 1 end end
         local skipped = {}
         local kept = {}
         for _, it in ipairs(items) do
-            -- bahan yang sedang kurang selalu dibeli; lainnya dilewati kalau stok sudah penuh
-            if not needed[string.lower(it.name)] and full(it) then
+            local chosen = autoCfg.buySelected[it.name] == true
+            local forcedNeed = needed[string.lower(it.name)] == true
+            local allowed = fillTarget and (selectedCount == 0 or chosen)
+                or (autoCfg.buyMode == "Borong Semua")
+                or (autoCfg.buyMode == "Borong Terpilih" and (chosen or forcedNeed))
+                or (autoCfg.buyMode == "Yang Kurang" and forcedNeed)
+            if not allowed then
+                table.insert(skipped, it.name .. " (tidak dipilih)")
+            elseif not forcedNeed and full(it) then
                 table.insert(skipped, it.name .. " (" .. tostring(X.bahanStock[it.name]) .. ")")
             else
                 table.insert(kept, it)
@@ -3463,7 +3523,8 @@ addFeature({
         local done = {}
         -- dibungkus pcall: kalau ada error di tengah beli, toko tetap ditutup
         local okRun, err = pcall(function()
-            if fillTarget or autoCfg.buyMode == "Borong Semua" then
+            scanShop(main)
+            if fillTarget or autoCfg.buyMode ~= "Yang Kurang" then
                 local okB, res = buyAllBulk(main, token, needs, fillTarget)
                 if not okB then ok, msg = false, res else table.insert(done, res) end
                 return
@@ -3994,7 +4055,7 @@ addFeature({
     })
 
     addFeature({
-        id = "fillStockNow", name = "Isi Stok Semua Bahan s/d Stok Maks (1x)", page = "auto", kind = "action", rowOrder = 39,
+        id = "fillStockNow", name = "Isi Stok Bahan Terpilih s/d Stok Maks (1x)", page = "auto", kind = "action", rowOrder = 39,
         key = nil,
         run = function() runOnce("fillStock") end
     })
@@ -6775,7 +6836,7 @@ end)()
     end
 
     addFeature({
-        id = "crateOpen5", name = "Auto Buka Crate OPEN 1x/5x (+ Skip)", page = "auto", kind = "toggle", rowOrder = 145,
+        id = "crateOpen5", name = "Auto Buka Crate OPEN 1x/5x (+ Skip)", page = "crate", kind = "toggle", rowOrder = 145,
         key = nil,
         get = function() return open5On end,
         run = function()
@@ -6795,7 +6856,7 @@ end)()
     })
 
     addFeature({
-        id = "crateAuto", name = "Auto Buka Crate Bait (+ Skip)", page = "auto", kind = "toggle", rowOrder = 140,
+        id = "crateAuto", name = "Auto Buka Crate Bait (+ Skip)", page = "crate", kind = "toggle", rowOrder = 140,
         key = nil,
         get = function() return crateOn end,
         run = function()
@@ -7859,6 +7920,7 @@ end)()
                 cookWait = autoCfg.cookWait,
                 clickMode = autoCfg.clickMode,
                 rodBack = autoCfg.rodBack,
+                settleDelay = autoCfg.settleDelay,
                 bagRefresh = autoCfg.bagRefresh,
                 bagSell = autoCfg.bagSell,
                 sellMode = autoCfg.sellMode,
@@ -7867,7 +7929,9 @@ end)()
                 buyMode = autoCfg.buyMode,
                 buyTimes = autoCfg.buyTimes,
                 buyMaxStock = autoCfg.buyMaxStock,
-                buyMax = autoCfg.buyMax
+                buyMax = autoCfg.buyMax,
+                buySelected = autoCfg.buySelected,
+                buyCatalog = autoCfg.buyCatalog
             },
             machine = {
                 thr = X.mrCfg.thr,
@@ -8083,13 +8147,27 @@ end)()
                 autoCfg.clickMode = a.clickMode
             end
             if type(a.rodBack) == "boolean" then autoCfg.rodBack = a.rodBack end
+            local sd = tonumber(a.settleDelay)
+            if sd and sd == sd then autoCfg.settleDelay = math.clamp(sd, 0, 10) end
             if type(a.bagRefresh) == "boolean" then autoCfg.bagRefresh = a.bagRefresh end
             if type(a.bagSell) == "boolean" then autoCfg.bagSell = a.bagSell end
             if a.sellMode == "Makanan Saja" or a.sellMode == "Semua + Daging" then autoCfg.sellMode = a.sellMode end
             if type(a.autoBuy) == "boolean" then autoCfg.autoBuy = a.autoBuy end
             local bmc = tonumber(a.buyMinCoins)
             if bmc and bmc == bmc then autoCfg.buyMinCoins = math.max(0, math.floor(bmc)) end
-            if a.buyMode == "Borong Semua" or a.buyMode == "Yang Kurang" then autoCfg.buyMode = a.buyMode end
+            if a.buyMode == "Borong Semua" or a.buyMode == "Borong Terpilih" or a.buyMode == "Yang Kurang" then autoCfg.buyMode = a.buyMode end
+            if type(a.buySelected) == "table" then
+                autoCfg.buySelected = {}
+                for name, chosen in pairs(a.buySelected) do
+                    if type(name) == "string" and chosen == true then autoCfg.buySelected[name] = true end
+                end
+            end
+            if type(a.buyCatalog) == "table" then
+                autoCfg.buyCatalog = {}
+                for _, name in ipairs(a.buyCatalog) do
+                    if type(name) == "string" and name ~= "" then table.insert(autoCfg.buyCatalog, name) end
+                end
+            end
             local bms = tonumber(a.buyMaxStock)
             if bms and bms == bms then autoCfg.buyMaxStock = math.clamp(math.floor(bms), 0, 1000000) end
             local bt = tonumber(a.buyTimes)
@@ -8587,7 +8665,7 @@ end
 
 -- isi baris fitur ke tiap halaman
 do
-    local holders = {route = pages.route, rec = recRight, settings = pages.settings, auto = pages.auto,
+    local holders = {route = pages.route, rec = recRight, settings = pages.settings, auto = pages.auto, crate = pages.crate,
         fish = pages.fish, amethyst = pages.amethyst, notif = pages.notif, pet = pages.pet}
     for _, def in ipairs(features) do
         if holders[def.page] then
@@ -8739,6 +8817,18 @@ end
             end
         end)
 
+    buildInputRow("Jeda Sesudah Giling (detik)", 18, "1",
+        function() return string.format("%.1f", autoCfg.settleDelay) end,
+        function(text)
+            local v = tonumber((string.gsub(text, ",", ".")))
+            if v and v == v then
+                autoCfg.settleDelay = math.clamp(v, 0, 10)
+                scheduleSave()
+            else
+                toast("Angka tidak valid (0 - 10)", T.warn)
+            end
+        end)
+
     sectionTitle(page, "COOK", 20)
     buildCycleRow("Kategori Cook", 21, RARITY_TABS,
         function() return autoCfg.cookTab end,
@@ -8770,7 +8860,7 @@ end
         end)
 
     sectionTitle(page, "BELI BAHAN", 30)
-    noteLabel(page, "Saat muncul 'Bahan kurang': daging kurang = sesi masak dilewati; bahan toko dibeli lalu masak diulang sekali. Menu Toko dibuka dari tempat berdiri; karakter hanya dipindahkan kalau menu gagal dibuka di tempat, dan dipulangkan sesudahnya. Mode Borong Semua: semua bahan di toko diset qty 100 lalu tombol BELI masing-masing ditekan N kali (bersamaan kalau metode klik Koneksi). Mode Yang Kurang: hanya bahan yang kurang, sesuai Maks Beli per Bahan.", 31, T.muted, 72)
+    noteLabel(page, "Saat muncul 'Bahan kurang': bahan yang kurang tetap dibeli; pada Borong Terpilih bahan terpilih ikut diborong. Mode Borong Semua membeli semua bahan, Borong Terpilih hanya bahan terpilih, dan Yang Kurang hanya bahan yang dibutuhkan. Scan Toko mengisi katalog card serta stok terakhir.", 31, T.muted, 58)
     buildInputRow("Coins Minimum (sisa)", 34, "0",
         function() return autoCfg.buyMinCoins end,
         function(text)
@@ -8784,7 +8874,7 @@ end
     buildCycleRow("Mode Jual Makanan", 29, {"Makanan Saja", "Semua + Daging"},
         function() return autoCfg.sellMode end,
         function(v) autoCfg.sellMode = v end)
-    buildCycleRow("Mode Beli", 36, {"Borong Semua", "Yang Kurang"},
+    buildCycleRow("Mode Beli", 36, {"Borong Semua", "Borong Terpilih", "Yang Kurang"},
         function() return autoCfg.buyMode end,
         function(v) autoCfg.buyMode = v end)
     buildInputRow("Borong: Klik BELI per Bahan", 37, "10",
@@ -8817,52 +8907,52 @@ end
                 toast("Angka tidak valid (5 - 5000)", T.warn)
             end
         end)
-
-    sectionTitle(page, "CRATE BAIT", 138)
-    X.crateStatusLbl = noteLabel(page, "Crate: OFF", 139, T.ok, 32)
-    buildInputRow("Maks Buka per Sesi (0 = habis)", 141, "0",
-        function() return X.crateCfg.maxOpen end,
-        function(text)
-            local v = tonumber(text)
-            if v and v == v then
-                X.crateCfg.maxOpen = math.clamp(math.floor(v), 0, 100000)
-            else
-                toast("Angka tidak valid", T.warn)
-            end
-        end)
-    buildInputRow("Sisakan Crate", 142, "0",
-        function() return X.crateCfg.keep end,
-        function(text)
-            local v = tonumber(text)
-            if v and v == v then
-                X.crateCfg.keep = math.clamp(math.floor(v), 0, 100000)
-            else
-                toast("Angka tidak valid", T.warn)
-            end
-        end)
-    buildInputRow("Berhenti Kalau Dapat", 143, "Storm Bait",
-        function() return X.crateCfg.stopOn end,
-        function(text)
-            X.crateCfg.stopOn = string.match(text, "^%s*(.-)%s*$") or ""
-            toast(X.crateCfg.stopOn ~= "" and ("Berhenti kalau dapat: " .. X.crateCfg.stopOn) or "Tidak berhenti di bait tertentu", T.muted)
-        end)
-    noteLabel(page, "Buka Inventory -> tab Bait dulu, lalu nyalakan. Script menekan BUKA CRATE lalu SKIP berulang sampai crate habis / batas tercapai. Hasil tetap diundi game.", 144, T.muted, 44)
-
-    sectionTitle(page, "CRATE OPEN 1x / 5x", 146)
-    buildCycleRow("Tombol yang Ditekan", 147, {"OPEN 5x", "OPEN 1x"},
-        function() return X.crateCfg.b5Btn end,
-        function(v) X.crateCfg.b5Btn = v end)
-    buildInputRow("Maks Tekan per Sesi (0 = sampai habis)", 148, "0",
-        function() return X.crateCfg.b5Max end,
-        function(text)
-            local v = tonumber(text)
-            if v and v == v then
-                X.crateCfg.b5Max = math.clamp(math.floor(v), 0, 100000)
-            else
-                toast("Angka tidak valid", T.warn)
-            end
-        end)
-    noteLabel(page, "Untuk popup crate yang punya tombol OPEN 1x & OPEN 5x. Buka popup crate-nya dulu, lalu nyalakan. Script menekan tombolnya, men-skip semua animasi, menutup popup hasil, lalu mengulang. Tidak bisa jalan bersamaan dengan Auto Buka Crate Bait.", 149, T.muted, 58)
+    -- Katalog bahan: card dua kolom bergaya Cyber Blueprint.
+    local buySummary = noteLabel(page, "Dipilih: 0 / 0 bahan", 39, T.accent, 18)
+    local buyControls = make("Frame", page, {Size = UDim2.new(1, -6, 0, 30), LayoutOrder = 40, BackgroundTransparency = 1})
+    make("UIListLayout", buyControls, {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder})
+    local buyGrid = make("Frame", page, {Size = UDim2.new(1, -6, 0, 10), LayoutOrder = 41, BackgroundTransparency = 1})
+    local buyGridLayout = make("UIGridLayout", buyGrid, {CellSize = UDim2.new(0.5, -4, 0, 58), CellPadding = UDim2.fromOffset(8, 7), SortOrder = Enum.SortOrder.LayoutOrder})
+    local function buyControl(text, callback)
+        local b = make("TextButton", buyControls, {Size = UDim2.new(1/3, -4, 1, 0), BackgroundColor3 = T.panel2, Text = text, TextColor3 = T.accent, Font = Enum.Font.GothamBold, TextSize = 10})
+        corner(b, 7); stroke(b, T.line, 1, 0); b.MouseButton1Click:Connect(callback); return b
+    end
+    local function refreshBuyCards()
+        for _, child in ipairs(buyGrid:GetChildren()) do if child:IsA("GuiObject") and child ~= buyGridLayout then child:Destroy() end end
+        local names = {}
+        for _, name in ipairs(autoCfg.buyCatalog or {}) do table.insert(names, name) end
+        table.sort(names)
+        local selectedCount = 0
+        for _, name in ipairs(names) do if autoCfg.buySelected[name] then selectedCount += 1 end end
+        buySummary.Text = string.format("Dipilih: %d / %d bahan", selectedCount, #names)
+        for i, name in ipairs(names) do
+            local chosen = autoCfg.buySelected[name] == true
+            local stock = X.bahanStock and X.bahanStock[name]
+            local card = make("TextButton", buyGrid, {LayoutOrder = i, BackgroundColor3 = chosen and T.selected or T.panel, Text = "", AutoButtonColor = true})
+            corner(card, 8); stroke(card, chosen and T.accent or T.line, chosen and 1.5 or 1, 0)
+            make("TextLabel", card, {Size = UDim2.new(1, -12, 0, 22), Position = UDim2.fromOffset(8, 5), BackgroundTransparency = 1, Text = (chosen and "✓ " or "") .. name, TextColor3 = T.text, TextSize = 11, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd})
+            make("TextLabel", card, {Size = UDim2.new(1, -12, 0, 18), Position = UDim2.fromOffset(8, 29), BackgroundTransparency = 1, Text = (chosen and "dipilih" or "tidak dipilih") .. (stock and (" · stok " .. tostring(stock)) or ""), TextColor3 = chosen and T.accent or T.muted, TextSize = 10, Font = Enum.Font.Code, TextXAlignment = Enum.TextXAlignment.Left})
+            card.MouseButton1Click:Connect(function()
+                autoCfg.buySelected[name] = not autoCfg.buySelected[name] or nil
+                scheduleSave(); refreshBuyCards()
+            end)
+        end
+        buyGrid.Size = UDim2.new(1, -6, 0, math.max(10, math.ceil(#names / 2) * 65))
+    end
+    buyControl("Scan Toko", function()
+        local count = X.scanShop and X.scanShop()
+        if count and count > 0 then toast("Scan Toko: " .. count .. " bahan", T.ok) else toast("Buka TokoBahanGui lalu scan ulang", T.warn) end
+        refreshBuyCards(); scheduleSave()
+    end)
+    buyControl("Pilih Semua", function()
+        for _, name in ipairs(autoCfg.buyCatalog or {}) do autoCfg.buySelected[name] = true end
+        refreshBuyCards(); scheduleSave()
+    end)
+    buyControl("Kosongkan", function()
+        autoCfg.buySelected = {}; refreshBuyCards(); scheduleSave()
+    end)
+    X.refreshBuyCards = refreshBuyCards
+    refreshBuyCards()
 
     sectionTitle(page, "FAVORITE IKAN", 200)
     X.fishStatusLbl = noteLabel(page, "Ikan: siap", 201, T.ok, 20)
@@ -8886,6 +8976,55 @@ end
 
     sectionTitle(page, "TOOLS", 45)
     noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 48, T.muted, 44)
+
+    local cratePage = pages.crate
+    sectionTitle(cratePage, "AUTO OPEN CRATE", 0)
+    X.crateStatusLbl = noteLabel(cratePage, "Crate: OFF", 1, T.ok, 32)
+    buildInputRow("Maks Buka per Sesi (0 = habis)", 141, "0",
+        function() return X.crateCfg.maxOpen end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                X.crateCfg.maxOpen = math.clamp(math.floor(v), 0, 100000)
+            else
+                toast("Angka tidak valid", T.warn)
+            end
+        end, cratePage)
+    buildInputRow("Sisakan Crate", 142, "0",
+        function() return X.crateCfg.keep end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                X.crateCfg.keep = math.clamp(math.floor(v), 0, 100000)
+            else
+                toast("Angka tidak valid", T.warn)
+            end
+        end, cratePage)
+    buildInputRow("Berhenti Kalau Dapat", 143, "Storm Bait",
+        function() return X.crateCfg.stopOn end,
+        function(text)
+            X.crateCfg.stopOn = string.match(text, "^%s*(.-)%s*$") or ""
+            toast(X.crateCfg.stopOn ~= "" and ("Berhenti kalau dapat: " .. X.crateCfg.stopOn) or "Tidak berhenti di bait tertentu", T.muted)
+        end, cratePage)
+    noteLabel(cratePage, "Buka Inventory -> tab Bait dulu, lalu nyalakan. Script menekan BUKA CRATE lalu SKIP berulang sampai crate habis / batas tercapai. Hasil tetap diundi game.", 144, T.muted, 44)
+
+    sectionTitle(cratePage, "CRATE OPEN 1x / 5x", 146)
+    buildCycleRow("Tombol yang Ditekan", 147, {"OPEN 5x", "OPEN 1x"},
+        function() return X.crateCfg.b5Btn end,
+        function(v) X.crateCfg.b5Btn = v end, cratePage)
+    buildInputRow("Maks Tekan per Sesi (0 = sampai habis)", 148, "0",
+        function() return X.crateCfg.b5Max end,
+        function(text)
+            local v = tonumber(text)
+            if v and v == v then
+                X.crateCfg.b5Max = math.clamp(math.floor(v), 0, 100000)
+            else
+                toast("Angka tidak valid", T.warn)
+            end
+        end, cratePage)
+    noteLabel(cratePage, "Untuk popup crate yang punya tombol OPEN 1x & OPEN 5x. Buka popup crate-nya dulu, lalu nyalakan. Script menekan tombolnya, men-skip semua animasi, menutup popup hasil, lalu mengulang. Tidak bisa jalan bersamaan dengan Auto Buka Crate Bait.", 149, T.muted, 58)
+
+
 
     -- PAGE EVENT: Amethyst Falls / Christmas / Notifikasi (fungsi baris dipinjam dari tab Auto)
     local ev = pages.amethyst
@@ -9503,12 +9642,13 @@ end
 makeTab("wp", "Waypoint", 1)
 makeTab("rec", "Record", 3)
 makeTab("auto", "Cook & Grill", 4)
-makeTab("fish", "Mancing", 5)
-makeTab("amethyst", "Amethyst Falls", 6)
-makeTab("pet", "Pet", 8)
-makeTab("notif", "Notifikasi", 9)
-makeTab("pinned", "Pinned", 10)
-makeTab("settings", "Settings", 11)
+makeTab("crate", "Crate", 5)
+makeTab("fish", "Mancing", 6)
+makeTab("amethyst", "Amethyst Falls", 7)
+makeTab("pet", "Pet", 9)
+makeTab("notif", "Notifikasi", 10)
+makeTab("pinned", "Pinned", 11)
+makeTab("settings", "Settings", 12)
 
 showTab = function(name)
     for id, page in pairs(pages) do
@@ -9638,6 +9778,7 @@ end
 -- INIT
 ---------------------------------------------------------------------
 Storage.loadSettings()
+if X.refreshBuyCards then X.refreshBuyCards() end
 do
 local loadedOk, loadedA, loadedB = Storage.loadMap()
 local migrated = Storage.migrateLegacy()
