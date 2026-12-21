@@ -3411,7 +3411,7 @@ addFeature({
 
             bought += qty
             local s = tonumber(string.match(buyBtn.Text, "[xX](%d+)"))
-            if s then stock = s end
+            if s then stock = s; X.bahanStock[name] = s end
             toast(string.format("Beli %s x%d (-%s)%s", name, qty, fmtCoins(price),
                 stock and (" · stok " .. stock) or ""), T.ok)
             -- tunggu tombol kembali "BELI" sebelum beli lagi
@@ -3427,6 +3427,58 @@ addFeature({
     X.bahanStock = X.bahanStock or {}   -- [nama bahan] = stok terakhir yang terbaca
     autoCfg.buySelected = autoCfg.buySelected or {}
     autoCfg.buyCatalog = autoCfg.buyCatalog or {}
+
+    -- Baca stok bahan dari kartu pada tab Makanan di tas pemain.
+    -- Pembacaan dibuat defensif: jika struktur/keterangan jumlah tidak dikenali,
+    -- nilai tidak diisi (UI menampilkan --), bukan menganggap stok 0.
+    local function readBahanStock()
+        local result = {}
+        local sg = playerGui:FindFirstChild("CustomInventoryGui")
+        local mf = sg and sg:FindFirstChild("MainInventoryFrame")
+        local content = mf and mf:FindFirstChild("ContentFrame")
+        local food = content and content:FindFirstChild("FoodContent")
+        if not food then return result end
+
+        local function norm(s)
+            return string.lower(tostring(s or "")):gsub("[^%w]", "")
+        end
+        local function countFromText(s)
+            s = tostring(s or "")
+            return tonumber(s:match("[xX]%s*(%d+)") or s:match("(%d+)%s*[xX]"))
+        end
+        for _, name in ipairs(autoCfg.buyCatalog or {}) do
+            local target = norm(name)
+            for _, obj in ipairs(food:GetDescendants()) do
+                if obj:IsA("GuiObject") then
+                    local labelName = obj:IsA("TextLabel") or obj:IsA("TextButton")
+                    local candidate = labelName and norm(obj.Text) or norm(obj.Name)
+                    if candidate == target or (candidate ~= "" and candidate:find(target, 1, true)) then
+                        local node = obj
+                        for _ = 1, 3 do
+                            if not node then break end
+                            local found
+                            for _, sub in ipairs(node:GetDescendants()) do
+                                if sub:IsA("TextLabel") or sub:IsA("TextButton") then
+                                    found = countFromText(sub.Text)
+                                    if found ~= nil then break end
+                                end
+                                if sub:IsA("IntValue") or sub:IsA("NumberValue") then
+                                    found = tonumber(sub.Value)
+                                    if found ~= nil then break end
+                                end
+                            end
+                            if found == nil then found = countFromText(node.Name) end
+                            if found ~= nil then result[name] = found break end
+                            node = node.Parent
+                        end
+                    end
+                end
+                if result[name] ~= nil then break end
+            end
+        end
+        return result
+    end
+    X.readBahanStock = readBahanStock
 
     local function scanShop(main)
         if not main then local _, found = getMenu(SHOP_UI); main = found end
@@ -3584,6 +3636,11 @@ addFeature({
         local msg = string.format("%s %d klik: %s", fillTarget and ("isi stok s/d " .. fillTarget) or "borong", total, table.concat(parts, ", "))
         if #skipped > 0 then msg = msg .. " · dilewati (stok penuh): " .. table.concat(skipped, ", ") end
         if stopCoins then msg = msg .. " · berhenti: Coins mencapai batas minimum" end
+        if X.readBahanStock then
+            local okBag, bag = pcall(X.readBahanStock)
+            if okBag and type(bag) == "table" then for name, amount in pairs(bag) do X.bahanStock[name] = amount end end
+        end
+        if X.refreshBuyCards then pcall(X.refreshBuyCards) end
         return total > 0, msg
     end
 
@@ -9022,6 +9079,10 @@ end
         local names = {}
         for _, name in ipairs(autoCfg.buyCatalog or {}) do table.insert(names, name) end
         table.sort(names)
+        local bagOk, bag = pcall(function() return X.readBahanStock and X.readBahanStock() or {} end)
+        if bagOk and type(bag) == "table" then
+            for name, amount in pairs(bag) do X.bahanStock[name] = amount end
+        end
         local selectedCount = 0
         for _, name in ipairs(names) do if autoCfg.buySelected[name] then selectedCount += 1 end end
         buySummary.Text = string.format("Dipilih: %d / %d bahan", selectedCount, #names)
@@ -9031,7 +9092,7 @@ end
             local card = make("TextButton", buyGrid, {LayoutOrder = i, BackgroundColor3 = chosen and T.selected or T.panel, Text = "", AutoButtonColor = true})
             corner(card, 8); stroke(card, chosen and T.accent or T.line, chosen and 1.5 or 1, 0)
             make("TextLabel", card, {Size = UDim2.new(1, -12, 0, 22), Position = UDim2.fromOffset(8, 5), BackgroundTransparency = 1, Text = (chosen and "✓ " or "") .. name, TextColor3 = T.text, TextSize = 11, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd})
-            make("TextLabel", card, {Size = UDim2.new(1, -12, 0, 18), Position = UDim2.fromOffset(8, 29), BackgroundTransparency = 1, Text = (chosen and "dipilih" or "tidak dipilih") .. (stock and (" · stok " .. tostring(stock)) or ""), TextColor3 = chosen and T.accent or T.muted, TextSize = 10, Font = Enum.Font.Code, TextXAlignment = Enum.TextXAlignment.Left})
+            make("TextLabel", card, {Size = UDim2.new(1, -12, 0, 18), Position = UDim2.fromOffset(8, 29), BackgroundTransparency = 1, Text = (chosen and "dipilih" or "tidak dipilih") .. (stock ~= nil and (" · tas " .. tostring(stock) .. "x") or " · tas --"), TextColor3 = chosen and T.accent or T.muted, TextSize = 10, Font = Enum.Font.Code, TextXAlignment = Enum.TextXAlignment.Left})
             card.MouseButton1Click:Connect(function()
                 autoCfg.buySelected[name] = not autoCfg.buySelected[name] or nil
                 scheduleSave(); refreshBuyCards()
@@ -9053,6 +9114,15 @@ end
     end)
     X.refreshBuyCards = refreshBuyCards
     refreshBuyCards()
+    -- Sinkronkan angka tas berkala saat halaman Cook & Grill sedang terlihat.
+    task.spawn(function()
+        while gui and gui.Parent do
+            task.wait(4)
+            if page and page.Visible then
+                pcall(refreshBuyCards)
+            end
+        end
+    end)
 
     sectionTitle(page, "FAVORITE IKAN", 200)
     X.fishStatusLbl = noteLabel(page, "Ikan: siap", 201, T.ok, 20)
