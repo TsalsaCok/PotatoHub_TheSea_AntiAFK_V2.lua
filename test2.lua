@@ -2308,6 +2308,107 @@ addFeature({
         return cond()
     end
 
+    -- Baca countdown proses Grill/Cook dari TextLabel/TextButton game.
+    -- Timer harus teramati menurun agar tidak salah memakai timer event/jadwal lain.
+    local function parseProcessTimer(text)
+        text = string.lower(tostring(text or ""))
+        local h, m, sec = string.match(text, "(%d+):(%d%d):(%d%d)")
+        if h then return tonumber(h) * 3600 + tonumber(m) * 60 + tonumber(sec) end
+        m, sec = string.match(text, "(%d+):(%d%d)")
+        if m then return tonumber(m) * 60 + tonumber(sec) end
+        local hh = string.match(text, "(%d+)%s*[hj]")
+        local mm = string.match(text, "(%d+)%s*m")
+        local ss = string.match(text, "(%d+)%s*s")
+        if hh or mm or ss then
+            return (tonumber(hh) or 0) * 3600 + (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0)
+        end
+        return nil
+    end
+
+    local function processTimerVisible(obj)
+        local node = obj
+        while node do
+            if node:IsA("GuiObject") and not node.Visible then return false end
+            if node:IsA("ScreenGui") or node:IsA("BillboardGui") or node:IsA("SurfaceGui") then
+                return node.Enabled
+            end
+            node = node.Parent
+        end
+        return true
+    end
+
+    local function processTimerCandidates()
+        local found = {}
+        local roots = {playerGui, workspace}
+        for _, rootObj in ipairs(roots) do
+            if rootObj then
+                for _, obj in ipairs(rootObj:GetDescendants()) do
+                    if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and processTimerVisible(obj) then
+                        local value = parseProcessTimer(obj.Text)
+                        if value then
+                            local path = string.lower(obj:GetFullName())
+                            local txt = string.lower(tostring(obj.Text or ""))
+                            -- Hindari timer event yang bisa berjalan bersamaan.
+                            if not string.find(path, "event", 1, true)
+                                and not string.find(path, "azure", 1, true)
+                                and not string.find(path, "amethyst", 1, true)
+                                and not string.find(txt, "event", 1, true) then
+                                local score = 0
+                                if string.find(path, "grill", 1, true) or string.find(path, "grind", 1, true)
+                                    or string.find(path, "giling", 1, true) then score += 3 end
+                                if string.find(path, "cook", 1, true) or string.find(path, "masak", 1, true)
+                                    or string.find(path, "recipe", 1, true) then score += 3 end
+                                table.insert(found, {obj = obj, value = value, score = score})
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        table.sort(found, function(a, b) return a.score > b.score end)
+        return found
+    end
+
+    local function waitProcessCountdown(kind, fallbackSeconds, token)
+        local label = kind == "grill" and "Grill" or "Cook"
+        setAutoStatus(label .. ": mencari countdown proses...")
+        local previous, active, startedAt = {}, nil, os.clock()
+        -- Maksimal 20 detik untuk menemukan timer yang benar-benar berdetak.
+        while os.clock() - startedAt < 20 do
+            if token ~= autoToken then return false, "Dihentikan" end
+            local candidates = processTimerCandidates()
+            for _, item in ipairs(candidates) do
+                local old = previous[item.obj]
+                if old and item.value < old then
+                    active = item.obj
+                    break
+                end
+                previous[item.obj] = item.value
+            end
+            if active then break end
+            task.wait(0.5)
+        end
+
+        if not active then
+            setAutoStatus(string.format("%s: countdown tidak terdeteksi · jeda cadangan %s", label, fmtDuration(fallbackSeconds)))
+            if not autoWait(fallbackSeconds, token) then return false, "Dihentikan" end
+        else
+            setAutoStatus(label .. ": countdown terdeteksi, menunggu selesai...")
+            while token == autoToken do
+                if not active.Parent or not processTimerVisible(active) then break end
+                local remaining = parseProcessTimer(active.Text)
+                if not remaining or remaining <= 0 then break end
+                setAutoStatus(label .. ": sisa " .. fmtDuration(remaining))
+                task.wait(0.5)
+            end
+            if token ~= autoToken then return false, "Dihentikan" end
+        end
+
+        setAutoStatus(label .. ": selesai · jeda 5 detik...")
+        if not autoWait(5, token) then return false, "Dihentikan" end
+        return true
+    end
+
     local clickButton, resolveClickMode
     do
     -- cara menekan tombol:
@@ -3073,12 +3174,12 @@ addFeature({
         end
         waitUntil(function() return not menuOpen("GrinderMenuUI") end, 6, token)
         closeMenu("GrinderMenuUI", token) -- jaga-jaga kalau belum menutup sendiri
-        -- jeda supaya hasil giling sempat masuk sebelum karakter teleport balik
-        autoWait(autoCfg.settleDelay, token)
 
         if not okGrind then
             return false, "Tombol Giling tidak merespons (tidak ada yang digiling)"
         end
+        local waited = waitProcessCountdown("grill", autoCfg.grillInterval, token)
+        if not waited then return false, "Dihentikan" end
         return true, string.format("Giling selesai (%d item %s)", count, autoCfg.grillTab)
     end
 
@@ -3676,7 +3777,9 @@ addFeature({
         if result and result.ok == false then
             return true, "Masak ditolak: " .. result.msg
         end
-        return true, string.format("Masak dimulai: %s (sesi %s)", tostring(title or "resep"), fmtDuration(autoCfg.cookWait))
+        local waited = waitProcessCountdown("cook", autoCfg.cookWait, token)
+        if not waited then return false, "Dihentikan" end
+        return true, string.format("Masak selesai: %s", tostring(title or "resep"))
     end
 
     cookCycle = function(token)
@@ -3854,7 +3957,8 @@ addFeature({
                     if ok then
                         fails[due] = 0
                         setAutoStatus(label .. ": " .. tostring(msg))
-                        autoNext[due] = os.clock() + ((due == "grill") and autoCfg.grillInterval or autoCfg.cookWait)
+                        -- Waktu proses sudah ditunggu dari countdown di dalam siklus; lanjutkan setelah jeda 5 detik.
+                        autoNext[due] = os.clock()
                     else
                         fails[due] += 1
                         setAutoStatus(string.format("%s: gagal (%d/3) %s", label, fails[due], tostring(msg)))
@@ -8814,7 +8918,7 @@ end
     buildCycleRow("Kategori Grill", 11, RARITY_TABS,
         function() return autoCfg.grillTab end,
         function(v) autoCfg.grillTab = v end)
-    buildInputRow("Jeda Grill", 12, "30s / 1m",
+    buildInputRow("Jeda Cadangan Grill (timer gagal dibaca)", 12, "30s / 1m",
         function() return fmtDuration(autoCfg.grillInterval) end,
         function(text)
             local v = parseDuration(text)
@@ -8822,18 +8926,6 @@ end
                 autoCfg.grillInterval = math.clamp(v, 5, 3600)
             else
                 toast("Jeda tidak valid (contoh: 30s, 1m)", T.warn)
-            end
-        end)
-
-    buildInputRow("Jeda Sesudah Giling (detik)", 18, "1",
-        function() return string.format("%.1f", autoCfg.settleDelay) end,
-        function(text)
-            local v = tonumber((string.gsub(text, ",", ".")))
-            if v and v == v then
-                autoCfg.settleDelay = math.clamp(v, 0, 10)
-                scheduleSave()
-            else
-                toast("Angka tidak valid (0 - 10)", T.warn)
             end
         end)
 
@@ -8856,7 +8948,7 @@ end
                 toast("Angka tidak valid (0 - 50)", T.warn)
             end
         end)
-    buildInputRow("Durasi Sesi Masak", 24, "7m30s",
+    buildInputRow("Waktu Cadangan Cook (timer gagal dibaca)", 24, "7m30s",
         function() return fmtDuration(autoCfg.cookWait) end,
         function(text)
             local v = parseDuration(text)
@@ -8983,7 +9075,7 @@ end
     noteLabel(page, "Paling mudah: buka tas -> tab Ikan, ketik di kotak 'Cari ikan / mutasi' milik game (nama ikan atau nama mutasi), lalu tekan tombol ★ FAV ALL / ☆ UNFAV ALL yang muncul di atas bar filter tas. Yang diproses hanya ikan yang tampil & cocok. Kolom Cari di sini dipakai kalau diisi (mengalahkan kotak pencarian game). Tas dibuka otomatis ke tab Ikan, lalu tombol bintang tiap kartu ditekan sambil menggulir ke bawah. Tekan lagi untuk berhenti. Saring Tampilan & Favorit di Atas hanya mengubah tampilan di layarmu. Filter rarity/sort bawaan game tetap bisa dipakai bersamaan.", 211, T.muted, 72)
 
     sectionTitle(page, "TOOLS", 45)
-    noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 48, T.muted, 44)
+    noteLabel(page, "Auto Grill/Cook mengikuti countdown yang berdetak di game, lalu menunggu 5 detik setelah selesai. Waktu cadangan dipakai hanya jika countdown tidak terdeteksi. Test (1x) menjalankan satu siklus saja.", 48, T.muted, 58)
 
     local cratePage = pages.crate
     sectionTitle(cratePage, "AUTO OPEN CRATE", 0)
