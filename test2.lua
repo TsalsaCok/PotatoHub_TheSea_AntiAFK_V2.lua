@@ -2725,59 +2725,67 @@ addFeature({
             return ok, ok and ("semua terjual " .. before) or "JUAL SEMUA tidak terkonfirmasi"
         end
 
-        -- Makanan Saja
-        local soldNames, failed = {}, {}
-        local tried, retries = {}, {}
-        for _ = 1, 40 do
-            if token and token ~= autoToken then break end
-            body = sellGui()
-            if not body then break end
-            local target = nil
-            for _, row in ipairs(sellRows(body)) do
-                if not isMeat(row.name) and not tried[row.name] then target = row break end
-            end
-            if not target then break end
-            tried[target.name] = true
-            setAutoStatus("Jual: " .. target.name)
-            clickButton(target.btn)
-            local detailOk = waitUntil(function()
-                local b = sellGui()
-                local lbl = b and findPath(b, "Detail", "ItemName")
-                return lbl ~= nil and baseItemName(lbl.Text) == target.name
-            end, 1.5, token)
-            local maxBtn = findPath(body, "Detail", "QtyRow", "Max", "Face")
-            local sellBtn = findPath(body, "Detail", "SellHolder", "Face")
-            if detailOk and maxBtn and sellBtn then
-                clickButton(maxBtn)
-                autoWait(0.3, token)
-                pressSell(sellBtn, token)
-                -- sukses = baris item hilang dari daftar
-                local gone = waitUntil(function()
-                    local b = sellGui()
-                    if not b then return true end
-                    for _, row in ipairs(sellRows(b)) do
-                        if row.name == target.name then return false end
-                    end
-                    return true
-                end, 4, token)
-                if not gone and isWaiting(sellBtn) then
-                    -- ditolak karena terlalu cepat: tunggu cooldown lalu ulangi item ini (maks 3x)
-                    waitUntil(function() return not isWaiting(sellBtn) end, 8, token)
-                    retries[target.name] = (retries[target.name] or 0) + 1
-                    if retries[target.name] <= 3 then tried[target.name] = nil else table.insert(failed, target.name) end
-                    setAutoStatus("Jual: " .. target.name .. " · menunggu cooldown, ulangi")
-                elseif gone then table.insert(soldNames, target.name)
-                else table.insert(failed, target.name) end
-            else
-                table.insert(failed, target.name)
-            end
-            if not autoWait(0.8, token) then break end
+        -- Makanan Saja: gunakan tombol massal "JUAL MASAKAN" di kiri popup.
+        -- Tombol berwarna oranye/kuning = ada masakan; abu-abu = tidak ada.
+        local function warmColor(c)
+            if typeof(c) ~= "Color3" then return false end
+            local h, sat, val = Color3.toHSV(c)
+            return sat >= 0.28 and val >= 0.28 and (h <= 0.18 or h >= 0.92)
         end
+
+        local function sellFoodButton(root)
+            if not root then return nil end
+            for _, obj in ipairs(root:GetDescendants()) do
+                if obj:IsA("GuiButton") and obj.Visible and obj.Active then
+                    local label = string.upper(faceText(obj))
+                    if string.find(label, "JUAL MASAKAN", 1, true) then
+                        local colored = warmColor(obj.BackgroundColor3)
+                        if not colored then
+                            for _, child in ipairs(obj:GetDescendants()) do
+                                if child:IsA("GuiObject") then
+                                    local okBg, bg = pcall(function() return child.BackgroundColor3 end)
+                                    local okImg, img = pcall(function() return child.ImageColor3 end)
+                                    if (okBg and warmColor(bg)) or (okImg and warmColor(img)) then
+                                        colored = true
+                                        break
+                                    end
+                                end
+                            end
+                        end
+                        if colored then return obj end
+                        -- Tetap kembalikan tombol yang cocok; status kosong akan dicek
+                        -- lewat warna sebelum klik agar tombol abu-abu tidak disentuh.
+                        return nil
+                    end
+                end
+            end
+            return nil
+        end
+
+        body = sellGui()
+        local bulkBtn = sellFoodButton(body)
+        if not bulkBtn then
+            closeSellGui(token)
+            return true, "tidak ada masakan yang bisa dijual (tombol JUAL MASAKAN abu-abu/tidak aktif)"
+        end
+
+        local before = faceText(bulkBtn)
+        setAutoStatus("Jual: menekan tombol JUAL MASAKAN " .. before)
+        local clicked = pressSell(bulkBtn, token)
+        if not clicked then
+            closeSellGui(token)
+            return false, "tombol JUAL MASAKAN gagal ditekan"
+        end
+
+        local sold = waitUntil(function()
+            local b = sellGui()
+            if not b then return true end
+            local current = sellFoodButton(b)
+            return current == nil
+        end, 5, token)
         closeSellGui(token)
-        if #soldNames == 0 and #failed == 0 then return true, "tidak ada makanan (daging dibiarkan)" end
-        local info = #soldNames .. " jenis makanan terjual"
-        if #failed > 0 then info = info .. ", gagal: " .. table.concat(failed, ", ") end
-        return #soldNames > 0, info
+        if sold then return true, "tombol JUAL MASAKAN berhasil diproses" end
+        return false, "JUAL MASAKAN ditekan, tetapi status tombol belum berubah menjadi abu-abu"
     end
 
     bagRoutine = function(sell, token)
