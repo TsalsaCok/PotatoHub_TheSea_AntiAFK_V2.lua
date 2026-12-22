@@ -2856,22 +2856,25 @@ addFeature({
     end
 
     ---------------------------------------------------------------
-    -- STOK BAHAN DARI TAS (tab Bahan)
+    -- STOK BAHAN DARI TAS (tab Makanan)
     -- Bahan masakan tidak ada di Backpack maupun atribut player (dicek lewat
     -- dump): angkanya hanya muncul sebagai stack di tab Bahan pada tas, atau
     -- di teks tombol BELI sesaat setelah membeli. Pembacaan dibuat longgar:
     -- label yang isinya nama bahan dicarikan angka di kartu/baris yang sama.
     ---------------------------------------------------------------
+    -- Bahan masakan ternyata ada di tab MAKANAN (satu grid dengan Daging),
+    -- bukan tab terpisah. Jalur utama = FoodTabButton; sisanya cadangan.
     local function bahanTabButton(frame)
+        local direct = findPath(frame, "TabsFrame", "FoodTabButtonHolder", "FoodTabButton")
+        if direct then return direct end
         local tabs = frame and frame:FindFirstChild("TabsFrame")
         if not tabs then return nil end
         for _, d in ipairs(tabs:GetDescendants()) do
             if d:IsA("GuiButton") then
                 local n = string.lower(d.Name)
                 local t = string.lower(d:IsA("TextButton") and d.Text or "")
-                if string.find(n, "bahan", 1, true) or string.find(t, "bahan", 1, true)
-                    or string.find(n, "material", 1, true) or string.find(n, "ingredient", 1, true) then
-                    return d
+                for _, k in ipairs({"makanan", "food", "bahan", "material", "ingredient"}) do
+                    if string.find(n, k, 1, true) or string.find(t, k, 1, true) then return d end
                 end
             end
         end
@@ -2944,12 +2947,20 @@ addFeature({
         local tabBtn = bahanTabButton(frame)
         if not tabBtn then
             if openedHere then closeInventory(token) end
-            return false, "Tab Bahan tidak ketemu di tas"
+            return false, "Tab Makanan tidak ketemu di tas"
         end
         clickButton(tabBtn)
+        local content = frame and frame:FindFirstChild("Content")
+        local foodContent = content and content:FindFirstChild("FoodContent")
+        waitUntil(function() return foodContent ~= nil and guiVisible(foodContent) end, 2.5, token)
         if not autoWait(0.6, token) then return false, "Dihentikan" end
 
         local found = readBahanFromBag()
+        if next(found) == nil then
+            -- kartu kadang baru terisi sesaat setelah tab dibuka
+            autoWait(0.8, token)
+            found = readBahanFromBag()
+        end
         local n = 0
         for name, qty in pairs(found) do
             X.bahanStock[name] = qty
@@ -2973,7 +2984,7 @@ addFeature({
         end
         if openedHere then closeInventory(token) end
         if X.refreshBuyCards then pcall(X.refreshBuyCards) end
-        if n == 0 then return false, "Tab Bahan terbuka tapi stok tidak terbaca" end
+        if n == 0 then return false, "Tab Makanan terbuka tapi stok tidak terbaca" end
         return true, n .. " bahan terbaca"
     end
     X.refreshBahanStock = refreshBahanStock
