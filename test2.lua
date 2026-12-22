@@ -2558,6 +2558,8 @@ addFeature({
     do
     local sellFoodPopup
     local INV_UI = "CustomInventoryGui"
+    X.bahanStock = X.bahanStock or {}     -- [nama bahan] = stok terakhir yang terbaca
+    X.bahanStockAt = X.bahanStockAt or {} -- [nama bahan] = os.time() saat angka itu dibaca
     local bagOpenedByUs = false
 
     local function invParts()
@@ -2852,6 +2854,129 @@ addFeature({
         end
         return true, "ikan ter-refresh"
     end
+
+    ---------------------------------------------------------------
+    -- STOK BAHAN DARI TAS (tab Bahan)
+    -- Bahan masakan tidak ada di Backpack maupun atribut player (dicek lewat
+    -- dump): angkanya hanya muncul sebagai stack di tab Bahan pada tas, atau
+    -- di teks tombol BELI sesaat setelah membeli. Pembacaan dibuat longgar:
+    -- label yang isinya nama bahan dicarikan angka di kartu/baris yang sama.
+    ---------------------------------------------------------------
+    local function bahanTabButton(frame)
+        local tabs = frame and frame:FindFirstChild("TabsFrame")
+        if not tabs then return nil end
+        for _, d in ipairs(tabs:GetDescendants()) do
+            if d:IsA("GuiButton") then
+                local n = string.lower(d.Name)
+                local t = string.lower(d:IsA("TextButton") and d.Text or "")
+                if string.find(n, "bahan", 1, true) or string.find(t, "bahan", 1, true)
+                    or string.find(n, "material", 1, true) or string.find(n, "ingredient", 1, true) then
+                    return d
+                end
+            end
+        end
+        return nil
+    end
+
+    -- angka stack dari sebuah kartu bahan: "x734", "734", "Stok: 734"
+    local function stackNumber(card, selfLabel)
+        local best = nil
+        for _, d in ipairs(card:GetDescendants()) do
+            if d ~= selfLabel and d:IsA("TextLabel") and guiVisible(d) then
+                local t = (string.gsub(d.Text or "", "<[^>]->", ""))
+                local n = tonumber(string.match(t, "[xX]%s*(%d+)"))
+                    or tonumber(string.match(t, "^%s*(%d+)%s*$"))
+                    or tonumber(string.match(t, "[Ss]tok%D*(%d+)"))
+                if n then best = best or n end
+            end
+        end
+        return best
+    end
+
+    -- baca stok semua bahan dari tas yang SEDANG terbuka. Mengembalikan tabel
+    -- [nama] = jumlah. Kosong kalau tab Bahan tidak terbuka / tidak ketemu.
+    local function readBahanFromBag()
+        local out = {}
+        local _, frame = invParts()
+        if not frame then return out end
+        local names = autoCfg.buyCatalog or {}
+        if #names == 0 then return out end
+        local keys = {}
+        for _, n in ipairs(names) do
+            keys[(string.lower(n):gsub("[^%w]", ""))] = n
+        end
+        for _, d in ipairs(frame:GetDescendants()) do
+            if d:IsA("TextLabel") and guiVisible(d) then
+                local t = (string.gsub(d.Text or "", "<[^>]->", ""))
+                -- buang angka/penanda stack supaya "Susu x12" tetap cocok dengan "Susu"
+                local bare = (string.lower(t):gsub("[xX]%s*%d+", ""):gsub("[^%w]", ""))
+                local name = keys[bare]
+                if name and out[name] == nil then
+                    local inline = tonumber(string.match(t, "[xX]%s*(%d+)"))
+                    local card = d.Parent
+                    local n = inline or (card and stackNumber(card, d))
+                        or (card and card.Parent and stackNumber(card.Parent, d))
+                    if n then out[name] = n end
+                end
+            end
+        end
+        return out
+    end
+    X.readBahanStock = readBahanFromBag
+
+    -- buka tas -> tab Bahan -> baca stok -> kembalikan tampilan & tutup tas
+    local function refreshBahanStock(token)
+        local sg = playerGui:FindFirstChild(INV_UI)
+        if not sg then return false, "Tas tidak ditemukan" end
+        if (#(autoCfg.buyCatalog or {})) == 0 then
+            return false, "Katalog bahan kosong, tekan Scan Toko dulu"
+        end
+        local openedHere = false
+        if not invOpen() then
+            clickButton(findPath(sg, "HotbarFrame", "BagButton"))
+            if not waitUntil(invOpen, 3, token) then return false, "Tas tidak terbuka" end
+            openedHere = true
+            bagOpenedByUs = true
+        end
+        if not autoWait(0.4, token) then return false, "Dihentikan" end
+
+        local _, frame = invParts()
+        local tabBtn = bahanTabButton(frame)
+        if not tabBtn then
+            if openedHere then closeInventory(token) end
+            return false, "Tab Bahan tidak ketemu di tas"
+        end
+        clickButton(tabBtn)
+        if not autoWait(0.6, token) then return false, "Dihentikan" end
+
+        local found = readBahanFromBag()
+        local n = 0
+        for name, qty in pairs(found) do
+            X.bahanStock[name] = qty
+            X.bahanStockAt[name] = os.time()
+            n += 1
+        end
+        -- bahan yang ada di katalog tapi tidak muncul di tas = stoknya habis
+        if n > 0 then
+            for _, name in ipairs(autoCfg.buyCatalog or {}) do
+                if found[name] == nil then
+                    X.bahanStock[name] = 0
+                    X.bahanStockAt[name] = os.time()
+                end
+            end
+        end
+
+        local fishTab = findPath(frame, "TabsFrame", "FishTabButtonHolder", "FishTabButton")
+        if fishTab then
+            clickButton(fishTab)
+            autoWait(0.3, token)
+        end
+        if openedHere then closeInventory(token) end
+        if X.refreshBuyCards then pcall(X.refreshBuyCards) end
+        if n == 0 then return false, "Tab Bahan terbuka tapi stok tidak terbaca" end
+        return true, n .. " bahan terbaca"
+    end
+    X.refreshBahanStock = refreshBahanStock
     end -- blok tas
 
     local grillCycle, cookCycle, fillStockCycle
@@ -3310,7 +3435,11 @@ addFeature({
 
             bought += qty
             local s = tonumber(string.match(buyBtn.Text, "[xX](%d+)"))
-            if s then stock = s end
+            if s then
+                stock = s
+                X.bahanStock[name] = s
+                X.bahanStockAt[name] = os.time()
+            end
             toast(string.format("Beli %s x%d (-%s)%s", name, qty, fmtCoins(price),
                 stock and (" · stok " .. stock) or ""), T.ok)
             -- tunggu tombol kembali "BELI" sebelum beli lagi
@@ -3323,7 +3452,6 @@ addFeature({
     -- MODE BORONG: semua bahan di toko diset qty 100 lalu tombol BELI ditekan N kali.
     -- Klik lewat koneksi -> semua bahan diproses bersamaan; klik virtual -> satu per satu
     -- (mouse virtual hanya satu, jadi tidak bisa paralel).
-    X.bahanStock = X.bahanStock or {}   -- [nama bahan] = stok terakhir yang terbaca
     autoCfg.buySelected = autoCfg.buySelected or {}
     autoCfg.buyCatalog = autoCfg.buyCatalog or {}
 
@@ -3338,7 +3466,10 @@ addFeature({
                     seen[name] = true
                     table.insert(names, name)
                     local stock = tonumber(string.match(d.Text, "[xX](%d+)"))
-                    if stock then X.bahanStock[name] = stock end
+                    if stock then
+                        X.bahanStock[name] = stock
+                        X.bahanStockAt[name] = os.time()
+                    end
                 end
             end
         end
@@ -3377,6 +3508,7 @@ addFeature({
             if okS and type(bag) == "table" then
                 for name, n in pairs(bag) do
                     X.bahanStock[name] = n
+                    X.bahanStockAt[name] = os.time()
                     bagStock[name] = n
                 end
             end
@@ -3642,6 +3774,11 @@ addFeature({
         if shortMsg then
             toast(shortMsg, T.warn)
             local needs = parseNeeds(shortMsg)
+            -- dipakai card katalog: tandai bahan yang bikin sesi masak gagal
+            X.bahanNeeds = {}
+            for _, n in ipairs(needs) do X.bahanNeeds[n.name] = n.qty end
+            X.bahanNeedsAt = os.time()
+            if X.refreshBuyCards then pcall(X.refreshBuyCards) end
             local meat, shop = {}, {}
             for _, n in ipairs(needs) do
                 if string.find(string.lower(n.name), "daging", 1, true) then
@@ -4059,6 +4196,21 @@ addFeature({
             toast(autoCfg.autoBuy and "Auto Beli Bahan: ON (memakai Coins)" or "Auto Beli Bahan: OFF",
                 autoCfg.autoBuy and T.warn or T.muted)
             scheduleSave()
+        end
+    })
+
+    addFeature({
+        id = "bahanStockNow", name = "Cek Stok Bahan (buka tas)", page = "auto", kind = "action", rowOrder = 34,
+        key = nil,
+        run = function()
+            if autoRunning then toast("Matikan Auto Grill/Cook dulu", T.warn) return end
+            task.spawn(function()
+                autoToken += 1
+                local token = autoToken
+                local okRun, ok, msg = pcall(X.refreshBahanStock, token)
+                if not okRun then ok, msg = false, tostring(ok) end
+                toast("Stok bahan: " .. tostring(msg), ok and T.ok or T.warn)
+            end)
         end
     })
 
@@ -8868,6 +9020,7 @@ end
         end)
 
     sectionTitle(page, "BELI BAHAN", 30)
+    noteLabel(page, "Card bahan menampilkan stok: abu = belum terbaca, merah = habis, kuning = di bawah Stok Maks, hijau = sudah penuh. Urutan stok paling sedikit di atas. Tekan Cek Stok (atau tombol Cek Stok Bahan) untuk membaca stok dari tab Bahan di tas; Scan Toko mengisi daftar nama bahannya. Bahan yang bikin sesi masak gagal ditandai 'kurang N'.", 30, T.muted, 58)
     noteLabel(page, "Saat muncul 'Bahan kurang': bahan yang kurang tetap dibeli; pada Borong Terpilih bahan terpilih ikut diborong. Mode Borong Semua membeli semua bahan, Borong Terpilih hanya bahan terpilih, dan Yang Kurang hanya bahan yang dibutuhkan. Scan Toko mengisi katalog card serta stok terakhir.", 31, T.muted, 58)
     buildInputRow("Coins Minimum (sisa)", 34, "0",
         function() return autoCfg.buyMinCoins end,
@@ -8920,37 +9073,94 @@ end
     local buyControls = make("Frame", page, {Size = UDim2.new(1, -6, 0, 30), LayoutOrder = 40, BackgroundTransparency = 1})
     make("UIListLayout", buyControls, {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder})
     local buyGrid = make("Frame", page, {Size = UDim2.new(1, -6, 0, 10), LayoutOrder = 41, BackgroundTransparency = 1})
-    local buyGridLayout = make("UIGridLayout", buyGrid, {CellSize = UDim2.new(0.5, -4, 0, 58), CellPadding = UDim2.fromOffset(8, 7), SortOrder = Enum.SortOrder.LayoutOrder})
+    local buyGridLayout = make("UIGridLayout", buyGrid, {CellSize = UDim2.new(0.5, -4, 0, 62), CellPadding = UDim2.fromOffset(8, 7), SortOrder = Enum.SortOrder.LayoutOrder})
     local function buyControl(text, callback)
-        local b = make("TextButton", buyControls, {Size = UDim2.new(1/3, -4, 1, 0), BackgroundColor3 = T.panel2, Text = text, TextColor3 = T.accent, Font = Enum.Font.GothamBold, TextSize = 10})
+        local b = make("TextButton", buyControls, {Size = UDim2.new(0.25, -5, 1, 0), BackgroundColor3 = T.panel2, Text = text, TextColor3 = T.accent, Font = Enum.Font.GothamBold, TextSize = 10})
         corner(b, 7); stroke(b, T.line, 1, 0); b.MouseButton1Click:Connect(callback); return b
     end
+    local function stockAge(name)
+        local at = X.bahanStockAt and X.bahanStockAt[name]
+        if not at then return nil end
+        local d = os.time() - at
+        if d < 60 then return "baru saja" end
+        if d < 3600 then return math.floor(d / 60) .. " mnt lalu" end
+        if d < 86400 then return math.floor(d / 3600) .. " jam lalu" end
+        return math.floor(d / 86400) .. " hr lalu"
+    end
+
     local function refreshBuyCards()
         for _, child in ipairs(buyGrid:GetChildren()) do if child:IsA("GuiObject") and child ~= buyGridLayout then child:Destroy() end end
         local names = {}
         for _, name in ipairs(autoCfg.buyCatalog or {}) do table.insert(names, name) end
-        table.sort(names)
-        local selectedCount = 0
-        for _, name in ipairs(names) do if autoCfg.buySelected[name] then selectedCount += 1 end end
-        buySummary.Text = string.format("Dipilih: %d / %d bahan", selectedCount, #names)
+        -- stok paling sedikit di atas; yang belum pernah terbaca paling atas
+        local stockOf = function(n) return X.bahanStock and X.bahanStock[n] or nil end
+        table.sort(names, function(a, b)
+            local sa, sb = stockOf(a), stockOf(b)
+            if sa == nil and sb ~= nil then return true end
+            if sb == nil and sa ~= nil then return false end
+            if sa ~= nil and sb ~= nil and sa ~= sb then return sa < sb end
+            return a < b
+        end)
+        local cap = autoCfg.buyMaxStock or 0
+        local selectedCount, emptyCount, lowCount, unknownCount = 0, 0, 0, 0
+        for _, name in ipairs(names) do
+            if autoCfg.buySelected[name] then selectedCount += 1 end
+            local st = stockOf(name)
+            if st == nil then unknownCount += 1
+            elseif st <= 0 then emptyCount += 1
+            elseif cap > 0 and st < cap then lowCount += 1 end
+        end
+        local sumParts = {string.format("Dipilih %d / %d bahan", selectedCount, #names)}
+        if emptyCount > 0 then table.insert(sumParts, emptyCount .. " kosong") end
+        if cap > 0 and lowCount > 0 then table.insert(sumParts, lowCount .. " di bawah " .. cap) end
+        if unknownCount > 0 then table.insert(sumParts, unknownCount .. " belum terbaca") end
+        buySummary.Text = table.concat(sumParts, " · ")
+
         for i, name in ipairs(names) do
             local chosen = autoCfg.buySelected[name] == true
-            local stock = X.bahanStock and X.bahanStock[name]
+            local stock = stockOf(name)
+            local need = X.bahanNeeds and X.bahanNeeds[name]
+            -- warna menurut stok: abu = belum terbaca, merah = habis,
+            -- kuning = di bawah Stok Maks, hijau = sudah penuh
+            local tone = T.muted
+            if stock ~= nil then
+                if stock <= 0 then tone = T.danger
+                elseif cap > 0 and stock < cap then tone = T.warn
+                else tone = T.ok end
+            end
             local card = make("TextButton", buyGrid, {LayoutOrder = i, BackgroundColor3 = chosen and T.selected or T.panel, Text = "", AutoButtonColor = true})
             corner(card, 8); stroke(card, chosen and T.accent or T.line, chosen and 1.5 or 1, 0)
-            make("TextLabel", card, {Size = UDim2.new(1, -12, 0, 22), Position = UDim2.fromOffset(8, 5), BackgroundTransparency = 1, Text = (chosen and "✓ " or "") .. name, TextColor3 = T.text, TextSize = 11, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd})
-            make("TextLabel", card, {Size = UDim2.new(1, -12, 0, 18), Position = UDim2.fromOffset(8, 29), BackgroundTransparency = 1, Text = (chosen and "dipilih" or "tidak dipilih") .. (stock and (" · stok " .. tostring(stock)) or ""), TextColor3 = chosen and T.accent or T.muted, TextSize = 10, Font = Enum.Font.Code, TextXAlignment = Enum.TextXAlignment.Left})
+            make("TextLabel", card, {Size = UDim2.new(1, -12, 0, 20), Position = UDim2.fromOffset(8, 4), BackgroundTransparency = 1, Text = (chosen and "✓ " or "") .. name, TextColor3 = T.text, TextSize = 11, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd})
+            -- baris stok: angka besar + umur data
+            local stockText = stock and ("Stok " .. tostring(stock)) or "Stok belum terbaca"
+            if stock and cap > 0 then stockText = stockText .. " / " .. cap end
+            local age = stockAge(name)
+            if age then stockText = stockText .. " · " .. age end
+            make("TextLabel", card, {Size = UDim2.new(1, -12, 0, 16), Position = UDim2.fromOffset(8, 23), BackgroundTransparency = 1, Text = stockText, TextColor3 = tone, TextSize = 11, Font = Enum.Font.Code, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd})
+            -- baris bawah: status pilih + kekurangan dari sesi masak terakhir
+            local bottom = chosen and "dipilih" or "tidak dipilih"
+            if need then bottom = bottom .. " · kurang " .. tostring(need) end
+            make("TextLabel", card, {Size = UDim2.new(1, -12, 0, 14), Position = UDim2.fromOffset(8, 40), BackgroundTransparency = 1, Text = bottom, TextColor3 = need and T.danger or (chosen and T.accent or T.muted), TextSize = 10, Font = Enum.Font.Code, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd})
             card.MouseButton1Click:Connect(function()
                 autoCfg.buySelected[name] = not autoCfg.buySelected[name] or nil
                 scheduleSave(); refreshBuyCards()
             end)
         end
-        buyGrid.Size = UDim2.new(1, -6, 0, math.max(10, math.ceil(#names / 2) * 65))
+        buyGrid.Size = UDim2.new(1, -6, 0, math.max(10, math.ceil(#names / 2) * 69))
     end
+
     buyControl("Scan Toko", function()
         local count = X.scanShop and X.scanShop()
         if count and count > 0 then toast("Scan Toko: " .. count .. " bahan", T.ok) else toast("Buka TokoBahanGui lalu scan ulang", T.warn) end
         refreshBuyCards(); scheduleSave()
+    end)
+    buyControl("Cek Stok", function()
+        if X.refreshBahanStock then
+            task.spawn(function()
+                local ok, msg = pcall(X.refreshBahanStock)
+                toast("Stok bahan: " .. tostring(msg), (ok and msg) and T.ok or T.warn)
+            end)
+        end
     end)
     buyControl("Pilih Semua", function()
         for _, name in ipairs(autoCfg.buyCatalog or {}) do autoCfg.buySelected[name] = true end
