@@ -2820,6 +2820,10 @@ addFeature({
         waitUntil(function() return foodContent ~= nil and guiVisible(foodContent) end, 2, token)
         if not autoWait(0.6, token) then return false, "Dihentikan" end
 
+        -- tab Makanan memang sudah terbuka di sini, jadi stok bahan ikut dicatat
+        -- tanpa buka/tutup menu tambahan.
+        if X.captureBahanStock then pcall(X.captureBahanStock) end
+
         local sold = false
         local sellInfo = ""
         if sell then
@@ -2927,7 +2931,30 @@ addFeature({
     end
     X.readBahanStock = readBahanFromBag
 
-    -- buka tas -> tab Bahan -> baca stok -> kembalikan tampilan & tutup tas
+    -- catat hasil pembacaan ke X.bahanStock. Mengembalikan jumlah bahan terbaca.
+    local function captureBahanStock()
+        local found = readBahanFromBag()
+        local n = 0
+        for name, qty in pairs(found) do
+            X.bahanStock[name] = qty
+            X.bahanStockAt[name] = os.time()
+            n += 1
+        end
+        if n > 0 then
+            -- bahan di katalog yang tidak muncul di tas = stoknya habis
+            for _, name in ipairs(autoCfg.buyCatalog or {}) do
+                if found[name] == nil then
+                    X.bahanStock[name] = 0
+                    X.bahanStockAt[name] = os.time()
+                end
+            end
+            if X.refreshBuyCards then pcall(X.refreshBuyCards) end
+        end
+        return n
+    end
+    X.captureBahanStock = captureBahanStock
+
+    -- buka tas -> tab Makanan -> baca stok -> kembalikan tampilan & tutup tas
     local function refreshBahanStock(token)
         local sg = playerGui:FindFirstChild(INV_UI)
         if not sg then return false, "Tas tidak ditemukan" end
@@ -2955,26 +2982,11 @@ addFeature({
         waitUntil(function() return foodContent ~= nil and guiVisible(foodContent) end, 2.5, token)
         if not autoWait(0.6, token) then return false, "Dihentikan" end
 
-        local found = readBahanFromBag()
-        if next(found) == nil then
+        local n = captureBahanStock()
+        if n == 0 then
             -- kartu kadang baru terisi sesaat setelah tab dibuka
             autoWait(0.8, token)
-            found = readBahanFromBag()
-        end
-        local n = 0
-        for name, qty in pairs(found) do
-            X.bahanStock[name] = qty
-            X.bahanStockAt[name] = os.time()
-            n += 1
-        end
-        -- bahan yang ada di katalog tapi tidak muncul di tas = stoknya habis
-        if n > 0 then
-            for _, name in ipairs(autoCfg.buyCatalog or {}) do
-                if found[name] == nil then
-                    X.bahanStock[name] = 0
-                    X.bahanStockAt[name] = os.time()
-                end
-            end
+            n = captureBahanStock()
         end
 
         local fishTab = findPath(frame, "TabsFrame", "FishTabButtonHolder", "FishTabButton")
@@ -2983,7 +2995,6 @@ addFeature({
             autoWait(0.3, token)
         end
         if openedHere then closeInventory(token) end
-        if X.refreshBuyCards then pcall(X.refreshBuyCards) end
         if n == 0 then return false, "Tab Makanan terbuka tapi stok tidak terbaca" end
         return true, n .. " bahan terbaca"
     end
