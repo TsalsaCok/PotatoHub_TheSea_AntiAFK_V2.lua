@@ -121,7 +121,15 @@ local replaySpeed = 1
 
 -- auto grill / auto cook
 local RARITY_TABS = {"Common", "Uncommon", "Rare", "Epic", "Legendary", "Unknown", "Forgotten"}
+-- Preset kategori: satu pilihan mengatur kategori Grill + Cook sekaligus,
+-- beserta jeda grill dan durasi sesi masak (cook = setengah jeda grill).
+local PRESET_NAMES = {"Manual", "Unknown", "Forgotten"}
+local RARITY_PRESETS = {
+    Unknown   = {tab = "Unknown",   grill = 810},   -- 13m30s, cook 6m45s
+    Forgotten = {tab = "Forgotten", grill = 1010}   -- 16m50s, cook 8m25s
+}
 local autoCfg = {
+    preset = "Manual",    -- "Manual" | "Unknown" | "Forgotten"
     grillTab = "Unknown",
     grillInterval = 30,   -- detik antar siklus grill
     cookTab = "Common",
@@ -134,6 +142,8 @@ local autoCfg = {
     bagRefresh = true,    -- buka tas + bolak-balik tab sebelum grill supaya daftar ikan ter-refresh
     bagSell = false,      -- jual makanan (-> Diamond) lewat tas sebelum tiap siklus Cook
     sellMode = "Makanan Saja", -- "Makanan Saja" (daging tidak dijual, dipakai masak) | "Semua + Daging"
+    autoRestock = false,  -- isi stok bahan otomatis sampai Stok Maks (siklus sendiri)
+    restockGap = 120,     -- detik; jarak minimal antar siklus isi stok
     autoBuy = false,      -- beli bahan toko (Bahan Roti, Bumbu Dapur, ...) saat bahan kurang
     buyMinCoins = 0,      -- jangan beli kalau Coins sesudah beli di bawah angka ini
     buyMode = "Borong Semua", -- "Borong Semua" | "Borong Terpilih" | "Yang Kurang"
@@ -146,6 +156,7 @@ local autoCfg = {
 local autoSpots = {grill = nil, cook = nil, fish = nil, toko = nil, event = nil, eventBack = nil} -- CFrame, disimpan per map
 local autoRunning = false
 local autoGrillOn, autoCookOn = false, false
+local autoRestockOn = false
 local autoMoved = false   -- true kalau siklus memindahkan karakter
 local autoToken = 0
 local autoStatusLbl
@@ -3801,6 +3812,7 @@ addFeature({
             for _, n in ipairs(needs) do X.bahanNeeds[n.name] = n.qty end
             X.bahanNeedsAt = os.time()
             if X.refreshBuyCards then pcall(X.refreshBuyCards) end
+            if X.restockSoon then pcall(X.restockSoon) end
             local meat, shop = {}, {}
             for _, n in ipairs(needs) do
                 if string.find(string.lower(n.name), "daging", 1, true) then
@@ -3847,6 +3859,24 @@ addFeature({
         return buyIngredients({}, token, target)
     end
 
+    -- true kalau ada bahan terpilih yang stoknya (menurut data terakhir) masih
+    -- di bawah Stok Maks, atau belum pernah terbaca. Dipakai untuk membatalkan
+    -- siklus isi stok sebelum karakter bergerak sedikit pun.
+    X.restockNeeded = function()
+        local target = autoCfg.buyMaxStock > 0 and autoCfg.buyMaxStock or 5000
+        local names = autoCfg.buyCatalog or {}
+        if #names == 0 then return true end   -- katalog kosong: biar siklusnya yang scan
+        local anySel = false
+        for _, chosen in pairs(autoCfg.buySelected) do if chosen then anySel = true break end end
+        for _, name in ipairs(names) do
+            if (not anySel) or autoCfg.buySelected[name] == true then
+                local st = X.bahanStock[name]
+                if st == nil or st < target then return true end
+            end
+        end
+        return false
+    end
+
     end -- blok siklus
 
     ---------------------------------------------------------------
@@ -3854,7 +3884,11 @@ addFeature({
     -- Tiap siklus: pindah ke spot -> kerjakan -> kembali ke posisi awal
     -- (Spot Mancing, atau posisi karakter saat siklus dimulai).
     ---------------------------------------------------------------
-    local autoNext = {grill = 0, cook = 0}   -- os.clock() jadwal siklus berikutnya
+    local autoNext = {grill = 0, cook = 0, fillStock = 0}
+    -- dipanggil saat sesi masak melaporkan "Bahan kurang"
+    X.restockSoon = function()
+        if autoRestockOn then autoNext.fillStock = 0 end
+    end   -- os.clock() jadwal siklus berikutnya
     local KIND_LABEL = {grill = "Grill", cook = "Cook", bag = "Tas", bagSell = "Jual", fillStock = "Isi Stok"}
 
     local function fmtClock(sec)
@@ -3908,7 +3942,10 @@ addFeature({
         local rodAutoBefore = X.autoRodState ~= nil and X.autoRodState() == true
         -- selama grill/cook karakter tidak memegang apa-apa: Auto rod game dimatikan
         -- dulu, lalu rod dilepas. Keduanya dikembalikan sesudah balik ke spot.
-        if autoCfg.rodBack and heldRod then
+        -- siklus isi stok tidak melepas rod: kalau menu toko bisa dibuka di
+        -- tempat, mancing tetap jalan. Teleport pun rod tetap terpegang.
+        local keepRod = (kind == "fillStock")
+        if autoCfg.rodBack and heldRod and not keepRod then
             if rodAutoBefore and X.setAutoRodOff then pcall(X.setAutoRodOff) end
             local humStart = getHumanoid()
             if humStart then pcall(function() humStart:UnequipTools() end) end
@@ -3933,7 +3970,7 @@ addFeature({
         if X.closeShop then X.closeShop() end
         cleanupBag()
         returnToOrigin(origin)
-        if autoCfg.rodBack then
+        if autoCfg.rodBack and not keepRod then
             local okR, rodMsg = pcall(restoreRod, heldRod, rodAutoBefore, token)
             if okR and rodMsg then msg = tostring(msg) .. " · " .. rodMsg end
         end
@@ -3945,7 +3982,7 @@ addFeature({
     stopAuto = function(message)
         if not autoRunning then return end
         autoRunning = false
-        autoGrillOn, autoCookOn = false, false
+        autoGrillOn, autoCookOn, autoRestockOn = false, false, false
         autoToken += 1
         setAutoStatus(message or "Auto dihentikan")
         task.spawn(function()
@@ -3977,19 +4014,24 @@ addFeature({
         updateAllRows()
 
         task.spawn(function()
-            local fails = {grill = 0, cook = 0}
+            local fails = {grill = 0, cook = 0, fillStock = 0}
 
-            while token == autoToken and (autoGrillOn or autoCookOn) and gui.Parent do
+            while token == autoToken and (autoGrillOn or autoCookOn or autoRestockOn) and gui.Parent do
                 local now = os.clock()
 
                 -- pilih siklus yang paling dulu jatuh tempo
                 local due, dueAt = nil, math.huge
-                for _, kind in ipairs({"grill", "cook"}) do
+                for _, kind in ipairs({"grill", "cook", "fillStock"}) do
                     -- catatan: jangan pakai "(kind == 'grill') and autoGrillOn or autoCookOn";
                     -- kalau autoGrillOn = false, ekspresi itu jatuh ke autoCookOn sehingga
                     -- Grill tetap jalan walau sudah OFF selama Cook masih ON.
                     local on
-                    if kind == "grill" then on = autoGrillOn else on = autoCookOn end
+                    if kind == "grill" then on = autoGrillOn
+                    elseif kind == "cook" then on = autoCookOn
+                    else on = autoRestockOn end
+                    -- isi stok prioritas paling rendah: hanya diambil kalau tidak
+                    -- ada Grill/Cook yang juga jatuh tempo.
+                    if kind == "fillStock" and due ~= nil then on = false end
                     if on and autoNext[kind] <= now and autoNext[kind] < dueAt then
                         due, dueAt = kind, autoNext[kind]
                     end
@@ -3999,10 +4041,18 @@ addFeature({
                     local parts = {}
                     if autoGrillOn then table.insert(parts, "Grill " .. fmtClock(autoNext.grill - now)) end
                     if autoCookOn then table.insert(parts, "Cook " .. fmtClock(autoNext.cook - now)) end
+                    if autoRestockOn then table.insert(parts, "Stok " .. fmtClock(autoNext.fillStock - now)) end
                     setAutoStatus("Menunggu · " .. table.concat(parts, " · "))
                     autoWait(0.5, token)
                 else
                     local label = KIND_LABEL[due]
+                    -- stok sudah penuh: batalkan tanpa memindahkan karakter
+                    if due == "fillStock" and not X.restockNeeded() then
+                        autoNext.fillStock = os.clock() + math.max(30, autoCfg.restockGap)
+                        setAutoStatus("Isi Stok: semua bahan sudah penuh, dilewati")
+                        autoWait(1, token)
+                        continue
+                    end
                     setAutoStatus(label .. ": menunggu karakter...")
                     waitUntil(function() return getAliveRoot() ~= nil end, 20, token)
                     if token ~= autoToken then break end
@@ -4013,13 +4063,23 @@ addFeature({
                     if ok then
                         fails[due] = 0
                         setAutoStatus(label .. ": " .. tostring(msg))
-                        autoNext[due] = os.clock() + ((due == "grill") and autoCfg.grillInterval or autoCfg.cookWait)
+                        if due == "grill" then
+                            autoNext.grill = os.clock() + autoCfg.grillInterval
+                        elseif due == "cook" then
+                            autoNext.cook = os.clock() + autoCfg.cookWait
+                            -- bahan baru saja terpakai: isi stok jadi giliran berikutnya
+                            if autoRestockOn then autoNext.fillStock = 0 end
+                        else
+                            autoNext.fillStock = os.clock() + math.max(30, autoCfg.restockGap)
+                        end
                     else
                         fails[due] += 1
                         setAutoStatus(string.format("%s: gagal (%d/3) %s", label, fails[due], tostring(msg)))
                         if fails[due] >= 3 then
                             toast(label .. " dimatikan: " .. tostring(msg), T.warn)
-                            if due == "grill" then autoGrillOn = false else autoCookOn = false end
+                            if due == "grill" then autoGrillOn = false
+                            elseif due == "cook" then autoCookOn = false
+                            else autoRestockOn = false end
                             fails[due] = 0
                             updateAllRows()
                         else
@@ -4041,18 +4101,22 @@ addFeature({
 
     local function setKindEnabled(kind, on)
         if on then
-            if autoRunning and not autoGrillOn and not autoCookOn then
+            if autoRunning and not autoGrillOn and not autoCookOn and not autoRestockOn then
                 toast("Tunggu uji coba 1x selesai dulu", T.warn)
                 return
             end
             if not canStartAuto() then return end
-            if kind == "grill" then autoGrillOn = true else autoCookOn = true end
+            if kind == "grill" then autoGrillOn = true
+            elseif kind == "cook" then autoCookOn = true
+            else autoRestockOn = true end
             autoNext[kind] = 0   -- jalankan segera
             startScheduler()
             toast("Metode klik: " .. resolveClickMode(), T.muted)
         else
-            if kind == "grill" then autoGrillOn = false else autoCookOn = false end
-            if not autoGrillOn and not autoCookOn then
+            if kind == "grill" then autoGrillOn = false
+            elseif kind == "cook" then autoCookOn = false
+            else autoRestockOn = false end
+            if not autoGrillOn and not autoCookOn and not autoRestockOn then
                 stopAuto(KIND_LABEL[kind] .. " dihentikan")
             end
         end
@@ -4107,6 +4171,17 @@ addFeature({
         key = nil,
         get = function() return autoCookOn end,
         run = function() setKindEnabled("cook", not autoCookOn) end
+    })
+
+    addFeature({
+        id = "autoRestock", name = "Auto Isi Stok Bahan (sampai Stok Maks)", page = "auto", kind = "toggle", rowOrder = 3,
+        key = nil,
+        get = function() return autoRestockOn end,
+        run = function()
+            setKindEnabled("fillStock", not autoRestockOn)
+            autoCfg.autoRestock = autoRestockOn
+            scheduleSave()
+        end
     })
 
     addFeature({
@@ -8094,6 +8169,9 @@ end)()
         local settings = {
             version = 1,
             auto = {
+                preset = autoCfg.preset,
+                autoRestock = autoCfg.autoRestock,
+                restockGap = autoCfg.restockGap,
                 grillTab = autoCfg.grillTab,
                 grillInterval = autoCfg.grillInterval,
                 cookTab = autoCfg.cookTab,
@@ -8322,6 +8400,12 @@ end)()
                 end
                 return false
             end
+            for _, nm in ipairs(PRESET_NAMES) do
+                if a.preset == nm then autoCfg.preset = nm end
+            end
+            if type(a.autoRestock) == "boolean" then autoCfg.autoRestock = a.autoRestock end
+            local rg = tonumber(a.restockGap)
+            if rg and rg == rg then autoCfg.restockGap = math.clamp(rg, 30, 3600) end
             if validTab(a.grillTab) then autoCfg.grillTab = a.grillTab end
             if validTab(a.cookTab) then autoCfg.cookTab = a.cookTab end
             if type(a.cookRecipe) == "string" then autoCfg.cookRecipe = string.sub(a.cookRecipe, 1, 40) end
@@ -8985,15 +9069,31 @@ end
         function(v) autoCfg.clickMode = v end)
 
     sectionTitle(page, "GRILL", 10)
+    noteLabel(page, "Preset mengatur kategori Grill + Cook sekaligus beserta jedanya: Unknown = 13m30s grill / 6m45s cook, Forgotten = 16m50s grill / 8m25s cook (cook selalu 2x lebih cepat). Mengubah kategori atau jeda di bawah sendiri akan menggeser preset ke Manual.", 10, T.muted, 44)
+    buildCycleRow("Preset Kategori", 10, PRESET_NAMES,
+        function() return autoCfg.preset end,
+        function(v)
+            autoCfg.preset = v
+            local pr = RARITY_PRESETS[v]
+            if pr then
+                autoCfg.grillTab = pr.tab
+                autoCfg.cookTab = pr.tab
+                autoCfg.grillInterval = pr.grill
+                autoCfg.cookWait = math.floor(pr.grill / 2)
+                updateAllRows()
+                toast("Preset " .. v .. ": grill " .. fmtDuration(pr.grill) .. " · cook " .. fmtDuration(math.floor(pr.grill / 2)), T.accent)
+            end
+        end)
     buildCycleRow("Kategori Grill", 11, RARITY_TABS,
         function() return autoCfg.grillTab end,
-        function(v) autoCfg.grillTab = v end)
+        function(v) autoCfg.grillTab = v autoCfg.preset = "Manual" end)
     buildInputRow("Jeda Grill", 12, "30s / 1m",
         function() return fmtDuration(autoCfg.grillInterval) end,
         function(text)
             local v = parseDuration(text)
             if v then
                 autoCfg.grillInterval = math.clamp(v, 5, 3600)
+                autoCfg.preset = "Manual"
             else
                 toast("Jeda tidak valid (contoh: 30s, 1m)", T.warn)
             end
@@ -9014,7 +9114,7 @@ end
     sectionTitle(page, "COOK", 20)
     buildCycleRow("Kategori Cook", 21, RARITY_TABS,
         function() return autoCfg.cookTab end,
-        function(v) autoCfg.cookTab = v end)
+        function(v) autoCfg.cookTab = v autoCfg.preset = "Manual" end)
     buildInputRow("Nama Resep", 22, "kosong = kartu pertama",
         function() return autoCfg.cookRecipe end,
         function(text)
@@ -9036,6 +9136,7 @@ end
             local v = parseDuration(text)
             if v then
                 autoCfg.cookWait = math.clamp(v, 3, 1800)
+                autoCfg.preset = "Manual"
             else
                 toast("Waktu tidak valid (contoh: 12s, 1m)", T.warn)
             end
@@ -9044,6 +9145,17 @@ end
     sectionTitle(page, "BELI BAHAN", 30)
     noteLabel(page, "Card bahan menampilkan stok: abu = belum terbaca, merah = habis, kuning = di bawah Stok Maks, hijau = sudah penuh. Urutan stok paling sedikit di atas. Tekan Cek Stok (atau tombol Cek Stok Bahan) untuk membaca stok dari tab Bahan di tas; Scan Toko mengisi daftar nama bahannya. Bahan yang bikin sesi masak gagal ditandai 'kurang N'.", 30, T.muted, 58)
     noteLabel(page, "Saat muncul 'Bahan kurang': bahan yang kurang tetap dibeli; pada Borong Terpilih bahan terpilih ikut diborong. Mode Borong Semua membeli semua bahan, Borong Terpilih hanya bahan terpilih, dan Yang Kurang hanya bahan yang dibutuhkan. Scan Toko mengisi katalog card serta stok terakhir.", 31, T.muted, 58)
+    buildInputRow("Jarak Antar Isi Stok", 33, "2m",
+        function() return fmtDuration(autoCfg.restockGap) end,
+        function(text)
+            local v = parseDuration(text)
+            if v then
+                autoCfg.restockGap = math.clamp(v, 30, 3600)
+                scheduleSave()
+            else
+                toast("Waktu tidak valid (contoh: 2m)", T.warn)
+            end
+        end)
     buildInputRow("Coins Minimum (sisa)", 34, "0",
         function() return autoCfg.buyMinCoins end,
         function(text)
