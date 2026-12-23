@@ -231,6 +231,7 @@ X.crateCfg = {
     keep = 0,      -- berhenti kalau sisa crate <= angka ini
     delay = 0.3,   -- jeda antar buka (detik)
     stopOn = "Storm Bait", -- berhenti kalau dapat bait ini (kosong = tidak berhenti)
+    src = "Crate Bait (tas)", -- cara buka: "Crate Bait (tas)" | "Popup OPEN 1x/5x"
     -- Auto Buka Crate OPEN 1x/5x (popup crate dengan tombol OPEN 1x & OPEN 5x)
     b5Btn = "OPEN 5x",    -- tombol yang ditekan: "OPEN 5x" | "OPEN 1x"
     b5Max = 0             -- maks berapa kali tombol ditekan per sesi (0 = sampai habis)
@@ -4174,7 +4175,7 @@ addFeature({
     })
 
     addFeature({
-        id = "autoRestock", name = "Auto Isi Stok Bahan (sampai Stok Maks)", page = "auto", kind = "toggle", rowOrder = 3,
+        id = "autoRestock", name = "Auto Isi Stok Bahan", page = "auto", kind = "toggle", rowOrder = 3,
         key = nil,
         get = function() return autoRestockOn end,
         run = function()
@@ -4185,7 +4186,7 @@ addFeature({
     })
 
     addFeature({
-        id = "autoRodBack", name = "Lepas Rod saat Grill/Cook, Pegang Lagi Sesudahnya", page = "auto", kind = "toggle", rowOrder = 4,
+        id = "autoRodBack", name = "Lepas Rod saat Grill/Cook", page = "auto", kind = "toggle", rowOrder = 4,
         key = nil,
         get = function() return autoCfg.rodBack end,
         run = function()
@@ -4240,7 +4241,7 @@ addFeature({
     })
 
     addFeature({
-        id = "bagRefresh", name = "Buka Tas Sebelum Grill (refresh ikan)", page = "auto", kind = "toggle", rowOrder = 14,
+        id = "bagRefresh", name = "Buka Tas Sebelum Grill", page = "auto", kind = "toggle", rowOrder = 14,
         key = nil,
         get = function() return autoCfg.bagRefresh end,
         run = function()
@@ -4250,7 +4251,7 @@ addFeature({
     })
 
     addFeature({
-        id = "bagSell", name = "Auto Jual Makanan -> Diamond", page = "auto", kind = "toggle", rowOrder = 24,
+        id = "bagSell", name = "Auto Jual Makanan", page = "auto", kind = "toggle", rowOrder = 24,
         key = nil,
         get = function() return autoCfg.bagSell end,
         run = function()
@@ -4294,7 +4295,7 @@ addFeature({
     })
 
     addFeature({
-        id = "fillStockNow", name = "Isi Stok Bahan Terpilih s/d Stok Maks (1x)", page = "auto", kind = "action", rowOrder = 39,
+        id = "fillStockNow", name = "Isi Stok Sekarang (1x)", page = "auto", kind = "action", rowOrder = 39,
         key = nil,
         run = function() runOnce("fillStock") end
     })
@@ -4697,20 +4698,6 @@ end)()
             autoSpots.eventBack = root.CFrame
             toast("Spot kembali disimpan", T.ok)
             scheduleSave()
-        end
-    })
-
-    addFeature({
-        id = "eventTestGo", name = "Test Teleport ke Spot Event", page = "amethyst", kind = "action", rowOrder = 56,
-        key = nil,
-        run = function()
-            if not autoSpots.event then
-                toast("Spot Event belum diatur", T.warn)
-                return
-            end
-            if not moveTo(autoSpots.event) then
-                toast("Karakter tidak ditemukan", T.warn)
-            end
         end
     })
 
@@ -5147,7 +5134,7 @@ end)()
     end
 
     addFeature({
-        id = "machineAuto", name = "Auto Kalibrasi Perfect (Machine Rod)", page = "amethyst", kind = "toggle", rowOrder = 72,
+        id = "machineAuto", name = "Auto Kalibrasi Perfect", page = "fish", kind = "toggle", rowOrder = 72,
         key = nil,
         get = function() return mrOn end,
         run = function()
@@ -5166,7 +5153,7 @@ end)()
     })
 
     addFeature({
-        id = "machineMissOnFail", name = "Batalkan (MISS) Jika Ada Bar Tidak Perfect", page = "amethyst", kind = "toggle", rowOrder = 73,
+        id = "machineMissOnFail", name = "Batalkan (MISS) Jika Tidak Perfect", page = "fish", kind = "toggle", rowOrder = 73,
         key = nil,
         get = function() return X.mrCfg.missOnFail end,
         run = function()
@@ -5177,7 +5164,7 @@ end)()
     })
 
     addFeature({
-        id = "machinePrecise", name = "Mode Presisi (tekan di antara frame)", page = "amethyst", kind = "toggle", rowOrder = 74,
+        id = "machinePrecise", name = "Mode Presisi (tekan di antara frame)", page = "fish", kind = "toggle", rowOrder = 74,
         key = nil,
         get = function() return X.mrCfg.precise end,
         run = function()
@@ -5188,7 +5175,7 @@ end)()
     })
 
     addFeature({
-        id = "machineFps", name = "FPS Tinggi Saat Kalibrasi (lebih presisi)", page = "amethyst", kind = "toggle", rowOrder = 75,
+        id = "machineFps", name = "FPS Tinggi Saat Kalibrasi", page = "fish", kind = "toggle", rowOrder = 75,
         key = nil,
         get = function() return X.mrCfg.fpsBoost end,
         run = function()
@@ -5533,15 +5520,6 @@ end)()
                 toast("Combo luck -> Auto Event: OFF (Auto Event dibiarkan seperti sekarang)", T.muted)
             end
             scheduleSave()
-        end
-    })
-
-    addFeature({
-        id = "luckNotifTest", name = "Tes Notifikasi (+ webhook)", page = "notif", kind = "action", rowOrder = 105,
-        key = nil,
-        run = function()
-            local v = readLuck()
-            sendNotif("TES ArchHub", v and ("Luck server sekarang x" .. fmtNum(v)) or "Luck server belum terbaca")
         end
     })
 
@@ -6066,7 +6044,7 @@ end)()
     })
 
     addFeature({
-        id = "petAutoRod", name = "Nyalakan Auto Rod Sesudah Ganti Pet", page = "pet", kind = "toggle", rowOrder = 3,
+        id = "petAutoRod", name = "Auto Rod Sesudah Ganti Pet", page = "pet", kind = "toggle", rowOrder = 3,
         key = nil,
         get = function() return X.petCfg.autoRod end,
         run = function()
@@ -6597,17 +6575,17 @@ end)()
     end)
 
     addFeature({
-        id = "fishFavAll", name = "Favorite All (ikan terfilter)", page = "auto", kind = "action", rowOrder = 208,
+        id = "fishFavAll", name = "Favorite All (ikan terfilter)", page = "fish", kind = "action", rowOrder = 208,
         key = nil,
         run = function() runFav(true) end
     })
     addFeature({
-        id = "fishUnfavAll", name = "Unfavorite All (ikan terfilter)", page = "auto", kind = "action", rowOrder = 209,
+        id = "fishUnfavAll", name = "Unfavorite All (ikan terfilter)", page = "fish", kind = "action", rowOrder = 209,
         key = nil,
         run = function() runFav(false) end
     })
     addFeature({
-        id = "fishFilterView", name = "Saring Tampilan Tas Sesuai Filter", page = "auto", kind = "toggle", rowOrder = 206,
+        id = "fishFilterView", name = "Saring Tampilan Tas Sesuai Filter", page = "fish", kind = "toggle", rowOrder = 206,
         key = nil,
         get = function() return X.fishCfg.filterView end,
         run = function()
@@ -6616,7 +6594,7 @@ end)()
         end
     })
     addFeature({
-        id = "fishFavTop", name = "Ikan Favorit Dipisah di Atas", page = "auto", kind = "toggle", rowOrder = 207,
+        id = "fishFavTop", name = "Ikan Favorit Dipisah di Atas", page = "fish", kind = "toggle", rowOrder = 207,
         key = nil,
         get = function() return X.fishCfg.favTop end,
         run = function()
@@ -6625,7 +6603,7 @@ end)()
         end
     })
     addFeature({
-        id = "fishCount", name = "Hitung Ikan Terfilter", page = "auto", kind = "action", rowOrder = 210,
+        id = "fishCount", name = "Hitung Ikan Terfilter", page = "fish", kind = "action", rowOrder = 210,
         key = nil,
         run = function()
             task.spawn(function()
@@ -7074,42 +7052,38 @@ end)()
         updateAllRows()
     end
 
+    -- satu toggle untuk dua cara buka crate; yang dipakai ditentukan baris
+    -- "Sumber Crate". Keduanya memang tidak bisa jalan bersamaan.
     addFeature({
-        id = "crateOpen5", name = "Auto Buka Crate OPEN 1x/5x (+ Skip)", page = "crate", kind = "toggle", rowOrder = 145,
+        id = "crateAuto", name = "Auto Buka Crate", page = "crate", kind = "toggle", rowOrder = 140,
         key = nil,
-        get = function() return open5On end,
+        get = function() return crateOn or open5On end,
         run = function()
-            open5On = not open5On
+            if crateOn or open5On then
+                local wasBait = crateOn
+                crateOn, open5On = false, false
+                crateToken += 1
+                if wasBait then
+                    setCrateStatus(string.format("Crate: OFF · dibuka %d", opened))
+                else
+                    setCrateStatus(string.format("Crate: OFF · %d tekan (%d crate)", batches, opened))
+                end
+                toast("Auto Buka Crate: OFF", T.muted)
+                updateAllRows()
+                return
+            end
             crateToken += 1
-            if open5On then
-                crateOn = false   -- tidak bersamaan dengan Auto Buka Crate Bait
-                local token = crateToken
+            local token = crateToken
+            if X.crateCfg.src == "Popup OPEN 1x/5x" then
+                open5On = true
                 task.spawn(function() open5Loop(token) end)
                 toast("Auto Buka Crate " .. X.crateCfg.b5Btn .. ": ON", T.ok)
             else
-                setCrateStatus(string.format("Crate: OFF · %d tekan (%d crate)", batches, opened))
-                toast("Auto Buka Crate " .. X.crateCfg.b5Btn .. ": OFF", T.muted)
+                crateOn = true
+                task.spawn(function() crateLoop(token) end)
+                toast("Auto Buka Crate Bait: ON", T.ok)
             end
             updateAllRows()
-        end
-    })
-
-    addFeature({
-        id = "crateAuto", name = "Auto Buka Crate Bait (+ Skip)", page = "crate", kind = "toggle", rowOrder = 140,
-        key = nil,
-        get = function() return crateOn end,
-        run = function()
-            crateOn = not crateOn
-            crateToken += 1
-            if crateOn then
-                open5On = false   -- tidak bersamaan dengan Auto Buka Crate OPEN 1x/5x
-                local token = crateToken
-                task.spawn(function() crateLoop(token) end)
-                toast("Auto Buka Crate: ON", T.ok)
-            else
-                setCrateStatus(string.format("Crate: OFF · dibuka %d", opened))
-                toast("Auto Buka Crate: OFF", T.muted)
-            end
         end
     })
 end)()
@@ -7194,7 +7168,7 @@ end)()
     end
 
     addFeature({
-        id = "hideSelf", name = "Sembunyikan Karakter Sendiri (layar sendiri)", page = "settings", kind = "toggle", rowOrder = 70,
+        id = "hideSelf", name = "Sembunyikan Karakter Sendiri", page = "settings", kind = "toggle", rowOrder = 70,
         key = nil,
         get = function() return hideOn end,
         run = function()
@@ -7210,7 +7184,7 @@ end)()
     })
 
     addFeature({
-        id = "hideSelfTag", name = "Sembunyikan Nama di Atas Kepala Sendiri", page = "settings", kind = "toggle", rowOrder = 71,
+        id = "hideSelfTag", name = "Sembunyikan Nama Sendiri", page = "settings", kind = "toggle", rowOrder = 71,
         key = nil,
         get = function() return hideTagOn end,
         run = function()
@@ -7350,7 +7324,7 @@ end)()
     end
 
     addFeature({
-        id = "perfLite", name = "Mode Ringan (FPS Boost, hemat CPU)", page = "settings", kind = "toggle", rowOrder = 73,
+        id = "perfLite", name = "Mode Ringan (FPS Boost)", page = "settings", kind = "toggle", rowOrder = 73,
         key = nil,
         get = function() return perfOn end,
         run = function()
@@ -8192,6 +8166,7 @@ end)()
                 stopOn = X.crateCfg.stopOn,
                 maxOpen = X.crateCfg.maxOpen,
                 keep = X.crateCfg.keep,
+                src = X.crateCfg.src,
                 b5Btn = X.crateCfg.b5Btn,
                 b5Max = X.crateCfg.b5Max
             },
@@ -8457,6 +8432,7 @@ end)()
             local kp = tonumber(data.crate.keep)
             if kp and kp == kp then X.crateCfg.keep = math.clamp(math.floor(kp), 0, 100000) end
             if type(data.crate.stopOn) == "string" then X.crateCfg.stopOn = data.crate.stopOn end
+            if data.crate.src == "Crate Bait (tas)" or data.crate.src == "Popup OPEN 1x/5x" then X.crateCfg.src = data.crate.src end
             if data.crate.b5Btn == "OPEN 5x" or data.crate.b5Btn == "OPEN 1x" then X.crateCfg.b5Btn = data.crate.b5Btn end
             local b5m = tonumber(data.crate.b5Max)
             if b5m and b5m == b5m then X.crateCfg.b5Max = math.clamp(math.floor(b5m), 0, 100000) end
@@ -9050,8 +9026,7 @@ end
         function() return autoCfg.clickMode end,
         function(v) autoCfg.clickMode = v end)
 
-    sectionTitle(page, "GRILL & COOK", 10)
-    noteLabel(page, "Preset mengatur kategori Grill + Cook sekaligus beserta jedanya: Unknown = 13m30s grill / 6m45s cook, Forgotten = 16m50s grill / 8m25s cook (cook selalu 2x lebih cepat). Mengubah kategori atau jeda di bawah sendiri akan menggeser preset ke Manual. Grill dan Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya sendiri.", 10, T.muted, 58)
+    noteLabel(page, "Preset mengatur kategori + jeda Grill & Cook sekaligus (cook selalu setengah jeda grill). Mengubah baris di bawah sendiri menggeser preset ke Manual.", 10, T.muted, 32)
     buildCycleRow("Preset Kategori", 10, PRESET_NAMES,
         function() return autoCfg.preset end,
         function(v)
@@ -9124,8 +9099,8 @@ end
         end)
 
     sectionTitle(page, "BELI BAHAN", 30)
-    noteLabel(page, "Card bahan menampilkan stok: abu = belum terbaca, merah = habis, kuning = di bawah Stok Maks, hijau = sudah penuh. Urutan stok paling sedikit di atas. Tekan Cek Stok (atau tombol Cek Stok Bahan) untuk membaca stok dari tab Bahan di tas; Scan Toko mengisi daftar nama bahannya. Bahan yang bikin sesi masak gagal ditandai 'kurang N'.", 30, T.muted, 58)
-    noteLabel(page, "Saat muncul 'Bahan kurang': bahan yang kurang tetap dibeli; pada Borong Terpilih bahan terpilih ikut diborong. Mode Borong Semua membeli semua bahan, Borong Terpilih hanya bahan terpilih, dan Yang Kurang hanya bahan yang dibutuhkan. Scan Toko mengisi katalog card serta stok terakhir.", 31, T.muted, 58)
+    noteLabel(page, "Warna card = stok: abu belum terbaca, merah habis, kuning di bawah Stok Maks, hijau penuh. Scan Toko mengisi daftar bahan, Cek Stok membaca jumlahnya dari tas.", 30, T.muted, 32)
+    noteLabel(page, "Mode Beli: Borong Semua = semua bahan, Borong Terpilih = yang dicentang, Yang Kurang = hanya yang dibutuhkan resep.", 31, T.muted, 32)
     buildInputRow("Jarak Antar Isi Stok", 33, "2m",
         function() return fmtDuration(autoCfg.restockGap) end,
         function(text)
@@ -9287,14 +9262,15 @@ end
     X.refreshBuyCards = refreshBuyCards
     refreshBuyCards()
 
-    sectionTitle(page, "FAVORITE IKAN", 200)
-    X.fishStatusLbl = noteLabel(page, "Ikan: siap", 201, T.ok, 20)
+    local fishPage = pages.fish
+    sectionTitle(fishPage, "FAVORITE IKAN", 200)
+    X.fishStatusLbl = noteLabel(fishPage, "Ikan: siap", 201, T.ok, 20)
     buildInputRow("Cari Nama/Mutasi (kosong = pakai pencarian tas)", 202, "",
         function() return X.fishCfg.name end,
-        function(text) X.fishCfg.name = (text:gsub("^%s+", ""):gsub("%s+$", "")) end)
+        function(text) X.fishCfg.name = (text:gsub("^%s+", ""):gsub("%s+$", "")) end, fishPage)
     buildCycleRow("Mutasi", 203, {"Semua", "Bermutasi", "Tidak Bermutasi"},
         function() return X.fishCfg.mut end,
-        function(v) X.fishCfg.mut = v end)
+        function(v) X.fishCfg.mut = v end, fishPage)
     local function kgSetter(field)
         return function(text)
             local t = (text:gsub("[%s,]", ""):gsub("kg$", ""))
@@ -9303,16 +9279,18 @@ end
             if v and v == v and v >= 0 then X.fishCfg[field] = v else toast("Berat tidak valid (contoh: 1000)", T.warn) end
         end
     end
-    buildInputRow("Berat Min (kg, 0 = bebas)", 204, "0", function() return X.fishCfg.minW end, kgSetter("minW"))
-    buildInputRow("Berat Max (kg, 0 = bebas)", 205, "0", function() return X.fishCfg.maxW end, kgSetter("maxW"))
-    noteLabel(page, "Paling mudah: buka tas -> tab Ikan, ketik di kotak 'Cari ikan / mutasi' milik game (nama ikan atau nama mutasi), lalu tekan tombol ★ FAV ALL / ☆ UNFAV ALL yang muncul di atas bar filter tas. Yang diproses hanya ikan yang tampil & cocok. Kolom Cari di sini dipakai kalau diisi (mengalahkan kotak pencarian game). Tas dibuka otomatis ke tab Ikan, lalu tombol bintang tiap kartu ditekan sambil menggulir ke bawah. Tekan lagi untuk berhenti. Saring Tampilan & Favorit di Atas hanya mengubah tampilan di layarmu. Filter rarity/sort bawaan game tetap bisa dipakai bersamaan.", 211, T.muted, 72)
+    buildInputRow("Berat Min (kg, 0 = bebas)", 204, "0", function() return X.fishCfg.minW end, kgSetter("minW"), fishPage)
+    buildInputRow("Berat Max (kg, 0 = bebas)", 205, "0", function() return X.fishCfg.maxW end, kgSetter("maxW"), fishPage)
+    noteLabel(fishPage, "Tas dibuka otomatis ke tab Ikan, lalu bintang tiap kartu ditekan sambil menggulir. Kolom Cari di sini mengalahkan kotak pencarian game. Tekan lagi untuk berhenti.", 211, T.muted, 32)
 
     sectionTitle(page, "SPOT", 40)
-    sectionTitle(page, "TOOLS", 46)
 
     local cratePage = pages.crate
     sectionTitle(cratePage, "AUTO OPEN CRATE", 0)
     X.crateStatusLbl = noteLabel(cratePage, "Crate: OFF", 1, T.ok, 32)
+    buildCycleRow("Sumber Crate", 139, {"Crate Bait (tas)", "Popup OPEN 1x/5x"},
+        function() return X.crateCfg.src end,
+        function(v) X.crateCfg.src = v end, cratePage)
     buildInputRow("Maks Buka per Sesi (0 = habis)", 141, "0",
         function() return X.crateCfg.maxOpen end,
         function(text)
@@ -9339,9 +9317,8 @@ end
             X.crateCfg.stopOn = string.match(text, "^%s*(.-)%s*$") or ""
             toast(X.crateCfg.stopOn ~= "" and ("Berhenti kalau dapat: " .. X.crateCfg.stopOn) or "Tidak berhenti di bait tertentu", T.muted)
         end, cratePage)
-    noteLabel(cratePage, "Buka Inventory -> tab Bait dulu, lalu nyalakan. Script menekan BUKA CRATE lalu SKIP berulang sampai crate habis / batas tercapai. Hasil tetap diundi game.", 144, T.muted, 44)
+    noteLabel(cratePage, "Crate Bait: buka Inventory -> tab Bait dulu. Popup OPEN: buka popup crate-nya dulu. Lalu nyalakan; script menekan tombolnya, men-skip animasi, dan mengulang sampai habis atau batas tercapai.", 144, T.muted, 44)
 
-    sectionTitle(cratePage, "CRATE OPEN 1x / 5x", 146)
     buildCycleRow("Tombol yang Ditekan", 147, {"OPEN 5x", "OPEN 1x"},
         function() return X.crateCfg.b5Btn end,
         function(v) X.crateCfg.b5Btn = v end, cratePage)
@@ -9355,7 +9332,7 @@ end
                 toast("Angka tidak valid", T.warn)
             end
         end, cratePage)
-    noteLabel(cratePage, "Untuk popup crate yang punya tombol OPEN 1x & OPEN 5x. Buka popup crate-nya dulu, lalu nyalakan. Script menekan tombolnya, men-skip semua animasi, menutup popup hasil, lalu mengulang. Tidak bisa jalan bersamaan dengan Auto Buka Crate Bait.", 149, T.muted, 58)
+    noteLabel(cratePage, "Dua baris di atas hanya dipakai saat Sumber Crate = Popup OPEN 1x/5x.", 149, T.muted, 20)
 
 
 
@@ -9645,9 +9622,9 @@ end
     end)
     task.delay(3, function() pcall(refreshCards, true) end)
     X.petListLbl = noteLabel(ev, "Pet di tas: tekan 'Cek Lokasi & Daftar Pet' untuk scan.", 9, T.muted, 30)
-    noteLabel(ev, "Pilih lokasi di atas, lalu klik card pet untuk memasukkan ke preset (klik lagi = batal). Maks 2 pet jalan; pet bahu cukup 1 pet (memilih pet bahu mengganti pilihan lain). Pet dengan nama sama dihitung 1. Card abu-abu = pet di preset yang tidak terdeteksi di tas (cek kalau pet hilang). Lokasi dicek tiap 1,5 detik; pet diganti setelah 3 detik di lokasi baru. Caranya sama seperti manual: pegang pet -> popup -> Unequip pet yang bukan preset -> Equip pet preset yang belum terpasang -> tutup popup, lalu alat yang tadi dipegang (rod) dipegang lagi dan tombol Auto rod dinyalakan kalau masih OFF. Ditunda saat grill/cook, Machine Rod, rekam, atau replay berjalan. Gua Event dikenali dari Spot Event yang tersimpan di tab Amethyst Falls.", 10, T.muted, 100)
+    noteLabel(ev, "Klik card pet untuk masuk preset (klik lagi = batal). Maks 2 pet jalan, pet bahu cukup 1. Card abu-abu = pet preset yang tidak terdeteksi di tas. Pet diganti otomatis setelah 3 detik di lokasi baru, dan ditunda saat grill/cook, Machine Rod, rekam, atau replay berjalan.", 10, T.muted, 44)
 
-    ev = pages.amethyst
+    ev = pages.fish
     sectionTitle(ev, "MACHINE ROD · KALIBRASI MUTASI", 70)
     X.machineStatusLbl = noteLabel(ev, "Machine Rod: idle", 71, T.ok, 96)
     buildInputRow("Ambang PERFECT (isi bar)", 77, "0.985",
