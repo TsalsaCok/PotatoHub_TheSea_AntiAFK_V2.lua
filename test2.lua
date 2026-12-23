@@ -4195,7 +4195,7 @@ addFeature({
     })
 
     addFeature({
-        id = "setFishSpot", name = "Set Spot Mancing (posisi sekarang)", page = "auto", kind = "action", rowOrder = 5,
+        id = "setFishSpot", name = "Set Spot Mancing (posisi sekarang)", page = "auto", kind = "action", rowOrder = 41,
         key = nil,
         run = function()
             local root = getAliveRoot()
@@ -4210,7 +4210,7 @@ addFeature({
     })
 
     addFeature({
-        id = "setGrillSpot", name = "Set Grill Spot (posisi sekarang)", page = "auto", kind = "action", rowOrder = 14,
+        id = "setGrillSpot", name = "Set Grill Spot (posisi sekarang)", page = "auto", kind = "action", rowOrder = 42,
         key = nil,
         run = function()
             local root = getAliveRoot()
@@ -4225,13 +4225,7 @@ addFeature({
     })
 
     addFeature({
-        id = "grillOnce", name = "Test Grill (1x)", page = "auto", kind = "action", rowOrder = 15,
-        key = nil,
-        run = function() runOnce("grill") end
-    })
-
-    addFeature({
-        id = "setCookSpot", name = "Set Cook Spot (posisi sekarang)", page = "auto", kind = "action", rowOrder = 25,
+        id = "setCookSpot", name = "Set Cook Spot (posisi sekarang)", page = "auto", kind = "action", rowOrder = 43,
         key = nil,
         run = function()
             local root = getAliveRoot()
@@ -4246,13 +4240,7 @@ addFeature({
     })
 
     addFeature({
-        id = "cookOnce", name = "Test Cook (1x)", page = "auto", kind = "action", rowOrder = 26,
-        key = nil,
-        run = function() runOnce("cook") end
-    })
-
-    addFeature({
-        id = "bagRefresh", name = "Buka Tas Sebelum Grill (refresh ikan)", page = "auto", kind = "toggle", rowOrder = 16,
+        id = "bagRefresh", name = "Buka Tas Sebelum Grill (refresh ikan)", page = "auto", kind = "toggle", rowOrder = 14,
         key = nil,
         get = function() return autoCfg.bagRefresh end,
         run = function()
@@ -4262,13 +4250,7 @@ addFeature({
     })
 
     addFeature({
-        id = "bagTest", name = "Test Refresh Tas (tanpa jual)", page = "auto", kind = "action", rowOrder = 17,
-        key = nil,
-        run = function() runOnce("bag") end
-    })
-
-    addFeature({
-        id = "bagSell", name = "Auto Jual Makanan -> Diamond", page = "auto", kind = "toggle", rowOrder = 27,
+        id = "bagSell", name = "Auto Jual Makanan -> Diamond", page = "auto", kind = "toggle", rowOrder = 24,
         key = nil,
         get = function() return autoCfg.bagSell end,
         run = function()
@@ -4279,7 +4261,7 @@ addFeature({
     })
 
     addFeature({
-        id = "bagSellNow", name = "Jual Makanan Sekarang (1x)", page = "auto", kind = "action", rowOrder = 28,
+        id = "bagSellNow", name = "Jual Makanan Sekarang (1x)", page = "auto", kind = "action", rowOrder = 26,
         key = nil,
         run = function() runOnce("bagSell") end
     })
@@ -4318,7 +4300,7 @@ addFeature({
     })
 
     addFeature({
-        id = "setTokoSpot", name = "Set Spot Toko (posisi sekarang)", page = "auto", kind = "action", rowOrder = 33,
+        id = "setTokoSpot", name = "Set Spot Toko (posisi sekarang)", page = "auto", kind = "action", rowOrder = 44,
         key = nil,
         run = function()
             local root = getAliveRoot()
@@ -4333,7 +4315,7 @@ addFeature({
     })
 
     addFeature({
-        id = "clearSpots", name = "Hapus Semua Spot", page = "auto", kind = "action", rowOrder = 47,
+        id = "clearSpots", name = "Hapus Semua Spot", page = "auto", kind = "action", rowOrder = 45,
         key = nil,
         run = function()
             autoSpots.grill, autoSpots.cook, autoSpots.fish, autoSpots.toko = nil, nil, nil, nil
@@ -9068,8 +9050,8 @@ end
         function() return autoCfg.clickMode end,
         function(v) autoCfg.clickMode = v end)
 
-    sectionTitle(page, "GRILL", 10)
-    noteLabel(page, "Preset mengatur kategori Grill + Cook sekaligus beserta jedanya: Unknown = 13m30s grill / 6m45s cook, Forgotten = 16m50s grill / 8m25s cook (cook selalu 2x lebih cepat). Mengubah kategori atau jeda di bawah sendiri akan menggeser preset ke Manual.", 10, T.muted, 44)
+    sectionTitle(page, "GRILL & COOK", 10)
+    noteLabel(page, "Preset mengatur kategori Grill + Cook sekaligus beserta jedanya: Unknown = 13m30s grill / 6m45s cook, Forgotten = 16m50s grill / 8m25s cook (cook selalu 2x lebih cepat). Mengubah kategori atau jeda di bawah sendiri akan menggeser preset ke Manual. Grill dan Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya sendiri.", 10, T.muted, 58)
     buildCycleRow("Preset Kategori", 10, PRESET_NAMES,
         function() return autoCfg.preset end,
         function(v)
@@ -9099,7 +9081,7 @@ end
             end
         end)
 
-    buildInputRow("Jeda Sesudah Giling (detik)", 18, "1",
+    buildInputRow("Jeda Sesudah Giling (detik)", 13, "1",
         function() return string.format("%.1f", autoCfg.settleDelay) end,
         function(text)
             local v = tonumber((string.gsub(text, ",", ".")))
@@ -9111,16 +9093,15 @@ end
             end
         end)
 
-    sectionTitle(page, "COOK", 20)
-    buildCycleRow("Kategori Cook", 21, RARITY_TABS,
+    buildCycleRow("Kategori Cook", 20, RARITY_TABS,
         function() return autoCfg.cookTab end,
         function(v) autoCfg.cookTab = v autoCfg.preset = "Manual" end)
-    buildInputRow("Nama Resep", 22, "kosong = kartu pertama",
+    buildInputRow("Nama Resep", 21, "kosong = kartu pertama",
         function() return autoCfg.cookRecipe end,
         function(text)
             autoCfg.cookRecipe = string.sub(string.match(text, "^%s*(.-)%s*$") or "", 1, 40)
         end)
-    buildInputRow("Klik + (tambah jumlah)", 23, "0 - 50",
+    buildInputRow("Klik + (tambah jumlah)", 22, "0 - 50",
         function() return autoCfg.cookPlus end,
         function(text)
             local v = tonumber(text)
@@ -9130,7 +9111,7 @@ end
                 toast("Angka tidak valid (0 - 50)", T.warn)
             end
         end)
-    buildInputRow("Durasi Sesi Masak", 24, "7m30s",
+    buildInputRow("Durasi Sesi Masak", 23, "7m30s",
         function() return fmtDuration(autoCfg.cookWait) end,
         function(text)
             local v = parseDuration(text)
@@ -9166,7 +9147,7 @@ end
                 toast("Angka tidak valid", T.warn)
             end
         end)
-    buildCycleRow("Mode Jual Makanan", 29, {"Makanan Saja", "Semua + Daging"},
+    buildCycleRow("Mode Jual Makanan", 25, {"Makanan Saja", "Semua + Daging"},
         function() return autoCfg.sellMode end,
         function(v) autoCfg.sellMode = v end)
     buildCycleRow("Mode Beli", 36, {"Borong Semua", "Borong Terpilih", "Yang Kurang"},
@@ -9326,8 +9307,8 @@ end
     buildInputRow("Berat Max (kg, 0 = bebas)", 205, "0", function() return X.fishCfg.maxW end, kgSetter("maxW"))
     noteLabel(page, "Paling mudah: buka tas -> tab Ikan, ketik di kotak 'Cari ikan / mutasi' milik game (nama ikan atau nama mutasi), lalu tekan tombol ★ FAV ALL / ☆ UNFAV ALL yang muncul di atas bar filter tas. Yang diproses hanya ikan yang tampil & cocok. Kolom Cari di sini dipakai kalau diisi (mengalahkan kotak pencarian game). Tas dibuka otomatis ke tab Ikan, lalu tombol bintang tiap kartu ditekan sambil menggulir ke bawah. Tekan lagi untuk berhenti. Saring Tampilan & Favorit di Atas hanya mengubah tampilan di layarmu. Filter rarity/sort bawaan game tetap bisa dipakai bersamaan.", 211, T.muted, 72)
 
-    sectionTitle(page, "TOOLS", 45)
-    noteLabel(page, "Auto Grill dan Auto Cook bisa menyala bersamaan; masing-masing jalan sesuai jadwalnya. Test (1x) menjalankan satu siklus saja.", 48, T.muted, 44)
+    sectionTitle(page, "SPOT", 40)
+    sectionTitle(page, "TOOLS", 46)
 
     local cratePage = pages.crate
     sectionTitle(cratePage, "AUTO OPEN CRATE", 0)
