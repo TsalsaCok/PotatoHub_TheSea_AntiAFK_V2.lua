@@ -372,7 +372,7 @@ local sk=Instance.new("UIStroke",m); sk.Color=GD; sk.Thickness=1.5
 local bar=Instance.new("Frame"); bar.Size=UDim2.new(1,0,0,32); bar.BackgroundColor3=Color3.fromRGB(22,32,42)
 bar.BorderSizePixel=0; bar.Parent=m
 Instance.new("UICorner",bar).CornerRadius=UDim.new(0,10)
-local tt=Instance.new("TextLabel"); tt.Size=UDim2.new(1,-12,1,0); tt.Position=UDim2.fromOffset(12,0)
+local tt=Instance.new("TextLabel"); tt.Size=UDim2.new(1,-48,1,0); tt.Position=UDim2.fromOffset(12,0)
 tt.BackgroundTransparency=1; tt.Font=Enum.Font.GothamBold; tt.TextSize=14; tt.TextColor3=GD
 tt.TextXAlignment=Enum.TextXAlignment.Left; tt.Text="POTATO - THE SEA"; tt.Parent=bar
 
@@ -415,14 +415,6 @@ local function tg(key, txt, hint)
     b.MouseButton1Click:Connect(function()
         S[key] = not S[key]
         paint()
-
-        if key == "AntiAFK" then
-            if S[key] then
-                antiAFKEnable()
-            else
-                antiAFKDisable()
-            end
-        end
     end)
 end
 
@@ -484,7 +476,7 @@ do
     od=od+1
     local l=Instance.new("TextLabel"); l.Size=UDim2.new(1,0,0,16); l.BackgroundTransparency=1
     l.Font=Enum.Font.Gotham; l.TextSize=10; l.TextColor3=Color3.fromRGB(110,125,135)
-    l.Text="Press  End  to unload"; l.LayoutOrder=od; l.Parent=scroll
+    l.Text="X closes it, or press  End"; l.LayoutOrder=od; l.Parent=scroll
 end
 
 do
@@ -549,8 +541,8 @@ bind(RunS.Heartbeat, function()
     if not alive or os.clock() < nextStat then return end
     nextStat = os.clock() + 0.2
     local h = hum()
-        stat.Text = string.format(
-        "  %s\n  Food %d   O2 %d   HP %s\n  chests opened %d\n  Anti AFK: %s\n  %s",
+    stat.Text = string.format(
+        "  %s\n  Food %d   O2 %d   HP %s\n  chests opened %d\n  %s",
         mode,
         math.floor(tonumber(att("Food")) or 0),
         math.floor(tonumber(att("O2")) or 0),
@@ -570,6 +562,50 @@ local function u()
     pcall(function() sg:Destroy() end)
     getgenv().__POTATO_SEA = nil
 end
+
+-- ---------- close button on the title bar ----------
+-- Dibuat sesudah u() supaya tombolnya memanggil fungsi unload yang asli,
+-- bukan variabel global kosong.
+do
+    local x = Instance.new("TextButton")
+    x.Name = "Close"
+    x.Size = UDim2.fromOffset(22, 22)
+    x.AnchorPoint = Vector2.new(1, 0.5)
+    x.Position = UDim2.new(1, -8, 0.5, 0)
+    x.BackgroundColor3 = Color3.fromRGB(38, 48, 60)
+    x.BorderSizePixel = 0
+    x.AutoButtonColor = false
+    x.Font = Enum.Font.GothamBold
+    x.TextSize = 13
+    x.TextColor3 = R
+    x.Text = "X"
+    x.ZIndex = 3
+    x.Parent = bar
+    Instance.new("UICorner", x).CornerRadius = UDim.new(0, 6)
+    local xs = Instance.new("UIStroke", x); xs.Color = R; xs.Thickness = 1; xs.Transparency = 0.5
+
+    -- klik pertama minta konfirmasi, supaya tidak tertutup karena salah pencet
+    local minta = false
+    x.MouseEnter:Connect(function() x.BackgroundColor3 = Color3.fromRGB(70, 30, 34) end)
+    x.MouseLeave:Connect(function() x.BackgroundColor3 = Color3.fromRGB(38, 48, 60) end)
+    x.MouseButton1Click:Connect(function()
+        if not minta then
+            minta = true
+            x.Text = "?"
+            tt.Text = "Klik X sekali lagi untuk menutup"
+            task.delay(3, function()
+                if x.Parent and minta then
+                    minta = false
+                    x.Text = "X"
+                    tt.Text = "POTATO - THE SEA"
+                end
+            end)
+            return
+        end
+        u()
+    end)
+end
+
 bind(UIS.InputBegan, function(i, gp)
     if not gp and i.KeyCode == Enum.KeyCode.B then m.Visible = not m.Visible end
     if not gp and i.KeyCode == Enum.KeyCode.End then u() end
@@ -580,4 +616,4 @@ do
     baseCF = hp and hp.CFrame or nil
 end
 getgenv().__POTATO_SEA = { S=S, u=u, net=network, stats=stats, base=returnToBase }
-warn("[POTATO SEA] loaded. C toggles fly. B hides/shows GUI. Unload: End.")
+warn("[POTATO SEA] loaded. C toggles fly. B hides/shows GUI. X or End unloads.")
