@@ -508,6 +508,10 @@ local SHOTS_PER   = 1       -- berapa paket dikirim ke tiap musuh per siklus
 local SHOT_MODE   = "serbu" -- serbu | pintar | sapu
 local ROTASI_GUN  = true    -- jatah dihitung per senjata, jadi senjata diganti
                             -- begitu penolakan beruntun mencapai ambang
+local LAST_HIT    = true    -- musuh sekarat hanya boleh ditutup senjata pamungkas
+local FINISH_NAMA = "Sniper" -- nama senjata pamungkas, dicocokkan sebagian
+local dmgMaksLain = 0       -- damage terbesar yang pernah terukur dari senjata
+                            -- non-pamungkas, dipakai menebak batas sekarat
 local ROT_AMBANG  = 1       -- berapa penolakan beruntun sebelum senjata diganti.
                             -- 1 membuat aliran damage paling mulus, karena celah
                             -- sniper langsung ditambal senjata lain. Angka besar
@@ -592,6 +596,47 @@ local function gantiGun(sekarang)
         end
     end
     return nil
+end
+
+-- Pasif sniper menambah damage permanen tiap kali dia yang membunuh, dan
+-- tumpukannya tidak berbatas. Jadi musuh yang sudah sekarat tidak boleh
+-- disentuh senjata lain: sniper yang harus menutup.
+local function finishGun()
+    local list = daftarGun()
+    local cari = string.lower(FINISH_NAMA)
+    for _, t in ipairs(list) do
+        if string.find(string.lower(t.Name), cari, 1, true) then return t end
+    end
+    return list[1]
+end
+
+-- damage per paket menurut attribute, dengan pengali global 0,78 dari dump 6
+local function dmgOf(t)
+    return (tonumber(t and t:GetAttribute("Damage")) or 0) * 0.78
+end
+
+-- Batas HP yang dianggap sekarat: cukup rendah untuk mati oleh satu paket
+-- senjata lain. Diambil dari attribute Damage dengan margin dua kali, atau dari
+-- damage terbesar yang pernah benar-benar terukur, mana yang lebih besar.
+-- Margin itu perlu karena blunderbuss menembakkan beberapa pelet sekaligus.
+local function ambangFinish()
+    local f = finishGun()
+    local m = 0
+    for _, t in ipairs(daftarGun()) do
+        if t ~= f then
+            local d = dmgOf(t)
+            if d > m then m = d end
+        end
+    end
+    return math.max(m * 2, dmgMaksLain * 1.3, 1)
+end
+
+local function pakaiGun(t)
+    if not t then return nil end
+    if t.Parent == char() then return t end
+    local h = hum(); if not h then return nil end
+    pcall(function() h:EquipTool(t) end)
+    return t
 end
 
 local function gunBusy(tool)
@@ -811,6 +856,8 @@ task.spawn(function()
             local cc = Workspace:FindFirstChild("CreatureContainer")
             if not cc then hpLalu = {}; task.wait(0.3) return end
             local hidup = {}
+            local pegang = gunOf(char())
+            local pamungkas = finishGun()
             for _, m in ipairs(cc:GetChildren()) do
                 if m:IsA("Model") then
                     local h = m:FindFirstChildOfClass("Humanoid")
@@ -818,7 +865,16 @@ task.spawn(function()
                         hidup[m] = h.Health
                         local lalu = hpLalu[m]
                         if lalu then
-                            if h.Health < lalu - 0.05 then dmgAkum = dmgAkum + (lalu - h.Health) end
+                            if h.Health < lalu - 0.05 then
+                                local turun = lalu - h.Health
+                                dmgAkum = dmgAkum + turun
+                                -- batas sekarat ditebak dari damage nyata senjata
+                                -- lain, bukan cuma dari attribute
+                                if pegang and pamungkas and pegang ~= pamungkas
+                                    and turun > dmgMaksLain then
+                                    dmgMaksLain = turun
+                                end
+                            end
                             if lalu > 0 and h.Health <= 0 then stats.kills = stats.kills + 1 end
                         end
                     end
@@ -890,33 +946,61 @@ task.spawn(function()
                 -- cara tercepat adalah mengirim terus tanpa jeda dan membiarkan
                 -- server yang menyaring, bukan menunggu giliran seperti dulu.
                 local n = math.min(#list, math.max(1, math.floor(MAX_TARGETS)))
-                for k = 1, n * paket do
-                    if not (alive and S.AutoShot) then break end
-                    local idx = ((rotasi + k - 1) % #list) + 1
-                    task.spawn(kirim, tool, list[idx].inst)
-                end
-                rotasi = (rotasi + n) % math.max(#list, 1)
-                mode = "auto shot serbu"
 
-                -- Jatah dihitung per senjata yang dipegang, dan senjata yang
-                -- baru di-equip jatahnya langsung utuh, terukur di dump 6. Jadi
-                -- begitu senjata ini ditolak, pindah saja. Dengan ambang 1,
-                -- celah sniper yang tersendat langsung ditambal senjata lain,
-                -- lalu giliran berikutnya kembali ke sniper.
-                if ROTASI_GUN and tolakRun >= math.max(1, math.floor(ROT_AMBANG)) then
-                    local baru = gantiGun(tool)
-                    if baru then
-                        tool = baru
-                        mode = "auto shot serbu " .. baru.Name
-                        -- jatah senjata baru masih utuh, jangan tunggu siklus
-                        -- berikutnya, langsung pakai sekarang juga
-                        for k = 1, n do
-                            if not (alive and S.AutoShot) then break end
-                            local idx = ((rotasi + k - 1) % #list) + 1
-                            task.spawn(kirim, baru, list[idx].inst)
-                        end
+                -- Musuh yang sudah sekarat dipisahkan dulu. Selama masih ada yang
+                -- sekarat, senjata lain tidak boleh menembak sama sekali, supaya
+                -- last hit dan tumpukan pasifnya jatuh ke senjata pamungkas.
+                local pamungkas = LAST_HIT and finishGun() or nil
+                local sekarat = {}
+                if pamungkas then
+                    local batas = ambangFinish()
+                    for _, e in ipairs(list) do
+                        if e.hp <= batas then sekarat[#sekarat+1] = e end
                     end
-                    tolakRun = 0
+                    table.sort(sekarat, function(a, b) return a.hp < b.hp end)
+                end
+
+                if #sekarat > 0 then
+                    local t2 = pakaiGun(pamungkas)
+                    if t2 then tool = t2 end
+                    local n2 = math.min(#sekarat, n)
+                    for k = 1, n2 * paket do
+                        if not (alive and S.AutoShot) then break end
+                        task.spawn(kirim, tool, sekarat[((k - 1) % n2) + 1].inst)
+                    end
+                    mode = "last hit " .. pamungkas.Name
+                    -- rotasi senjata sengaja dilewati selama ada yang sekarat
+                else
+
+                    for k = 1, n * paket do
+                        if not (alive and S.AutoShot) then break end
+                        local idx = ((rotasi + k - 1) % #list) + 1
+                        task.spawn(kirim, tool, list[idx].inst)
+                    end
+                    rotasi = (rotasi + n) % math.max(#list, 1)
+                    mode = "auto shot serbu"
+
+                    -- Jatah dihitung per senjata yang dipegang, dan senjata yang
+                    -- baru di-equip jatahnya langsung utuh, terukur di dump 6. Jadi
+                    -- begitu senjata ini ditolak, pindah saja. Dengan ambang 1,
+                    -- celah sniper yang tersendat langsung ditambal senjata lain,
+                    -- lalu giliran berikutnya kembali ke sniper.
+                    if ROTASI_GUN and tolakRun >= math.max(1, math.floor(ROT_AMBANG)) then
+                        local baru = gantiGun(tool)
+                        if baru then
+                            tool = baru
+                            mode = "auto shot serbu " .. baru.Name
+                            -- jatah senjata baru masih utuh, jangan tunggu siklus
+                            -- berikutnya, langsung pakai sekarang juga
+                            for k = 1, n do
+                                if not (alive and S.AutoShot) then break end
+                                local idx = ((rotasi + k - 1) % #list) + 1
+                                task.spawn(kirim, baru, list[idx].inst)
+                            end
+                        end
+                        tolakRun = 0
+                    end
+
                 end
             else
                 -- Mode pintar dan sapu: satu paket banyak titik, damage dibagi
@@ -1505,6 +1589,30 @@ end)
 
 geser(pCombat, "Ambang Rotasi", "penolakan beruntun sebelum ganti senjata, 1 paling mulus",
     1, 12, 1, function() return ROT_AMBANG end, function(v) ROT_AMBANG = v end, "%d")
+
+local lhCard = kartu(pCombat, 58)
+teks(lhCard, "Last Hit Sniper", 13, T.text, 14, 10, -140, true)
+teks(lhCard, "musuh sekarat ditutup sniper, biar pasif damage-nya menumpuk", 11, T.dim, 14, 30, -140)
+local lhBtn = Instance.new("TextButton")
+lhBtn.Size = UDim2.fromOffset(120, 26)
+lhBtn.AnchorPoint = Vector2.new(1, 0.5)
+lhBtn.Position = UDim2.new(1, -14, 0.5, 0)
+lhBtn.BackgroundColor3 = T.card2
+lhBtn.BorderSizePixel = 0
+lhBtn.AutoButtonColor = false
+lhBtn.Font = Enum.Font.GothamBold
+lhBtn.TextSize = 11
+lhBtn.Parent = lhCard
+Instance.new("UICorner", lhBtn).CornerRadius = UDim.new(0, 8)
+local function catLh()
+    lhBtn.Text = LAST_HIT and "ON" or "OFF"
+    lhBtn.TextColor3 = LAST_HIT and T.ok or T.dim
+end
+catLh()
+lhBtn.MouseButton1Click:Connect(function()
+    LAST_HIT = not LAST_HIT
+    catLh()
+end)
 
 local equipCard = kartu(pCombat, 58)
 teks(equipCard, "Auto Equip Senjata", 13, T.text, 14, 10, -140, true)
