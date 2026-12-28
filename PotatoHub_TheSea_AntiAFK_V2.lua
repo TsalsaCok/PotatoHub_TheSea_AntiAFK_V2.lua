@@ -507,6 +507,8 @@ local MAX_TARGETS = 1       -- berapa musuh ditembak dalam satu siklus
 local SHOTS_PER   = 1       -- berapa peluru dikirim ke tiap musuh
 local SHOT_MODE   = "serbu" -- serbu | pintar | sapu
 local PULIH       = 0.35    -- jeda saat ditolak, diukur 0,31 detik di dump 5
+local ROTASI_GUN  = true    -- jatah tembakan dihitung per senjata, jadi ganti
+                            -- senjata saat ditolak jauh lebih cepat daripada menunggu
 local DMG_EST     = 70      -- perkiraan total damage per paket, dikoreksi sendiri
 local rotasi      = 0       -- penggeser urutan target antar siklus
 local readyAt     = 0       -- waktu unix saat senjata siap lagi, dari server
@@ -534,6 +536,48 @@ local function pickGun()
         if h then pcall(function() h:EquipTool(b) end) end
         task.wait(0.25)
         return gunOf(char())
+    end
+    return nil
+end
+
+-- Terbukti di dump keenam: sesudah sniper ditolak, memakai Handle senjata
+-- lain tanpa equip tetap ditolak, tapi begitu senjata lain benar-benar
+-- dipegang, tembakan langsung diterima. Jadi jatahnya milik senjata, bukan
+-- pemain, dan damage yang dipakai server adalah damage senjata yang dipegang.
+local function daftarGun()
+    local out = {}
+    local c = char()
+    if c then
+        for _, t in ipairs(c:GetChildren()) do
+            if t:IsA("Tool") and t:GetAttribute("IsGun") == true and t:FindFirstChild("Handle") then
+                out[#out+1] = t
+            end
+        end
+    end
+    local bp = LP:FindFirstChildOfClass("Backpack")
+    if bp then
+        for _, t in ipairs(bp:GetChildren()) do
+            if t:IsA("Tool") and t:GetAttribute("IsGun") == true and t:FindFirstChild("Handle") then
+                out[#out+1] = t
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        return (tonumber(a:GetAttribute("Damage")) or 0) > (tonumber(b:GetAttribute("Damage")) or 0)
+    end)
+    return out
+end
+
+-- pegang senjata lain, kembalikan tool barunya
+local function gantiGun(sekarang)
+    local list = daftarGun()
+    if #list < 2 then return nil end
+    local h = hum(); if not h then return nil end
+    for _, t in ipairs(list) do
+        if t ~= sekarang then
+            pcall(function() h:EquipTool(t) end)
+            return t
+        end
     end
     return nil
 end
@@ -835,8 +879,16 @@ task.spawn(function()
                             gagal = 0
                         elseif hasil == "tolak" then
                             gagal = gagal + 1
-                            if gagal >= 3 then break end
-                            task.wait(PULIH)
+                            if gagal >= 4 then break end
+                            local baru = ROTASI_GUN and gantiGun(tool) or nil
+                            if baru then
+                                -- jatah senjata baru masih utuh, jadi lanjut
+                                -- tanpa menunggu sama sekali
+                                tool = baru
+                                mode = "auto shot serbu " .. baru.Name
+                            else
+                                task.wait(PULIH)
+                            end
                         else
                             break
                         end
@@ -1395,6 +1447,30 @@ catAim()
 aimBtn.MouseButton1Click:Connect(function()
     AIM_MODE = (AIM_MODE == "target") and "moncong" or "target"
     catAim()
+end)
+
+local rotCard = kartu(pCombat, 58)
+teks(rotCard, "Rotasi Senjata", 13, T.text, 14, 10, -140, true)
+teks(rotCard, "ganti senjata saat ditolak, jatahnya dihitung per senjata", 11, T.dim, 14, 30, -140)
+local rotBtn = Instance.new("TextButton")
+rotBtn.Size = UDim2.fromOffset(120, 26)
+rotBtn.AnchorPoint = Vector2.new(1, 0.5)
+rotBtn.Position = UDim2.new(1, -14, 0.5, 0)
+rotBtn.BackgroundColor3 = T.card2
+rotBtn.BorderSizePixel = 0
+rotBtn.AutoButtonColor = false
+rotBtn.Font = Enum.Font.GothamBold
+rotBtn.TextSize = 11
+rotBtn.Parent = rotCard
+Instance.new("UICorner", rotBtn).CornerRadius = UDim.new(0, 8)
+local function catRot()
+    rotBtn.Text = ROTASI_GUN and "ON" or "OFF"
+    rotBtn.TextColor3 = ROTASI_GUN and T.ok or T.dim
+end
+catRot()
+rotBtn.MouseButton1Click:Connect(function()
+    ROTASI_GUN = not ROTASI_GUN
+    catRot()
 end)
 
 local equipCard = kartu(pCombat, 58)
