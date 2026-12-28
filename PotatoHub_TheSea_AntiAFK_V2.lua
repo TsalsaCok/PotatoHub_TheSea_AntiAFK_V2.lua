@@ -16,7 +16,11 @@ local alive = true
 local conns = {}
 local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; return c end
 
+<<<<<<< HEAD
 local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false }
+=======
+local S = { Chest=false, Fly=false, ESP=false, NoFog=false }
+>>>>>>> 6551fde41cd9b47acd41851842607f0ef550dcfb
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -441,6 +445,7 @@ task.spawn(function()
     end
 end)
 
+<<<<<<< HEAD
 -- ================= NO SHADOW =================
 -- Mematikan bayangan dan mengangkat cahaya ambient supaya sudut-sudut gelap
 -- ikut terlihat. Yang diubah tetap hanya Lighting, jadi texture objek utuh:
@@ -636,6 +641,8 @@ task.spawn(function()
     end
 end)
 
+=======
+>>>>>>> 6551fde41cd9b47acd41851842607f0ef550dcfb
 -- ================= MAIN LOOP =================
 task.spawn(function()
     while alive do
@@ -775,7 +782,10 @@ end)
 section("Visuals")
 tg("ESP", "Item ESP", "loot blue, chests gold, creatures red + distance")
 tg("NoFog", "No Fog", "kabut hilang, texture tetap utuh, jarak pandang terbuka")
+<<<<<<< HEAD
 tg("NoShadow", "No Shadow", "bayangan mati + ambient naik, area gelap jadi terlihat")
+=======
+>>>>>>> 6551fde41cd9b47acd41851842607f0ef550dcfb
 
 section("Misc")
 btn("Reset Chest List", function(b)
@@ -870,7 +880,11 @@ bind(RunS.Heartbeat, function()
     nextStat = os.clock() + 0.2
     local h = hum()
     stat.Text = string.format(
+<<<<<<< HEAD
         "  %s\n  Food %d   O2 %d   HP %s\n  chests %d   tembakan %d\n  %s",
+=======
+        "  %s\n  Food %d   O2 %d   HP %s\n  chests opened %d\n  %s",
+>>>>>>> 6551fde41cd9b47acd41851842607f0ef550dcfb
         mode,
         math.floor(tonumber(att("Food")) or 0),
         math.floor(tonumber(att("O2")) or 0),
@@ -886,7 +900,10 @@ local function u()
     for k in pairs(S) do S[k] = false end
     pcall(stopFly)
     pcall(fogRestore)
+<<<<<<< HEAD
     pcall(shadowRestore)
+=======
+>>>>>>> 6551fde41cd9b47acd41851842607f0ef550dcfb
     pcall(espClear)
     pcall(function() if espBoard then espBoard:Destroy() end end)
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
