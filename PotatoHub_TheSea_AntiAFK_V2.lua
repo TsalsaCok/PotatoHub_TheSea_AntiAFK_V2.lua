@@ -16,7 +16,7 @@ local alive = true
 local conns = {}
 local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; return c end
 
-local S = { Chest=false, Fly=false, ESP=false }
+local S = { Chest=false, Fly=false, ESP=false, NoFog=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -340,6 +340,107 @@ task.spawn(function()
     end
 end)
 
+-- ================= NO FOG =================
+-- Hanya properti Lighting yang disentuh: fog jarak, Atmosphere, dan
+-- DepthOfField. Material/texture objek tidak diubah sama sekali, jadi benda
+-- jauh tetap tampil utuh dengan tekstur aslinya, cuma kabutnya yang hilang.
+local Lighting = game:GetService("Lighting")
+
+local FOG_FAR   = 1e6     -- FogEnd sejauh ini artinya praktis tanpa kabut
+local fogSaved  = nil     -- nilai asli Lighting
+local atmoSaved = {}      -- nilai asli tiap Atmosphere
+local dofSaved  = {}      -- nilai asli tiap DepthOfFieldEffect
+local streamTold = false
+
+local function fogCollect()
+    if not fogSaved then
+        fogSaved = { FogEnd = Lighting.FogEnd, FogStart = Lighting.FogStart }
+    end
+    for _, v in ipairs(Lighting:GetDescendants()) do
+        if v:IsA("Atmosphere") then
+            if atmoSaved[v] == nil then
+                atmoSaved[v] = { Density = v.Density, Haze = v.Haze, Glare = v.Glare }
+            end
+        elseif v:IsA("DepthOfFieldEffect") then
+            if dofSaved[v] == nil then dofSaved[v] = v.Enabled end
+        end
+    end
+end
+
+-- Kalau game pakai streaming, kabut bukan satu-satunya yang menyembunyikan
+-- objek jauh. Ini cuma dilaporkan, tidak diubah.
+local function streamCheck()
+    if streamTold then return end
+    streamTold = true
+    local ok, on = pcall(function() return Workspace.StreamingEnabled end)
+    if ok and on then
+        local okr, r = pcall(function() return Workspace.StreamingTargetRadius end)
+        say("no fog aktif. game pakai streaming (radius %s), objek sangat jauh bisa tetap belum dimuat",
+            okr and tostring(r) or "?")
+    else
+        say("no fog aktif")
+    end
+end
+
+local function fogApply()
+    fogCollect()
+    if Lighting.FogStart ~= 0 then Lighting.FogStart = 0 end
+    if Lighting.FogEnd < FOG_FAR then Lighting.FogEnd = FOG_FAR end
+    for v in pairs(atmoSaved) do
+        if v.Parent then
+            if v.Density ~= 0 then v.Density = 0 end
+            if v.Haze ~= 0 then v.Haze = 0 end
+            if v.Glare ~= 0 then v.Glare = 0 end
+        end
+    end
+    for v in pairs(dofSaved) do
+        if v.Parent and v.Enabled then v.Enabled = false end
+    end
+end
+
+local function fogRestore()
+    if fogSaved then
+        pcall(function()
+            Lighting.FogEnd = fogSaved.FogEnd
+            Lighting.FogStart = fogSaved.FogStart
+        end)
+        fogSaved = nil
+    end
+    for v, old in pairs(atmoSaved) do
+        pcall(function()
+            if v.Parent then
+                v.Density = old.Density
+                v.Haze = old.Haze
+                v.Glare = old.Glare
+            end
+        end)
+        atmoSaved[v] = nil
+    end
+    for v, old in pairs(dofSaved) do
+        pcall(function() if v.Parent then v.Enabled = old end end)
+        dofSaved[v] = nil
+    end
+    streamTold = false
+end
+
+-- loop ringan: game suka menimpa nilai Lighting lagi, jadi dipasang ulang
+task.spawn(function()
+    local wasOn = false
+    while alive do
+        pcall(function()
+            if S.NoFog then
+                if not wasOn then streamCheck() end
+                wasOn = true
+                fogApply()
+            elseif wasOn then
+                wasOn = false
+                fogRestore()
+            end
+        end)
+        task.wait(0.5)
+    end
+end)
+
 -- ================= MAIN LOOP =================
 task.spawn(function()
     while alive do
@@ -448,6 +549,7 @@ end)
 
 section("Visuals")
 tg("ESP", "Item ESP", "loot blue, chests gold, creatures red + distance")
+tg("NoFog", "No Fog", "kabut hilang, texture tetap utuh, jarak pandang terbuka")
 
 section("Misc")
 btn("Reset Chest List", function(b)
@@ -556,6 +658,7 @@ local function u()
     alive = false
     for k in pairs(S) do S[k] = false end
     pcall(stopFly)
+    pcall(fogRestore)
     pcall(espClear)
     pcall(function() if espBoard then espBoard:Destroy() end end)
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
