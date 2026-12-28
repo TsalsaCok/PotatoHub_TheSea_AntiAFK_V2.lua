@@ -310,7 +310,7 @@ task.spawn(function()
             local cc = Workspace:FindFirstChild("CreatureContainer")
             if cc then
                 for _, m in ipairs(cc:GetChildren()) do
-                    if m:IsA("Model") then
+                    if m:IsA("Model") and not string.match(m.Name, "_CLIENT$") then
                         local h = m:FindFirstChildOfClass("Humanoid")
                         if (not h) or h.Health > 0 then
                             local p = pivotOf(m)
@@ -516,6 +516,10 @@ local dmgPamungkas = 0      -- damage terbesar satu paket senjata pamungkas. Kal
                             -- pasifnya memang menumpuk, angka ini naik terus
 local killPamungkas = 0     -- musuh yang mati saat senjata pamungkas dipegang
 local lajuOk = 0            -- paket lolos per detik, dari jendela laporan terakhir
+local dmgAwal = nil         -- attribute Damage senjata pamungkas saat script mulai.
+                            -- Terukur di dump 7: angka itu naik 1 tiap kali
+                            -- senjata itu yang membunuh, jadi dia tumpukan pasif
+                            -- yang sesungguhnya, bukan tebakan dari HP musuh.
 local ROT_AMBANG  = 1       -- berapa penolakan beruntun sebelum senjata diganti.
                             -- 1 membuat aliran damage paling mulus, karena celah
                             -- sniper langsung ditambal senjata lain. Angka besar
@@ -662,30 +666,80 @@ end
 -- Hitbox 5x6x5 membungkus seluruh badan, jadi paling mudah kena raycast server
 local function aimPart(m)
     return m:FindFirstChild("Hitbox")
+        or m:FindFirstChild("Root")
         or m:FindFirstChild("HumanoidRootPart")
         or m:FindFirstChild("Torso")
         or partOf(m)
 end
 
--- daftar musuh hidup dalam jangkauan, diurutkan dari yang terdekat
+-- HP sebuah makhluk, dari dua tempat yang berbeda. Terukur di dump 8: hanya 5
+-- dari 27 penghuni CreatureContainer yang punya Humanoid. Burung, hiu, kepiting,
+-- dan babi hutan menyimpan HP di anak bernama Health bertipe NumberValue, dengan
+-- attribute Max sebagai HP penuhnya. Makhluk ber-Humanoid pun punya Health itu,
+-- jadi Humanoid didahulukan dan NumberValue jadi cadangannya.
+local function hpOf(m)
+    local h = m:FindFirstChildOfClass("Humanoid")
+    if h then return h.Health, h.MaxHealth end
+    local hv = m:FindFirstChild("Health")
+    if hv and (hv:IsA("NumberValue") or hv:IsA("IntValue")) then
+        return hv.Value, (tonumber(hv:GetAttribute("Max")) or hv.Value)
+    end
+    return nil, nil
+end
+
+local function hidupkah(m)
+    if not (m and m.Parent) then return false end
+    local h = hpOf(m)
+    return h ~= nil and h > 0
+end
+
+-- Daftar musuh hidup dalam jangkauan, diurutkan dari yang terdekat.
+--
+-- Tiap makhluk hadir dua kali di CreatureContainer: satu model logika yang
+-- memegang Health dan sebuah Root tak terlihat sebagai kotak kena, dan satu
+-- kembaran bernama <nama>_CLIENT yang cuma berisi mesh tampilan. Kembaran itu
+-- dibuang kalau model logikanya ada di dekatnya, supaya satu makhluk tidak
+-- ditembak dua kali dan jatah paket tidak terbuang.
 local function enemyList()
     local out = {}
     local hp = hrp(); if not hp then return out end
     local cc = Workspace:FindFirstChild("CreatureContainer"); if not cc then return out end
+
+    local pokok, calon = {}, {}
     for _, m in ipairs(cc:GetChildren()) do
         if m:IsA("Model") then
-            local h = m:FindFirstChildOfClass("Humanoid")
-            if h and h.Health > 0 then
-                local p = aimPart(m)
-                if p then
-                    local d = (p.Position - hp.Position).Magnitude
-                    if d <= SHOOT_RANGE then
-                        out[#out+1] = { inst = m, d = d, hp = h.Health, hum = h }
-                    end
+            local h = hpOf(m)
+            local p = aimPart(m)
+            if h and h > 0 and p then
+                local dasar = string.match(m.Name, "^(.-)_CLIENT$")
+                calon[#calon+1] = { inst = m, part = p, hp = h,
+                                    kembar = (dasar ~= nil), dasar = dasar or m.Name }
+                if not dasar then
+                    pokok[m.Name] = pokok[m.Name] or {}
+                    table.insert(pokok[m.Name], p.Position)
                 end
             end
         end
     end
+
+    for _, e in ipairs(calon) do
+        local lewati = false
+        if e.kembar then
+            local daftar = pokok[e.dasar]
+            if daftar then
+                for _, pos in ipairs(daftar) do
+                    if (pos - e.part.Position).Magnitude <= 14 then lewati = true break end
+                end
+            end
+        end
+        if not lewati then
+            local d = (e.part.Position - hp.Position).Magnitude
+            if d <= SHOOT_RANGE then
+                out[#out+1] = { inst = e.inst, d = d, hp = e.hp }
+            end
+        end
+    end
+
     table.sort(out, function(a, b) return a.d < b.d end)
     return out
 end
@@ -810,8 +864,7 @@ local function testShot()
     if not network() then return "network tidak ketemu" end
     local target, d = nearestEnemy()
     if not target then return "tidak ada musuh dalam " .. SHOOT_RANGE .. " studs" end
-    local h = target:FindFirstChildOfClass("Humanoid")
-    local before = h and h.Health or 0
+    local before = hpOf(target) or 0
     local ok, res = shootAt(tool, target)
     if not ok then return "gagal kirim" end
     local jenis = bacaBalasan(res)
@@ -823,7 +876,7 @@ local function testShot()
         return string.format("server membalas %q, bukan konfirmasi kena", res)
     end
     task.wait(0.5)
-    local after = h and h.Health or 0
+    local after = (target.Parent and hpOf(target)) or 0
     if after < before then
         return string.format("KENA %s, HP %.1f -> %.1f (jarak %.0f)", target.Name, before, after, d)
     end
@@ -863,14 +916,14 @@ task.spawn(function()
             local pegang = gunOf(char())
             local pamungkas = finishGun()
             for _, m in ipairs(cc:GetChildren()) do
-                if m:IsA("Model") then
-                    local h = m:FindFirstChildOfClass("Humanoid")
-                    if h then
-                        hidup[m] = h.Health
+                if m:IsA("Model") and not string.match(m.Name, "_CLIENT$") then
+                    local nyawa = hpOf(m)
+                    if nyawa then
+                        hidup[m] = nyawa
                         local lalu = hpLalu[m]
                         if lalu then
-                            if h.Health < lalu - 0.05 then
-                                local turun = lalu - h.Health
+                            if nyawa < lalu - 0.05 then
+                                local turun = lalu - nyawa
                                 dmgAkum = dmgAkum + turun
                                 -- batas sekarat ditebak dari damage nyata senjata
                                 -- lain, bukan cuma dari attribute
@@ -880,7 +933,7 @@ task.spawn(function()
                                     if turun > dmgPamungkas then dmgPamungkas = turun end
                                 end
                             end
-                            if lalu > 0 and h.Health <= 0 then
+                            if lalu > 0 and nyawa <= 0 then
                                 stats.kills = stats.kills + 1
                                 if pegang and pegang == pamungkas then
                                     killPamungkas = killPamungkas + 1
@@ -915,8 +968,7 @@ task.spawn(function()
     -- berangkat pada cap waktu yang sama, jadi tiap paket dikirim di utas sendiri
     -- dan balasannya dihitung di situ juga.
     local function kirim(tool, inst)
-        local h = inst.Parent and inst:FindFirstChildOfClass("Humanoid")
-        if (not h) or h.Health <= 0 then return nil end
+        if not hidupkah(inst) then return nil end
         local ok2, res = shootMany(tool, { inst })
         if not ok2 then return nil end
         stats.shots = stats.shots + 1
@@ -1025,8 +1077,7 @@ task.spawn(function()
                     if not (alive and S.AutoShot) then break end
                     local targets = {}
                     for _, inst in ipairs(grup) do
-                        local hh = inst.Parent and inst:FindFirstChildOfClass("Humanoid")
-                        if hh and hh.Health > 0 then targets[#targets+1] = inst end
+                        if hidupkah(inst) then targets[#targets+1] = inst end
                     end
                     if #targets == 0 then break end
                     task.spawn(function()
@@ -1128,7 +1179,7 @@ mstroke.Thickness = 1
 -- kecil dan setengah tembus pandang supaya tidak menutupi layar. Bisa digeser,
 -- dan tombol H menyembunyikannya.
 local hud = Instance.new("Frame")
-hud.Size = UDim2.fromOffset(196, 60)
+hud.Size = UDim2.fromOffset(212, 76)
 hud.Position = UDim2.new(1, -210, 0, 12)
 hud.BackgroundColor3 = T.bg
 hud.BackgroundTransparency = 0.3
@@ -1185,14 +1236,20 @@ bind(RunS.Heartbeat, function()
     if not hud.Visible then return end
     local list = enemyList()
     local pam = finishGun()
+    local dmgAttr = pam and tonumber(pam:GetAttribute("Damage")) or nil
+    if dmgAttr and not dmgAwal then dmgAwal = dmgAttr end
+    local streak = tonumber(LP:GetAttribute("Streak")) or 0
     hudTxt.Text = string.format(
         '<font color="#8A96A3">MUSUH</font>  %d  <font color="#8A96A3">dalam %d st, terdekat</font> %s\n'
-        .. '<font color="#8A96A3">%s</font>  dmg %.0f  <font color="#8A96A3">kill</font> %d\n'
+        .. '<font color="#8A96A3">%s</font>  tumpukan %s  <font color="#8A96A3">naik</font> %s\n'
+        .. '<font color="#8A96A3">STREAK</font>  %d  <font color="#8A96A3">kill</font> %d  <font color="#8A96A3">dmg nyata</font> %.0f\n'
         .. '<font color="#8A96A3">LOLOS</font>  %.1f paket/dtk',
         #list, math.floor(SHOOT_RANGE),
         list[1] and string.format("%.0f st", list[1].d) or "-",
         pam and string.upper(pam.Name) or "PAMUNGKAS",
-        dmgPamungkas, killPamungkas, lajuOk)
+        dmgAttr and string.format("%.0f", dmgAttr) or "-",
+        (dmgAttr and dmgAwal) and string.format("+%.0f", dmgAttr - dmgAwal) or "-",
+        streak, killPamungkas, dmgPamungkas, lajuOk)
 end)
 
 -- ---------- title bar ----------
@@ -1579,8 +1636,8 @@ tombol(pCombat, "TES 1 TEMBAK", "kirim satu paket lalu laporkan HP musuh sebelum
 end)
 geser(pCombat, "Paket per Siklus", "berapa kali menembak tiap putaran, tiap paket total damage-nya tetap",
     1, 5, 1, function() return SHOTS_PER end, function(v) SHOTS_PER = v end, "%d")
-geser(pCombat, "Jarak Tembak (Studs)", "musuh di luar jarak ini tidak dibidik",
-    50, 900, 25, function() return SHOOT_RANGE end, function(v) SHOOT_RANGE = v end, "%d")
+geser(pCombat, "Jarak Tembak (Studs)", "musuh di luar jarak ini tidak dibidik, coba naikkan pelan-pelan",
+    50, 5000, 50, function() return SHOOT_RANGE end, function(v) SHOOT_RANGE = v end, "%d")
 geser(pCombat, "Jeda Siklus", "detik antar siklus, 0,1 mengikuti tick server",
     0.05, 1, 0.05, function() return SHOOT_GAP end, function(v) SHOOT_GAP = v end, "%.2f s")
 
