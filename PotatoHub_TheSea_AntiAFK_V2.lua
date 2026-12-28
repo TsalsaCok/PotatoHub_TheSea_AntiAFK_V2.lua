@@ -507,7 +507,12 @@ local MAX_TARGETS = 1       -- berapa musuh ditembak dalam satu siklus
 local SHOTS_PER   = 1       -- berapa paket dikirim ke tiap musuh per siklus
 local SHOT_MODE   = "serbu" -- serbu | pintar | sapu
 local ROTASI_GUN  = true    -- jatah dihitung per senjata, jadi senjata diganti
-                            -- kalau penolakan sudah beruntun panjang
+                            -- begitu penolakan beruntun mencapai ambang
+local ROT_AMBANG  = 1       -- berapa penolakan beruntun sebelum senjata diganti.
+                            -- 1 membuat aliran damage paling mulus, karena celah
+                            -- sniper langsung ditambal senjata lain. Angka besar
+                            -- membuat script bertahan di senjata ber-damage
+                            -- tertinggi walau tersendat.
 local DMG_EST     = 70      -- perkiraan damage per paket, dikoreksi sendiri
 local rotasi      = 0       -- penggeser urutan target antar siklus
 
@@ -893,14 +898,23 @@ task.spawn(function()
                 rotasi = (rotasi + n) % math.max(#list, 1)
                 mode = "auto shot serbu"
 
-                -- Ganti senjata hanya kalau penolakan benar-benar panjang,
-                -- kira-kira satu detik penuh tanpa satu pun paket lolos.
-                -- Jatah dihitung per senjata, jadi ini membuka jatah baru.
-                if ROTASI_GUN and tolakRun >= 12 then
+                -- Jatah dihitung per senjata yang dipegang, dan senjata yang
+                -- baru di-equip jatahnya langsung utuh, terukur di dump 6. Jadi
+                -- begitu senjata ini ditolak, pindah saja. Dengan ambang 1,
+                -- celah sniper yang tersendat langsung ditambal senjata lain,
+                -- lalu giliran berikutnya kembali ke sniper.
+                if ROTASI_GUN and tolakRun >= math.max(1, math.floor(ROT_AMBANG)) then
                     local baru = gantiGun(tool)
                     if baru then
                         tool = baru
                         mode = "auto shot serbu " .. baru.Name
+                        -- jatah senjata baru masih utuh, jangan tunggu siklus
+                        -- berikutnya, langsung pakai sekarang juga
+                        for k = 1, n do
+                            if not (alive and S.AutoShot) then break end
+                            local idx = ((rotasi + k - 1) % #list) + 1
+                            task.spawn(kirim, baru, list[idx].inst)
+                        end
                     end
                     tolakRun = 0
                 end
@@ -1467,7 +1481,7 @@ end)
 
 local rotCard = kartu(pCombat, 58)
 teks(rotCard, "Rotasi Senjata", 13, T.text, 14, 10, -140, true)
-teks(rotCard, "ganti senjata saat ditolak, jatahnya dihitung per senjata", 11, T.dim, 14, 30, -140)
+teks(rotCard, "senjata baru jatahnya langsung utuh, celah sniper tertambal", 11, T.dim, 14, 30, -140)
 local rotBtn = Instance.new("TextButton")
 rotBtn.Size = UDim2.fromOffset(120, 26)
 rotBtn.AnchorPoint = Vector2.new(1, 0.5)
@@ -1488,6 +1502,9 @@ rotBtn.MouseButton1Click:Connect(function()
     ROTASI_GUN = not ROTASI_GUN
     catRot()
 end)
+
+geser(pCombat, "Ambang Rotasi", "penolakan beruntun sebelum ganti senjata, 1 paling mulus",
+    1, 12, 1, function() return ROT_AMBANG end, function(v) ROT_AMBANG = v end, "%d")
 
 local equipCard = kartu(pCombat, 58)
 teks(equipCard, "Auto Equip Senjata", 13, T.text, 14, 10, -140, true)
