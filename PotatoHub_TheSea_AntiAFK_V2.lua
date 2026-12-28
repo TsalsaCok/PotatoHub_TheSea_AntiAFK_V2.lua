@@ -16,7 +16,7 @@ local alive = true
 local conns = {}
 local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; return c end
 
-local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false }
+local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false, ExploitWeapon=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -503,6 +503,8 @@ end)
 local SHOOT_RANGE = 250     -- jarak maksimum pencarian musuh
 local SHOOT_GAP   = 0.35    -- jeda antar tembakan, jangan di bawah 0.11
 local AUTO_EQUIP  = false   -- kalau true, senjata di Backpack dipegang otomatis
+local MAX_TARGETS = 1       -- berapa musuh ditembak dalam satu siklus
+local SHOTS_PER   = 1       -- berapa peluru dikirim ke tiap musuh
 
 local function gunOf(parent)
     if not parent then return nil end
@@ -555,10 +557,11 @@ local function aimPart(m)
         or partOf(m)
 end
 
-local function nearestEnemy()
-    local hp = hrp(); if not hp then return nil end
-    local cc = Workspace:FindFirstChild("CreatureContainer"); if not cc then return nil end
-    local best, bestD = nil, math.huge
+-- daftar musuh hidup dalam jangkauan, diurutkan dari yang terdekat
+local function enemyList()
+    local out = {}
+    local hp = hrp(); if not hp then return out end
+    local cc = Workspace:FindFirstChild("CreatureContainer"); if not cc then return out end
     for _, m in ipairs(cc:GetChildren()) do
         if m:IsA("Model") then
             local h = m:FindFirstChildOfClass("Humanoid")
@@ -566,12 +569,20 @@ local function nearestEnemy()
                 local p = aimPart(m)
                 if p then
                     local d = (p.Position - hp.Position).Magnitude
-                    if d <= SHOOT_RANGE and d < bestD then best, bestD = m, d end
+                    if d <= SHOOT_RANGE then out[#out+1] = { inst = m, d = d } end
                 end
             end
         end
     end
-    return best, bestD
+    table.sort(out, function(a, b) return a.d < b.d end)
+    return out
+end
+
+local function nearestEnemy()
+    local list = enemyList()
+    local first = list[1]
+    if not first then return nil end
+    return first.inst, first.d
 end
 
 -- Satu paket, satu arah. Dipakai oleh loop maupun tombol tes.
@@ -624,6 +635,25 @@ local function testShot()
     return string.format("terkirim tapi HP %s tidak turun (%.1f, jarak %.0f)", target.Name, before, d)
 end
 
+-- Exploit Weapon: menghapus penanda Reloading dan Firing di tool yang dipegang
+-- supaya loop tidak pernah menunggu. Attribute ini milik client, server punya
+-- hitungannya sendiri, jadi ini menghilangkan jeda di sisi kita saja.
+task.spawn(function()
+    while alive do
+        pcall(function()
+            if not S.ExploitWeapon then return end
+            local c = char(); if not c then return end
+            for _, t in ipairs(c:GetChildren()) do
+                if t:IsA("Tool") then
+                    if t:GetAttribute("Reloading") == true then t:SetAttribute("Reloading", false) end
+                    if t:GetAttribute("Firing") == true then t:SetAttribute("Firing", false) end
+                end
+            end
+        end)
+        task.wait(0.1)
+    end
+end)
+
 task.spawn(function()
     local nextShot = 0
     while alive do
@@ -635,19 +665,30 @@ task.spawn(function()
 
             local tool = pickGun()
             if not tool then mode = "tidak ada senjata"; task.wait(0.5) return end
-            if gunBusy(tool) then mode = "senjata sibuk"; task.wait(0.15) return end
+            if not S.ExploitWeapon and gunBusy(tool) then
+                mode = "senjata sibuk"; task.wait(0.15) return
+            end
 
-            local target, d = nearestEnemy()
-            if not target then mode = "tidak ada musuh"; task.wait(0.5) return end
+            local list = enemyList()
+            if #list == 0 then mode = "tidak ada musuh"; task.wait(0.5) return end
 
             if os.clock() < nextShot then task.wait(0.05) return end
             nextShot = os.clock() + SHOOT_GAP
 
             mode = "auto shot"
-            local sent = shootAt(tool, target)
-            if sent then
-                stats.shots = stats.shots + 1
-                say("tembak %s (%.0f studs)", target.Name, d)
+            local kena = 0
+            local batas = math.min(#list, math.max(1, math.floor(MAX_TARGETS)))
+            for i = 1, batas do
+                local t = list[i]
+                for _ = 1, math.max(1, math.floor(SHOTS_PER)) do
+                    if shootAt(tool, t.inst) then
+                        stats.shots = stats.shots + 1
+                        kena = kena + 1
+                    end
+                end
+            end
+            if kena > 0 then
+                say("tembak %d musuh, %d peluru (terdekat %.0f studs)", batas, kena, list[1].d)
             end
         end)
         if not ok then mode = "err"; say("%s", tostring(err)) end
@@ -1092,10 +1133,17 @@ tombol(pCombat, "TES 1 TEMBAK", "kirim satu paket lalu laporkan HP musuh sebelum
         if b and b.Parent then b.Text = "    TES 1 TEMBAK" end
     end)
 end)
+geser(pCombat, "Shots", "berapa peluru dikirim ke tiap musuh tiap siklus",
+    1, 10, 1, function() return SHOTS_PER end, function(v) SHOTS_PER = v end, "%d")
 geser(pCombat, "Jarak Tembak (Studs)", "musuh di luar jarak ini tidak dibidik",
     50, 900, 25, function() return SHOOT_RANGE end, function(v) SHOOT_RANGE = v end, "%d")
 geser(pCombat, "Jeda Tembak", "detik antar tembakan, jangan di bawah 0,11",
     0.1, 2, 0.05, function() return SHOOT_GAP end, function(v) SHOOT_GAP = v end, "%.2f s")
+
+geser(pCombat, "Max Targets", "berapa musuh ditembak sekaligus dalam satu siklus",
+    1, 20, 1, function() return MAX_TARGETS end, function(v) MAX_TARGETS = v end, "%d")
+saklar(pCombat, "ExploitWeapon", "Exploit Weapon",
+    "hapus penanda Reloading dan Firing, jadi tidak ada jeda dari sisi client")
 
 local catAim, catEquip
 local aimCard = kartu(pCombat, 58)
