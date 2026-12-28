@@ -505,6 +505,8 @@ local SHOOT_GAP   = 0.35    -- jeda antar tembakan, jangan di bawah 0.11
 local AUTO_EQUIP  = false   -- kalau true, senjata di Backpack dipegang otomatis
 local MAX_TARGETS = 1       -- berapa musuh ditembak dalam satu siklus
 local SHOTS_PER   = 1       -- berapa peluru dikirim ke tiap musuh
+local SHOT_MODE   = "pintar" -- pintar | sapu | fokus
+local DMG_EST     = 70      -- perkiraan total damage per paket, dikoreksi sendiri
 local rotasi      = 0       -- penggeser urutan target antar siklus
 local readyAt     = 0       -- waktu unix saat senjata siap lagi, dari server
 
@@ -571,13 +573,46 @@ local function enemyList()
                 local p = aimPart(m)
                 if p then
                     local d = (p.Position - hp.Position).Magnitude
-                    if d <= SHOOT_RANGE then out[#out+1] = { inst = m, d = d } end
+                    if d <= SHOOT_RANGE then
+                        out[#out+1] = { inst = m, d = d, hp = h.Health, hum = h }
+                    end
                 end
             end
         end
     end
     table.sort(out, function(a, b) return a.d < b.d end)
     return out
+end
+
+-- Jumlah titik terbaik. Total damage per paket tetap, dibagi rata ke tiap
+-- titik, jadi N terbaik adalah N terbesar yang masih membunuh N musuh
+-- terlemah sekaligus: HP musuh ke-N <= total / N.
+local function pilihTarget(list)
+    local batas = math.max(1, math.floor(MAX_TARGETS))
+
+    if SHOT_MODE == "fokus" then
+        return { list[1].inst }, 1
+    end
+
+    if SHOT_MODE == "sapu" then
+        local out = {}
+        for i = 1, math.min(batas, #list) do out[#out+1] = list[i].inst end
+        return out, #out
+    end
+
+    -- pintar: urutkan dari HP terkecil, cari N terbesar yang semuanya mati
+    local lemah = {}
+    for _, e in ipairs(list) do lemah[#lemah+1] = e end
+    table.sort(lemah, function(a, b) return a.hp < b.hp end)
+
+    local terbaik = 1
+    for n = 1, math.min(batas, #lemah) do
+        if lemah[n].hp <= (DMG_EST / n) then terbaik = n end
+    end
+
+    local out = {}
+    for i = 1, terbaik do out[#out+1] = lemah[i].inst end
+    return out, terbaik
 end
 
 local function nearestEnemy()
@@ -598,22 +633,34 @@ end
 --               ternyata cuma kena kalau musuh kebetulan dekat dengan moncong.
 local AIM_MODE = "target"
 
-local function shootAt(tool, target)
+-- Satu paket bisa membawa banyak titik kena. Server memutar isinya dan
+-- membagi total damage rata ke tiap titik, jadi satu paket bisa mengenai
+-- beberapa musuh sekaligus asal HP mereka cukup rendah.
+local function shootMany(tool, targets)
     local handle, from = muzzlePos(tool)
-    if not handle or not from then return false, "tidak ada Handle" end
-    local p = aimPart(target)
-    if not p then return false, "tidak ada titik bidik" end
-    local to = p.Position
-    local delta = to - from
-    if delta.Magnitude < 0.1 then return false, "terlalu dekat" end
-    local dir = delta.Unit
-    local cf
-    if AIM_MODE == "moncong" then
-        cf = CFrame.lookAt(from, to)
-    else
-        cf = CFrame.lookAt(to, to + dir)
+    if not handle or not from then return false, nil, 0 end
+    local cfs = {}
+    for _, target in ipairs(targets) do
+        local p = aimPart(target)
+        if p then
+            local to = p.Position
+            local delta = to - from
+            if delta.Magnitude >= 0.1 then
+                if AIM_MODE == "moncong" then
+                    cfs[#cfs+1] = CFrame.lookAt(from, to)
+                else
+                    cfs[#cfs+1] = CFrame.lookAt(to, to + delta.Unit)
+                end
+            end
+        end
     end
-    local ok, res = invoke("ToolReplicator", "Gun", "Shoot", handle, { cf })
+    if #cfs == 0 then return false, nil, 0 end
+    local ok, res = invoke("ToolReplicator", "Gun", "Shoot", handle, cfs)
+    return ok, res, #cfs
+end
+
+local function shootAt(tool, target)
+    local ok, res = shootMany(tool, { target })
     return ok, res
 end
 
@@ -734,43 +781,61 @@ task.spawn(function()
             if os.clock() < nextShot then task.wait(0.05) return end
             nextShot = os.clock() + SHOOT_GAP
 
-            mode = "auto shot"
-            local diterima, ditolak = 0, 0
-            local batas = math.min(#list, math.max(1, math.floor(MAX_TARGETS)))
-            local peluru = math.max(1, math.floor(SHOTS_PER))
+            mode = "auto shot " .. SHOT_MODE
+            local diterima, ditolak, titikTotal = 0, 0, 0
+            local paket = math.max(1, math.floor(SHOTS_PER))
             local berhenti = false
 
-            for n = 1, batas do
+            for _ = 1, paket do
                 if berhenti then break end
-                -- target diputar tiap siklus supaya peluru tidak jatuh ke
-                -- musuh yang sama terus saat magasinnya kecil
-                local idx = ((rotasi + n - 1) % #list) + 1
-                local t = list[idx]
-                for _ = 1, peluru do
-                    local ok2, res = shootAt(tool, t.inst)
-                    if not ok2 then berhenti = true break end
-                    stats.shots = stats.shots + 1
-                    local jenis, sampai = bacaBalasan(res)
-                    if jenis == "tunggu" then
-                        readyAt = sampai
-                        berhenti = true
-                        break
-                    elseif jenis == "tolak" then
-                        ditolak = ditolak + 1
-                        berhenti = true
-                        -- magasin habis atau server menolak: jeda sebentar
-                        -- lalu coba lagi, jangan berhenti selamanya
-                        nextShot = os.clock() + math.max(SHOOT_GAP, 0.35)
-                        break
-                    else
-                        diterima = diterima + 1
+                local segar = enemyList()
+                if #segar == 0 then break end
+
+                local targets, jumlah = pilihTarget(segar)
+                if jumlah < 1 then break end
+
+                -- HP sebelum, untuk mengoreksi perkiraan total damage
+                local sebelum = {}
+                for i, t in ipairs(targets) do
+                    local h = t:FindFirstChildOfClass("Humanoid")
+                    sebelum[i] = h and h.Health or 0
+                end
+
+                local ok2, res, titik = shootMany(tool, targets)
+                if not ok2 then berhenti = true break end
+                stats.shots = stats.shots + 1
+                titikTotal = titikTotal + titik
+
+                local jenis, sampai = bacaBalasan(res)
+                if jenis == "tunggu" then
+                    readyAt = sampai
+                    berhenti = true
+                elseif jenis == "tolak" then
+                    ditolak = ditolak + 1
+                    berhenti = true
+                    -- magasin habis atau server menolak: jeda sebentar lalu
+                    -- coba lagi, jangan berhenti selamanya
+                    nextShot = os.clock() + math.max(SHOOT_GAP, 0.35)
+                else
+                    diterima = diterima + 1
+                    -- belajar dari hasilnya: total damage sebenarnya dipakai
+                    -- untuk menghitung jumlah titik di tembakan berikutnya
+                    task.wait(0.2)
+                    local turun = 0
+                    for i, t in ipairs(targets) do
+                        local h = t:FindFirstChildOfClass("Humanoid")
+                        local now = (h and h.Parent) and h.Health or 0
+                        if sebelum[i] > now then turun = turun + (sebelum[i] - now) end
+                    end
+                    if turun > 1 then
+                        DMG_EST = DMG_EST * 0.6 + turun * 0.4
                     end
                 end
             end
-            rotasi = (rotasi + math.max(1, diterima)) % math.max(1, #list)
 
             if diterima > 0 then
-                say("%d peluru masuk, magasin %s", diterima, (select(1, ammoInfo(tool))))
+                say("%d paket, %d titik, damage/paket ~%.0f, magasin %s",
+                    diterima, titikTotal, DMG_EST, (select(1, ammoInfo(tool))))
             elseif ditolak > 0 then
                 say("ditolak server, magasin %s", (select(1, ammoInfo(tool))))
             end
@@ -1217,17 +1282,52 @@ tombol(pCombat, "TES 1 TEMBAK", "kirim satu paket lalu laporkan HP musuh sebelum
         if b and b.Parent then b.Text = "    TES 1 TEMBAK" end
     end)
 end)
-geser(pCombat, "Shots", "berapa peluru dikirim ke tiap musuh tiap siklus",
-    1, 10, 1, function() return SHOTS_PER end, function(v) SHOTS_PER = v end, "%d")
+geser(pCombat, "Paket per Siklus", "berapa kali menembak tiap putaran, tiap paket total damage-nya tetap",
+    1, 5, 1, function() return SHOTS_PER end, function(v) SHOTS_PER = v end, "%d")
 geser(pCombat, "Jarak Tembak (Studs)", "musuh di luar jarak ini tidak dibidik",
     50, 900, 25, function() return SHOOT_RANGE end, function(v) SHOOT_RANGE = v end, "%d")
 geser(pCombat, "Jeda Tembak", "detik antar tembakan, jangan di bawah 0,11",
     0.1, 2, 0.05, function() return SHOOT_GAP end, function(v) SHOOT_GAP = v end, "%.2f s")
 
-geser(pCombat, "Max Targets", "berapa musuh ditembak sekaligus dalam satu siklus",
+geser(pCombat, "Max Targets", "batas titik dalam satu paket, dipakai mode Sapu dan Pintar",
     1, 20, 1, function() return MAX_TARGETS end, function(v) MAX_TARGETS = v end, "%d")
 saklar(pCombat, "ExploitWeapon", "Exploit Weapon",
     "hapus penanda Reloading dan Firing, jadi tidak ada jeda dari sisi client")
+
+local modeCard = kartu(pCombat, 58)
+teks(modeCard, "Mode Tembak", 13, T.text, 14, 10, -140, true)
+local modeKet = teks(modeCard, "", 11, T.dim, 14, 30, -140)
+local modeBtn = Instance.new("TextButton")
+modeBtn.Size = UDim2.fromOffset(120, 26)
+modeBtn.AnchorPoint = Vector2.new(1, 0.5)
+modeBtn.Position = UDim2.new(1, -14, 0.5, 0)
+modeBtn.BackgroundColor3 = T.card2
+modeBtn.BorderSizePixel = 0
+modeBtn.AutoButtonColor = false
+modeBtn.Font = Enum.Font.GothamBold
+modeBtn.TextSize = 11
+modeBtn.TextColor3 = T.acc
+modeBtn.Parent = modeCard
+Instance.new("UICorner", modeBtn).CornerRadius = UDim.new(0, 8)
+local function catMode()
+    if SHOT_MODE == "fokus" then
+        modeBtn.Text = "FOKUS"
+        modeKet.Text = "satu titik, bunuh cepat satu per satu"
+    elseif SHOT_MODE == "sapu" then
+        modeBtn.Text = "SAPU"
+        modeKet.Text = "titik sebanyak Max Targets, semua turun bareng"
+    else
+        modeBtn.Text = "PINTAR"
+        modeKet.Text = "jumlah titik dihitung sendiri, korban per paket paling banyak"
+    end
+end
+catMode()
+modeBtn.MouseButton1Click:Connect(function()
+    SHOT_MODE = (SHOT_MODE == "pintar") and "sapu"
+        or (SHOT_MODE == "sapu") and "fokus"
+        or "pintar"
+    catMode()
+end)
 
 local catAim, catEquip
 local aimCard = kartu(pCombat, 58)
