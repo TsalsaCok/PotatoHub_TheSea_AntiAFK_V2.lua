@@ -587,8 +587,9 @@ end
 -- Jumlah titik terbaik. Total damage per paket tetap, dibagi rata ke tiap
 -- titik, jadi N terbaik adalah N terbesar yang masih membunuh N musuh
 -- terlemah sekaligus: HP musuh ke-N <= total / N.
-local function pilihTarget(list)
+local function pilihTarget(list, paket)
     local batas = math.max(1, math.floor(MAX_TARGETS))
+    paket = math.max(1, paket or 1)
 
     if SHOT_MODE == "fokus" then
         return { list[1].inst }, 1
@@ -600,16 +601,22 @@ local function pilihTarget(list)
         return out, #out
     end
 
-    -- pintar: urutkan dari HP terkecil, cari N terbesar yang semuanya mati
+    -- Pintar. Damage satu paket dibagi rata ke tiap titik, jadi kalau kita
+    -- merencanakan P paket ke kelompok yang sama, tiap musuh menerima
+    -- P * damage / N. Dari situ N terbaik adalah N terbesar yang membuat
+    -- N musuh terlemah habis dalam P paket: HP musuh ke-N <= P * damage / N.
     local lemah = {}
     for _, e in ipairs(list) do lemah[#lemah+1] = e end
     table.sort(lemah, function(a, b) return a.hp < b.hp end)
 
+    local jatah = DMG_EST * paket
     local terbaik = 1
     for n = 1, math.min(batas, #lemah) do
-        if lemah[n].hp <= (DMG_EST / n) then terbaik = n end
+        if lemah[n].hp <= (jatah / n) then terbaik = n end
     end
 
+    -- Kalau satu pun tidak bisa dihabiskan, pukul yang paling lemah saja.
+    -- Itu cara tercepat mengurangi jumlah musuh yang menyerangmu.
     local out = {}
     for i = 1, terbaik do out[#out+1] = lemah[i].inst end
     return out, terbaik
@@ -782,17 +789,32 @@ task.spawn(function()
             nextShot = os.clock() + SHOOT_GAP
 
             mode = "auto shot " .. SHOT_MODE
-            local diterima, ditolak, titikTotal = 0, 0, 0
+            local diterima, ditolak, titikTotal, korban = 0, 0, 0, 0
             local paket = math.max(1, math.floor(SHOTS_PER))
             local berhenti = false
 
+            -- kelompok target dikunci sekali di awal siklus, supaya rencana
+            -- lintas paket benar-benar jatuh ke musuh yang sama
+            local awal = enemyList()
+            if #awal == 0 then mode = "tidak ada musuh"; task.wait(0.4) return end
+            local grup = select(1, pilihTarget(awal, paket))
+
             for _ = 1, paket do
                 if berhenti then break end
-                local segar = enemyList()
-                if #segar == 0 then break end
 
-                local targets, jumlah = pilihTarget(segar)
-                if jumlah < 1 then break end
+                -- buang yang sudah mati, isi lagi kalau grupnya menipis
+                local targets = {}
+                for _, inst in ipairs(grup) do
+                    local h = inst.Parent and inst:FindFirstChildOfClass("Humanoid")
+                    if h and h.Health > 0 then targets[#targets+1] = inst end
+                end
+                if #targets == 0 then
+                    local segar = enemyList()
+                    if #segar == 0 then break end
+                    grup = select(1, pilihTarget(segar, 1))
+                    targets = grup
+                end
+                if #targets == 0 then break end
 
                 -- HP sebelum, untuk mengoreksi perkiraan total damage
                 local sebelum = {}
@@ -830,12 +852,18 @@ task.spawn(function()
                     if turun > 1 then
                         DMG_EST = DMG_EST * 0.6 + turun * 0.4
                     end
+                    for i, t in ipairs(targets) do
+                        local h = t:FindFirstChildOfClass("Humanoid")
+                        if sebelum[i] > 0 and ((not h) or (not h.Parent) or h.Health <= 0) then
+                            korban = korban + 1
+                        end
+                    end
                 end
             end
 
             if diterima > 0 then
-                say("%d paket, %d titik, damage/paket ~%.0f, magasin %s",
-                    diterima, titikTotal, DMG_EST, (select(1, ammoInfo(tool))))
+                say("%d paket, %d titik, %d mati, damage/paket ~%.0f, magasin %s",
+                    diterima, titikTotal, korban, DMG_EST, (select(1, ammoInfo(tool))))
             elseif ditolak > 0 then
                 say("ditolak server, magasin %s", (select(1, ammoInfo(tool))))
             end
@@ -1318,7 +1346,7 @@ local function catMode()
         modeKet.Text = "titik sebanyak Max Targets, semua turun bareng"
     else
         modeBtn.Text = "PINTAR"
-        modeKet.Text = "jumlah titik dihitung sendiri, korban per paket paling banyak"
+        modeKet.Text = "kombo: titik dihitung lintas paket agar sebanyak mungkin mati"
     end
 end
 catMode()
