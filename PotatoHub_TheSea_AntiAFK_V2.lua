@@ -677,159 +677,535 @@ task.spawn(function()
     end
 end)
 
--- ================= GUI =================
+-- ================= GUI (ArchHub) =================
+local T = {
+    bg    = Color3.fromRGB(23, 26, 31),
+    side  = Color3.fromRGB(17, 19, 23),
+    card  = Color3.fromRGB(34, 39, 46),
+    card2 = Color3.fromRGB(43, 49, 58),
+    text  = Color3.fromRGB(236, 240, 245),
+    dim   = Color3.fromRGB(138, 150, 163),
+    acc   = Color3.fromRGB(240, 162, 59),
+    ok    = Color3.fromRGB(120, 220, 120),
+    off   = Color3.fromRGB(86, 94, 106),
+}
+
 local hui = (typeof(gethui)=="function") and gethui() or game:GetService("CoreGui")
-local sg = Instance.new("ScreenGui"); sg.ResetOnSpawn=false; sg.IgnoreGuiInset=true; sg.Parent=hui
-local m = Instance.new("Frame"); m.Size=UDim2.fromOffset(300,370); m.Position=UDim2.fromOffset(40,60)
-m.BackgroundColor3=Color3.fromRGB(16,22,28); m.BorderSizePixel=0; m.Active=true; m.Parent=sg
-Instance.new("UICorner",m).CornerRadius=UDim.new(0,10)
-local sk=Instance.new("UIStroke",m); sk.Color=GD; sk.Thickness=1.5
-local bar=Instance.new("Frame"); bar.Size=UDim2.new(1,0,0,32); bar.BackgroundColor3=Color3.fromRGB(22,32,42)
-bar.BorderSizePixel=0; bar.Parent=m
-Instance.new("UICorner",bar).CornerRadius=UDim.new(0,10)
-local tt=Instance.new("TextLabel"); tt.Size=UDim2.new(1,-48,1,0); tt.Position=UDim2.fromOffset(12,0)
-tt.BackgroundTransparency=1; tt.Font=Enum.Font.GothamBold; tt.TextSize=14; tt.TextColor3=GD
-tt.TextXAlignment=Enum.TextXAlignment.Left; tt.Text="POTATO - THE SEA"; tt.Parent=bar
+local sg = Instance.new("ScreenGui")
+sg.Name = "ArchHub"
+sg.ResetOnSpawn = false
+sg.IgnoreGuiInset = true
+sg.DisplayOrder = 999
+sg.Parent = hui
 
-local scroll=Instance.new("ScrollingFrame"); scroll.Size=UDim2.new(1,-16,1,-44); scroll.Position=UDim2.fromOffset(8,38)
-scroll.BackgroundTransparency=1; scroll.BorderSizePixel=0; scroll.ScrollBarThickness=4; scroll.ScrollBarImageColor3=GD
-scroll.CanvasSize=UDim2.new(0,0,0,0); scroll.AutomaticCanvasSize=Enum.AutomaticSize.Y; scroll.Parent=m
-local ly=Instance.new("UIListLayout",scroll); ly.Padding=UDim.new(0,5)
-local od=0
+local m = Instance.new("Frame")
+m.Size = UDim2.fromOffset(604, 500)
+m.Position = UDim2.fromOffset(60, 60)
+m.BackgroundColor3 = T.bg
+m.BorderSizePixel = 0
+m.Active = true
+m.Parent = sg
+Instance.new("UICorner", m).CornerRadius = UDim.new(0, 14)
+local mstroke = Instance.new("UIStroke", m)
+mstroke.Color = Color3.fromRGB(58, 65, 76)
+mstroke.Thickness = 1
 
-od=od+1
-local stat=Instance.new("TextLabel"); stat.Size=UDim2.new(1,0,0,60); stat.BackgroundColor3=Color3.fromRGB(24,32,40)
-stat.BorderSizePixel=0; stat.Font=Enum.Font.Gotham; stat.TextSize=11; stat.TextColor3=W
-stat.TextXAlignment=Enum.TextXAlignment.Left; stat.TextYAlignment=Enum.TextYAlignment.Top
-stat.LayoutOrder=od; stat.Text="  ready"; stat.Parent=scroll
-Instance.new("UICorner",stat).CornerRadius=UDim.new(0,6)
-local pad=Instance.new("UIPadding",stat); pad.PaddingLeft=UDim.new(0,8); pad.PaddingTop=UDim.new(0,6)
+-- ---------- title bar ----------
+local bar = Instance.new("Frame")
+bar.Size = UDim2.new(1, 0, 0, 48)
+bar.BackgroundColor3 = T.side
+bar.BorderSizePixel = 0
+bar.Parent = m
+Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 14)
 
-local function section(txt)
-    od=od+1
-    local l=Instance.new("TextLabel"); l.Size=UDim2.new(1,0,0,18); l.BackgroundTransparency=1
-    l.Font=Enum.Font.GothamBold; l.TextSize=11; l.TextColor3=Color3.fromRGB(120,150,170)
-    l.TextXAlignment=Enum.TextXAlignment.Left; l.Text=txt:upper(); l.LayoutOrder=od; l.Parent=scroll
+local barFix = Instance.new("Frame")
+barFix.Size = UDim2.new(1, 0, 0, 14)
+barFix.Position = UDim2.new(0, 0, 1, -14)
+barFix.BackgroundColor3 = T.side
+barFix.BorderSizePixel = 0
+barFix.Parent = bar
+
+local mark = Instance.new("TextLabel")
+mark.Size = UDim2.fromOffset(28, 28)
+mark.Position = UDim2.fromOffset(14, 10)
+mark.BackgroundColor3 = T.card
+mark.Font = Enum.Font.GothamBold
+mark.TextSize = 15
+mark.TextColor3 = T.acc
+mark.Text = "A"
+mark.Parent = bar
+Instance.new("UICorner", mark).CornerRadius = UDim.new(0, 8)
+
+local tt = Instance.new("TextLabel")
+tt.Size = UDim2.fromOffset(110, 20)
+tt.Position = UDim2.fromOffset(50, 8)
+tt.BackgroundTransparency = 1
+tt.Font = Enum.Font.GothamBold
+tt.TextSize = 15
+tt.TextColor3 = T.text
+tt.TextXAlignment = Enum.TextXAlignment.Left
+tt.Text = "ArchHub"
+tt.Parent = bar
+
+local ver = Instance.new("TextLabel")
+ver.Size = UDim2.fromOffset(60, 14)
+ver.Position = UDim2.fromOffset(50, 27)
+ver.BackgroundTransparency = 1
+ver.Font = Enum.Font.Gotham
+ver.TextSize = 11
+ver.TextColor3 = T.dim
+ver.TextXAlignment = Enum.TextXAlignment.Left
+ver.Text = "v1.0"
+ver.Parent = bar
+
+local function badge(txt, x, w, warna)
+    local b = Instance.new("TextLabel")
+    b.Size = UDim2.fromOffset(w, 24)
+    b.Position = UDim2.fromOffset(x, 12)
+    b.BackgroundColor3 = T.card
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 11
+    b.TextColor3 = warna
+    b.Text = txt
+    b.Parent = bar
+    Instance.new("UICorner", b).CornerRadius = UDim.new(1, 0)
+    return b
+end
+badge("100 DAYS AT SEA", 170, 130, T.acc)
+local liveBadge = badge("READY", 308, 72, T.ok)
+
+-- ---------- sidebar ----------
+local side = Instance.new("Frame")
+side.Size = UDim2.new(0, 160, 1, -58)
+side.Position = UDim2.fromOffset(8, 52)
+side.BackgroundColor3 = T.side
+side.BorderSizePixel = 0
+side.Parent = m
+Instance.new("UICorner", side).CornerRadius = UDim.new(0, 10)
+local sideList = Instance.new("UIListLayout", side)
+sideList.Padding = UDim.new(0, 4)
+local sidePad = Instance.new("UIPadding", side)
+sidePad.PaddingTop = UDim.new(0, 8)
+sidePad.PaddingLeft = UDim.new(0, 8)
+sidePad.PaddingRight = UDim.new(0, 8)
+
+local body = Instance.new("Frame")
+body.Size = UDim2.new(1, -184, 1, -58)
+body.Position = UDim2.fromOffset(176, 52)
+body.BackgroundTransparency = 1
+body.Parent = m
+
+local pages, tabs = {}, {}
+local aktif = nil
+
+local function pilih(id)
+    aktif = id
+    for k, p in pairs(pages) do p.Visible = (k == id) end
+    for k, b in pairs(tabs) do
+        b.BackgroundColor3 = (k == id) and T.card or T.side
+        b.TextColor3 = (k == id) and T.acc or T.dim
+    end
 end
 
-local function tg(key, txt, hint)
-    od=od+1
-    local h=Instance.new("Frame"); h.Size=UDim2.new(1,0,0,38); h.BackgroundColor3=Color3.fromRGB(24,32,40)
-    h.BorderSizePixel=0; h.LayoutOrder=od; h.Parent=scroll
-    Instance.new("UICorner",h).CornerRadius=UDim.new(0,6)
-    local b=Instance.new("TextButton"); b.Size=UDim2.new(1,-30,0,22); b.Position=UDim2.fromOffset(10,2)
-    b.BackgroundTransparency=1; b.Font=Enum.Font.GothamBold; b.TextSize=13; b.TextColor3=W
-    b.TextXAlignment=Enum.TextXAlignment.Left; b.Text=txt; b.Parent=h
-    local dt=Instance.new("Frame"); dt.Size=UDim2.fromOffset(11,11); dt.Position=UDim2.new(1,-22,0,6)
-    dt.BorderSizePixel=0; dt.Parent=h; Instance.new("UICorner",dt).CornerRadius=UDim.new(1,0)
-    local hl=Instance.new("TextLabel"); hl.Size=UDim2.new(1,-16,0,12); hl.Position=UDim2.fromOffset(10,23)
-    hl.BackgroundTransparency=1; hl.Font=Enum.Font.Gotham; hl.TextSize=10; hl.TextColor3=Color3.fromRGB(130,145,155)
-    hl.TextXAlignment=Enum.TextXAlignment.Left; hl.Text=hint; hl.Parent=h
-    local function paint() dt.BackgroundColor3 = S[key] and G or R end
-    paint()
-    b.MouseButton1Click:Connect(function()
+local sideOrder = 0
+local function tab(id, label)
+    sideOrder = sideOrder + 1
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, 0, 0, 32)
+    b.BackgroundColor3 = T.side
+    b.BorderSizePixel = 0
+    b.AutoButtonColor = false
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 12
+    b.TextColor3 = T.dim
+    b.TextXAlignment = Enum.TextXAlignment.Left
+    b.Text = "   " .. label
+    b.LayoutOrder = sideOrder
+    b.Parent = side
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+
+    local p = Instance.new("ScrollingFrame")
+    p.Size = UDim2.fromScale(1, 1)
+    p.BackgroundTransparency = 1
+    p.BorderSizePixel = 0
+    p.ScrollBarThickness = 3
+    p.ScrollBarImageColor3 = T.acc
+    p.CanvasSize = UDim2.new()
+    p.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    p.Visible = false
+    p.Parent = body
+    local ly = Instance.new("UIListLayout", p)
+    ly.Padding = UDim.new(0, 8)
+    local pd = Instance.new("UIPadding", p)
+    pd.PaddingRight = UDim.new(0, 8)
+    pd.PaddingBottom = UDim.new(0, 8)
+
+    pages[id] = p
+    tabs[id] = b
+    b.MouseButton1Click:Connect(function() pilih(id) end)
+    return p
+end
+
+-- ---------- widget ----------
+local repaints = {}
+local ord = 0
+local function nextOrd() ord = ord + 1; return ord end
+
+local function judul(page, txt)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, 0, 0, 20)
+    l.BackgroundTransparency = 1
+    l.Font = Enum.Font.GothamBold
+    l.TextSize = 12
+    l.TextColor3 = T.acc
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Text = txt:upper()
+    l.LayoutOrder = nextOrd()
+    l.Parent = page
+    return l
+end
+
+local function kartu(page, tinggi)
+    local f = Instance.new("Frame")
+    f.Size = UDim2.new(1, 0, 0, tinggi)
+    f.BackgroundColor3 = T.card
+    f.BorderSizePixel = 0
+    f.LayoutOrder = nextOrd()
+    f.Parent = page
+    Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
+    return f
+end
+
+local function teks(parent, txt, size, warna, x, y, w, tebal)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, w or -120, 0, 16)
+    l.Position = UDim2.fromOffset(x, y)
+    l.BackgroundTransparency = 1
+    l.Font = tebal and Enum.Font.GothamBold or Enum.Font.Gotham
+    l.TextSize = size
+    l.TextColor3 = warna
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.TextTruncate = Enum.TextTruncate.AtEnd
+    l.Text = txt
+    l.Parent = parent
+    return l
+end
+
+-- saklar on/off, sama gayanya dengan yang di gambar
+local function saklar(page, key, nama, ket)
+    local f = kartu(page, ket and 58 or 44)
+    teks(f, nama, 13, T.text, 14, ket and 10 or 14, -80, true)
+    if ket then teks(f, ket, 11, T.dim, 14, 30, -80) end
+
+    local track = Instance.new("Frame")
+    track.Size = UDim2.fromOffset(42, 22)
+    track.AnchorPoint = Vector2.new(1, 0.5)
+    track.Position = UDim2.new(1, -14, 0.5, 0)
+    track.BackgroundColor3 = T.off
+    track.BorderSizePixel = 0
+    track.Parent = f
+    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.fromOffset(16, 16)
+    knob.Position = UDim2.fromOffset(3, 3)
+    knob.BackgroundColor3 = Color3.fromRGB(245, 245, 245)
+    knob.BorderSizePixel = 0
+    knob.Parent = track
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+    local function cat()
+        local on = S[key] == true
+        track.BackgroundColor3 = on and T.acc or T.off
+        knob.Position = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
+    end
+    cat()
+
+    local hit = Instance.new("TextButton")
+    hit.Size = UDim2.fromScale(1, 1)
+    hit.BackgroundTransparency = 1
+    hit.Text = ""
+    hit.Parent = f
+    hit.MouseButton1Click:Connect(function()
         S[key] = not S[key]
-        paint()
+        cat()
     end)
+    repaints[#repaints+1] = cat
+    return cat
 end
 
-local function btn(txt, fn)
-    od=od+1
-    local b=Instance.new("TextButton"); b.Size=UDim2.new(1,0,0,28); b.BackgroundColor3=Color3.fromRGB(30,42,54)
-    b.BorderSizePixel=0; b.Font=Enum.Font.GothamBold; b.TextSize=12; b.TextColor3=W
-    b.Text=txt; b.LayoutOrder=od; b.Parent=scroll
-    Instance.new("UICorner",b).CornerRadius=UDim.new(0,6)
+-- geser nilai angka
+local function geser(page, nama, ket, minV, maxV, langkah, ambil, pasang, format)
+    local f = kartu(page, ket and 72 or 58)
+    teks(f, nama, 13, T.text, 14, ket and 10 or 10, -110, true)
+    if ket then teks(f, ket, 11, T.dim, 14, 28, -110) end
+
+    local nilai = Instance.new("TextLabel")
+    nilai.Size = UDim2.fromOffset(90, 16)
+    nilai.AnchorPoint = Vector2.new(1, 0)
+    nilai.Position = UDim2.new(1, -14, 0, 10)
+    nilai.BackgroundTransparency = 1
+    nilai.Font = Enum.Font.GothamBold
+    nilai.TextSize = 12
+    nilai.TextColor3 = T.acc
+    nilai.TextXAlignment = Enum.TextXAlignment.Right
+    nilai.Parent = f
+
+    local track = Instance.new("Frame")
+    track.Size = UDim2.new(1, -28, 0, 6)
+    track.Position = UDim2.fromOffset(14, ket and 52 or 38)
+    track.BackgroundColor3 = T.card2
+    track.BorderSizePixel = 0
+    track.Parent = f
+    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.fromScale(0, 1)
+    fill.BackgroundColor3 = T.acc
+    fill.BorderSizePixel = 0
+    fill.Parent = track
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.fromOffset(14, 14)
+    knob.AnchorPoint = Vector2.new(0.5, 0.5)
+    knob.Position = UDim2.fromScale(0, 0.5)
+    knob.BackgroundColor3 = Color3.fromRGB(245, 245, 245)
+    knob.BorderSizePixel = 0
+    knob.ZIndex = 2
+    knob.Parent = track
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+    local function segar()
+        local v = ambil()
+        local t = (maxV > minV) and math.clamp((v - minV) / (maxV - minV), 0, 1) or 0
+        fill.Size = UDim2.fromScale(t, 1)
+        knob.Position = UDim2.fromScale(t, 0.5)
+        nilai.Text = format and string.format(format, v) or tostring(v)
+    end
+    segar()
+
+    local function dariX(x)
+        local a, w = track.AbsolutePosition.X, track.AbsoluteSize.X
+        local t = math.clamp((x - a) / math.max(w, 1), 0, 1)
+        local v = minV + (maxV - minV) * t
+        if langkah and langkah > 0 then v = math.floor(v / langkah + 0.5) * langkah end
+        pasang(math.clamp(v, minV, maxV))
+        segar()
+    end
+
+    local seret = false
+    local hit = Instance.new("TextButton")
+    hit.Size = UDim2.new(1, 0, 0, 22)
+    hit.Position = UDim2.fromOffset(0, -8)
+    hit.BackgroundTransparency = 1
+    hit.Text = ""
+    hit.Parent = track
+    hit.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            seret = true
+            dariX(i.Position.X)
+        end
+    end)
+    bind(UIS.InputEnded, function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            seret = false
+        end
+    end)
+    bind(UIS.InputChanged, function(i)
+        if seret and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            dariX(i.Position.X)
+        end
+    end)
+    return segar
+end
+
+local function tombol(page, nama, ket, fn)
+    local f = kartu(page, ket and 56 or 42)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.fromScale(1, 1)
+    b.BackgroundTransparency = 1
+    b.AutoButtonColor = false
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 13
+    b.TextColor3 = T.acc
+    b.TextXAlignment = Enum.TextXAlignment.Left
+    b.Text = "    " .. nama
+    b.Parent = f
+    if ket then
+        b.TextYAlignment = Enum.TextYAlignment.Top
+        local pd = Instance.new("UIPadding", b); pd.PaddingTop = UDim.new(0, 10)
+        teks(f, ket, 11, T.dim, 14, 32, -20)
+    end
+    b.MouseEnter:Connect(function() f.BackgroundColor3 = T.card2 end)
+    b.MouseLeave:Connect(function() f.BackgroundColor3 = T.card end)
     b.MouseButton1Click:Connect(function() pcall(fn, b) end)
     return b
 end
 
-section("Farming")
-tg("Chest", "Auto Chests", "opens every unlooted chest in range")
+-- ---------- halaman ----------
+local pMain   = tab("main",   "Main")
+local pCombat = tab("combat", "Combat")
+local pChest  = tab("chest",  "Chests")
+local pMove   = tab("move",   "Movement")
+local pVisual = tab("visual", "Visual")
+local pConfig = tab("config", "Config")
 
-section("Movement")
-tg("Fly", "Fly  [C]", "WASD + Space up, Ctrl down, Shift double speed")
-btn("Fly Speed  -", function(b)
-    FLY_SPEED = math.max(20, FLY_SPEED - 20)
-    b.Text = "Fly Speed  -   (" .. FLY_SPEED .. ")"
+-- Main
+judul(pMain, "Status")
+local statCard = kartu(pMain, 96)
+local stat = Instance.new("TextLabel")
+stat.Size = UDim2.new(1, -28, 1, -20)
+stat.Position = UDim2.fromOffset(14, 10)
+stat.BackgroundTransparency = 1
+stat.Font = Enum.Font.Gotham
+stat.TextSize = 12
+stat.TextColor3 = T.text
+stat.TextXAlignment = Enum.TextXAlignment.Left
+stat.TextYAlignment = Enum.TextYAlignment.Top
+stat.Text = "  ready"
+stat.Parent = statCard
+
+judul(pMain, "Pintasan")
+tombol(pMain, "Sembunyikan Panel", "tombol B juga melakukan hal yang sama", function()
+    m.Visible = false
 end)
-btn("Fly Speed  +", function(b)
-    FLY_SPEED = math.min(400, FLY_SPEED + 20)
-    b.Text = "Fly Speed  +   (" .. FLY_SPEED .. ")"
-end)
-btn("BASE TP", function(b)
-    b.Text = returnToBase() and "Back At Base" or "No base recorded"
-    task.delay(2, function() if b and b.Parent then b.Text="BASE TP" end end)
+tombol(pMain, "Discord - Salin Undangan", "discord.gg/SgBZtPnTkd", function(b)
+    local DISCORD = "https://discord.gg/SgBZtPnTkd"
+    local copy = (setclipboard) or (toclipboard) or (writeclipboard) or (syn and syn.write_clipboard)
+    local ok = copy ~= nil and pcall(copy, DISCORD)
+    b.Text = ok and "    Tersalin!" or "    discord.gg/SgBZtPnTkd"
+    task.delay(2.5, function()
+        if b and b.Parent then b.Text = "    Discord - Salin Undangan" end
+    end)
 end)
 
-section("Combat")
-tg("AutoShot", "Auto Shot", "tembak musuh terdekat, senjata ber-IsGun harus dipegang")
-btn("TES 1 TEMBAK", function(b)
-    b.Text = "menguji..."
+-- Combat
+judul(pCombat, "Exploit Class Settings")
+saklar(pCombat, "AutoShot", "Auto Shot", "tembak musuh terdekat, senjata ber-IsGun harus dipegang")
+tombol(pCombat, "TES 1 TEMBAK", "kirim satu paket lalu laporkan HP musuh sebelum dan sesudah", function(b)
+    b.Text = "    menguji..."
     local hasil = testShot()
     say("tes tembak: %s", hasil)
-    b.Text = hasil
-    task.delay(4, function() if b and b.Parent then b.Text = "TES 1 TEMBAK" end end)
+    b.Text = "    " .. hasil
+    task.delay(5, function()
+        if b and b.Parent then b.Text = "    TES 1 TEMBAK" end
+    end)
 end)
-btn("Jeda Tembak  -", function(b)
-    SHOOT_GAP = math.max(0.15, SHOOT_GAP - 0.05)
-    b.Text = string.format("Jeda Tembak  -   (%.2fs)", SHOOT_GAP)
-end)
-btn("Jeda Tembak  +", function(b)
-    SHOOT_GAP = math.min(2, SHOOT_GAP + 0.05)
-    b.Text = string.format("Jeda Tembak  +   (%.2fs)", SHOOT_GAP)
-end)
-btn("Jarak Tembak  -", function(b)
-    SHOOT_RANGE = math.max(50, SHOOT_RANGE - 50)
-    b.Text = "Jarak Tembak  -   (" .. SHOOT_RANGE .. ")"
-end)
-btn("Jarak Tembak  +", function(b)
-    SHOOT_RANGE = math.min(900, SHOOT_RANGE + 50)
-    b.Text = "Jarak Tembak  +   (" .. SHOOT_RANGE .. ")"
-end)
-btn("Mode Bidik: TITIK KENA", function(b)
+geser(pCombat, "Jarak Tembak (Studs)", "musuh di luar jarak ini tidak dibidik",
+    50, 900, 25, function() return SHOOT_RANGE end, function(v) SHOOT_RANGE = v end, "%d")
+geser(pCombat, "Jeda Tembak", "detik antar tembakan, jangan di bawah 0,11",
+    0.1, 2, 0.05, function() return SHOOT_GAP end, function(v) SHOOT_GAP = v end, "%.2f s")
+
+local catAim, catEquip
+local aimCard = kartu(pCombat, 58)
+teks(aimCard, "Mode Bidik", 13, T.text, 14, 10, -140, true)
+local aimKet = teks(aimCard, "", 11, T.dim, 14, 30, -140)
+local aimBtn = Instance.new("TextButton")
+aimBtn.Size = UDim2.fromOffset(120, 26)
+aimBtn.AnchorPoint = Vector2.new(1, 0.5)
+aimBtn.Position = UDim2.new(1, -14, 0.5, 0)
+aimBtn.BackgroundColor3 = T.card2
+aimBtn.BorderSizePixel = 0
+aimBtn.AutoButtonColor = false
+aimBtn.Font = Enum.Font.GothamBold
+aimBtn.TextSize = 11
+aimBtn.TextColor3 = T.acc
+aimBtn.Parent = aimCard
+Instance.new("UICorner", aimBtn).CornerRadius = UDim.new(0, 8)
+catAim = function()
+    local t = (AIM_MODE == "target")
+    aimBtn.Text = t and "TITIK KENA" or "MONCONG"
+    aimKet.Text = t and "CFrame ditaruh di Hitbox musuh, bisa kena dari jauh"
+                    or "CFrame ditaruh di moncong, hanya kena musuh yang dekat"
+end
+catAim()
+aimBtn.MouseButton1Click:Connect(function()
     AIM_MODE = (AIM_MODE == "target") and "moncong" or "target"
-    b.Text = "Mode Bidik: " .. ((AIM_MODE == "target") and "TITIK KENA" or "MONCONG")
+    catAim()
 end)
-btn("Auto Equip Senjata: OFF", function(b)
+
+local equipCard = kartu(pCombat, 58)
+teks(equipCard, "Auto Equip Senjata", 13, T.text, 14, 10, -140, true)
+teks(equipCard, "ambil senjata dari Backpack kalau tangan kosong", 11, T.dim, 14, 30, -140)
+local equipBtn = Instance.new("TextButton")
+equipBtn.Size = UDim2.fromOffset(120, 26)
+equipBtn.AnchorPoint = Vector2.new(1, 0.5)
+equipBtn.Position = UDim2.new(1, -14, 0.5, 0)
+equipBtn.BackgroundColor3 = T.card2
+equipBtn.BorderSizePixel = 0
+equipBtn.AutoButtonColor = false
+equipBtn.Font = Enum.Font.GothamBold
+equipBtn.TextSize = 11
+equipBtn.Parent = equipCard
+Instance.new("UICorner", equipBtn).CornerRadius = UDim.new(0, 8)
+catEquip = function()
+    equipBtn.Text = AUTO_EQUIP and "ON" or "OFF"
+    equipBtn.TextColor3 = AUTO_EQUIP and T.ok or T.dim
+end
+catEquip()
+equipBtn.MouseButton1Click:Connect(function()
     AUTO_EQUIP = not AUTO_EQUIP
-    b.Text = "Auto Equip Senjata: " .. (AUTO_EQUIP and "ON" or "OFF")
+    catEquip()
 end)
 
-section("Visuals")
-tg("ESP", "Item ESP", "loot blue, chests gold, creatures red + distance")
-tg("NoFog", "No Fog", "kabut hilang, texture tetap utuh, jarak pandang terbuka")
-tg("NoShadow", "No Shadow", "bayangan mati + ambient naik, area gelap jadi terlihat")
-
-section("Misc")
-btn("Reset Chest List", function(b)
+-- Chests
+judul(pChest, "Farming")
+saklar(pChest, "Chest", "Auto Chests", "buka semua peti yang belum dijarah dalam jangkauan")
+tombol(pChest, "Reset Daftar Peti", "peti yang sudah ditandai dibuka akan dicoba lagi", function(b)
     chestDone = {}
     say("chest list cleared")
-    b.Text = "Chest List Reset"
-    task.delay(2, function() if b and b.Parent then b.Text="Reset Chest List" end end)
+    b.Text = "    Daftar Peti Direset"
+    task.delay(2, function() if b and b.Parent then b.Text = "    Reset Daftar Peti" end end)
 end)
 
-do
-    od=od+1
-    local DISCORD="https://discord.gg/SgBZtPnTkd"
-    local b=Instance.new("TextButton"); b.Size=UDim2.new(1,0,0,28); b.BackgroundColor3=Color3.fromRGB(38,42,70)
-    b.BorderSizePixel=0; b.Font=Enum.Font.GothamBold; b.TextSize=13; b.TextColor3=Color3.fromRGB(150,175,255)
-    b.Text="Discord - Copy Invite"; b.LayoutOrder=od; b.Parent=scroll
-    Instance.new("UICorner",b).CornerRadius=UDim.new(0,6)
-    b.MouseButton1Click:Connect(function()
-        local copy=(setclipboard) or (toclipboard) or (writeclipboard) or (syn and syn.write_clipboard)
-        local ok=copy~=nil and pcall(copy,DISCORD)
-        b.Text=ok and "Copied! discord.gg/SgBZtPnTkd" or "discord.gg/SgBZtPnTkd"
-        task.delay(2.5,function() if b and b.Parent then b.Text="Discord - Copy Invite" end end)
+-- Movement
+judul(pMove, "Terbang")
+saklar(pMove, "Fly", "Fly  [C]", "WASD, Space naik, Ctrl turun, Shift dua kali lipat")
+geser(pMove, "Kecepatan Terbang", nil, 20, 400, 10,
+    function() return FLY_SPEED end, function(v) FLY_SPEED = v end, "%d")
+judul(pMove, "Teleport")
+tombol(pMove, "BASE TP", "kembali ke titik tempatmu saat script dijalankan", function(b)
+    b.Text = returnToBase() and "    Kembali Ke Base" or "    Base belum tercatat"
+    task.delay(2, function() if b and b.Parent then b.Text = "    BASE TP" end end)
+end)
+
+-- Visual
+judul(pVisual, "ESP")
+saklar(pVisual, "ESP", "Item ESP", "loot biru, peti emas, makhluk merah, lengkap dengan jarak")
+judul(pVisual, "Lighting")
+saklar(pVisual, "NoFog", "No Fog", "kabut hilang, texture tetap utuh, jarak pandang terbuka")
+saklar(pVisual, "NoShadow", "No Shadow", "bayangan mati dan ambient naik, area gelap jadi terlihat")
+
+-- Config
+judul(pConfig, "Panel")
+tombol(pConfig, "Sembunyikan Panel  [B]", "panel disembunyikan, script tetap jalan", function()
+    m.Visible = false
+end)
+tombol(pConfig, "Unload Script  [End]", "semua fitur dimatikan dan panel ditutup", function(b)
+    b.Text = "    tekan sekali lagi untuk unload"
+    if getgenv().__ARCH_HUB_CONFIRM then
+        getgenv().__ARCH_HUB_CONFIRM = nil
+        if getgenv().__POTATO_SEA and getgenv().__POTATO_SEA.u then
+            getgenv().__POTATO_SEA.u()
+        end
+        return
+    end
+    getgenv().__ARCH_HUB_CONFIRM = true
+    task.delay(4, function()
+        getgenv().__ARCH_HUB_CONFIRM = nil
+        if b and b.Parent then b.Text = "    Unload Script  [End]" end
     end)
-end
+end)
+judul(pConfig, "Info")
+local infoCard = kartu(pConfig, 76)
+teks(infoCard, "ArchHub untuk 100 Days at Sea", 12, T.text, 14, 12, -20, true)
+teks(infoCard, "B menyembunyikan panel, C menyalakan terbang, End unload", 11, T.dim, 14, 32, -20)
+teks(infoCard, "Auto Shot mengirim paket yang bentuknya sama dengan tembakan manual", 11, T.dim, 14, 50, -20)
 
-do
-    od=od+1
-    local l=Instance.new("TextLabel"); l.Size=UDim2.new(1,0,0,16); l.BackgroundTransparency=1
-    l.Font=Enum.Font.Gotham; l.TextSize=10; l.TextColor3=Color3.fromRGB(110,125,135)
-    l.Text="X closes it, or press  End"; l.LayoutOrder=od; l.Parent=scroll
-end
+pilih("main")
 
+-- ---------- geser panel ----------
 do
     local dragging, dragStart, startPos
     bind(bar.InputBegan, function(i)
@@ -846,7 +1222,7 @@ do
     end)
 end
 
--- ---------- fly: C key + an on-screen button for touch ----------
+-- ---------- tombol terbang melayang, untuk layar sentuh ----------
 do
     local fg = Instance.new("Frame")
     fg.Size = UDim2.fromOffset(88, 88)
@@ -856,21 +1232,21 @@ do
 
     local flyBtn = Instance.new("TextButton")
     flyBtn.Size = UDim2.fromScale(1, 1)
-    flyBtn.BackgroundColor3 = Color3.fromRGB(24, 32, 40)
+    flyBtn.BackgroundColor3 = T.card
     flyBtn.BackgroundTransparency = 0.15
     flyBtn.BorderSizePixel = 0
     flyBtn.AutoButtonColor = false
     flyBtn.Font = Enum.Font.GothamBold
     flyBtn.TextSize = 15
-    flyBtn.TextColor3 = W
+    flyBtn.TextColor3 = T.text
     flyBtn.Text = "FLY\nOFF"
     flyBtn.Parent = fg
     Instance.new("UICorner", flyBtn).CornerRadius = UDim.new(1, 0)
-    local st = Instance.new("UIStroke", flyBtn); st.Color = R; st.Thickness = 2
+    local st = Instance.new("UIStroke", flyBtn); st.Color = T.off; st.Thickness = 2
 
     local function paintFly()
         flyBtn.Text = S.Fly and "FLY\nON" or "FLY\nOFF"
-        st.Color = S.Fly and G or R
+        st.Color = S.Fly and T.acc or T.off
     end
     paintFly()
 
@@ -886,6 +1262,24 @@ do
         if flyBtn.Text ~= want then paintFly() end
     end)
 end
+
+-- lencana di kanan atas ikut keadaan fitur yang menyala, dan saklar ikut
+-- disegarkan supaya tetap cocok kalau fitur diubah lewat tombol lain
+local nextPaint = 0
+bind(RunS.Heartbeat, function()
+    if not alive then return end
+    if os.clock() >= nextPaint then
+        nextPaint = os.clock() + 0.25
+        for _, f in ipairs(repaints) do pcall(f) end
+    end
+    local nyala = 0
+    for _, v in pairs(S) do if v then nyala = nyala + 1 end end
+    local want = (nyala == 0) and "READY" or (nyala .. " AKTIF")
+    if liveBadge.Text ~= want then
+        liveBadge.Text = want
+        liveBadge.TextColor3 = (nyala == 0) and T.ok or T.acc
+    end
+end)
 
 local nextStat = 0
 bind(RunS.Heartbeat, function()
@@ -915,6 +1309,7 @@ local function u()
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     pcall(function() sg:Destroy() end)
     getgenv().__POTATO_SEA = nil
+    getgenv().__ARCH_HUB = nil
 end
 
 -- ---------- close button on the title bar ----------
@@ -926,7 +1321,7 @@ do
     x.Size = UDim2.fromOffset(22, 22)
     x.AnchorPoint = Vector2.new(1, 0.5)
     x.Position = UDim2.new(1, -8, 0.5, 0)
-    x.BackgroundColor3 = Color3.fromRGB(38, 48, 60)
+    x.BackgroundColor3 = Color3.fromRGB(44, 50, 60)
     x.BorderSizePixel = 0
     x.AutoButtonColor = false
     x.Font = Enum.Font.GothamBold
@@ -941,17 +1336,17 @@ do
     -- klik pertama minta konfirmasi, supaya tidak tertutup karena salah pencet
     local minta = false
     x.MouseEnter:Connect(function() x.BackgroundColor3 = Color3.fromRGB(70, 30, 34) end)
-    x.MouseLeave:Connect(function() x.BackgroundColor3 = Color3.fromRGB(38, 48, 60) end)
+    x.MouseLeave:Connect(function() x.BackgroundColor3 = Color3.fromRGB(44, 50, 60) end)
     x.MouseButton1Click:Connect(function()
         if not minta then
             minta = true
             x.Text = "?"
-            tt.Text = "Klik X sekali lagi untuk menutup"
+            ver.Text = "klik X lagi"
             task.delay(3, function()
                 if x.Parent and minta then
                     minta = false
                     x.Text = "X"
-                    tt.Text = "POTATO - THE SEA"
+                    ver.Text = "v1.0"
                 end
             end)
             return
@@ -970,4 +1365,5 @@ do
     baseCF = hp and hp.CFrame or nil
 end
 getgenv().__POTATO_SEA = { S=S, u=u, net=network, stats=stats, base=returnToBase }
-warn("[POTATO SEA] loaded. C toggles fly. B hides/shows GUI. X or End unloads.")
+getgenv().__ARCH_HUB = getgenv().__POTATO_SEA
+warn("[ArchHub] siap. C terbang, B sembunyikan panel, X atau End unload.")
