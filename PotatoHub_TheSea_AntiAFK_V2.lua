@@ -86,7 +86,7 @@ local function invoke(name, ...)
 end
 
 -- ================= STATE =================
-local stats = { chests=0, shots=0 }
+local stats = { chests=0, shots=0, kills=0 }
 local mode, logLine = "idle", ""
 local function say(fmt, ...)
     local ok, s = pcall(string.format, fmt, ...)
@@ -501,17 +501,24 @@ end)
 -- damage dan tidak ada nama target yang dikirim. Yang diatur cuma titik asal
 -- dan arahnya.
 local SHOOT_RANGE = 250     -- jarak maksimum pencarian musuh
-local SHOOT_GAP   = 0.35    -- jeda antar tembakan, jangan di bawah 0.11
+local SHOOT_GAP   = 0.1     -- jeda antar siklus; tick server sekitar 0,1 detik
 local AUTO_EQUIP  = false   -- kalau true, senjata di Backpack dipegang otomatis
 local MAX_TARGETS = 1       -- berapa musuh ditembak dalam satu siklus
-local SHOTS_PER   = 1       -- berapa peluru dikirim ke tiap musuh
+local SHOTS_PER   = 1       -- berapa paket dikirim ke tiap musuh per siklus
 local SHOT_MODE   = "serbu" -- serbu | pintar | sapu
-local PULIH       = 0.35    -- jeda saat ditolak, diukur 0,31 detik di dump 5
-local ROTASI_GUN  = true    -- jatah tembakan dihitung per senjata, jadi ganti
-                            -- senjata saat ditolak jauh lebih cepat daripada menunggu
-local DMG_EST     = 70      -- perkiraan total damage per paket, dikoreksi sendiri
+local ROTASI_GUN  = true    -- jatah dihitung per senjata, jadi senjata diganti
+                            -- kalau penolakan sudah beruntun panjang
+local DMG_EST     = 70      -- perkiraan damage per paket, dikoreksi sendiri
 local rotasi      = 0       -- penggeser urutan target antar siklus
-local readyAt     = 0       -- waktu unix saat senjata siap lagi, dari server
+
+-- Hitungan untuk mengirim tanpa menunggu. Dulu tiap paket ditunggu 0,2 detik
+-- untuk melihat HP turun, dan saat ditolak loop berhenti 0,35 detik. Itu yang
+-- menahan laju kita di sekitar 6 paket per detik, padahal server meloloskan
+-- sekitar 15. Sekarang penolakan diabaikan dan damage diukur terpisah.
+local tolakRun = 0          -- penolakan beruntun, pemicu ganti senjata
+local dmgAkum  = 0          -- total penurunan HP musuh dalam jendela laporan
+local pktAkum  = 0          -- paket yang lolos dalam jendela yang sama
+local hpLalu   = {}         -- HP musuh pada pengukuran sebelumnya
 
 local function gunOf(parent)
     if not parent then return nil end
@@ -753,13 +760,10 @@ local function testShot()
     local before = h and h.Health or 0
     local ok, res = shootAt(tool, target)
     if not ok then return "gagal kirim" end
-    local jenis, sampai = bacaBalasan(res)
+    local jenis = bacaBalasan(res)
     stats.shots = stats.shots + 1
     if jenis == "tolak" then
         return string.format("DITOLAK server, magasin %s", (select(1, ammoInfo(tool))))
-    end
-    if jenis == "tunggu" then
-        return string.format("senjata reload, siap %d dtk lagi", math.max(0, sampai - os.time()))
     end
     if type(res) == "string" then
         return string.format("server membalas %q, bukan konfirmasi kena", res)
@@ -791,149 +795,161 @@ task.spawn(function()
     end
 end)
 
+-- Pengukur damage. Paket sekarang dikirim tanpa menunggu, jadi penurunan HP
+-- musuh tidak bisa lagi diukur tepat sesudah tiap paket. Pengukurannya
+-- dipindah ke sini: HP semua musuh dibandingkan tiap 0,12 detik, lalu
+-- penurunannya dibagi jumlah paket yang lolos untuk menaksir damage per paket.
+task.spawn(function()
+    while alive do
+        pcall(function()
+            if not S.AutoShot then hpLalu = {}; task.wait(0.4) return end
+            local cc = Workspace:FindFirstChild("CreatureContainer")
+            if not cc then hpLalu = {}; task.wait(0.3) return end
+            local hidup = {}
+            for _, m in ipairs(cc:GetChildren()) do
+                if m:IsA("Model") then
+                    local h = m:FindFirstChildOfClass("Humanoid")
+                    if h then
+                        hidup[m] = h.Health
+                        local lalu = hpLalu[m]
+                        if lalu then
+                            if h.Health < lalu - 0.05 then dmgAkum = dmgAkum + (lalu - h.Health) end
+                            if lalu > 0 and h.Health <= 0 then stats.kills = stats.kills + 1 end
+                        end
+                    end
+                end
+            end
+            for m, lalu in pairs(hpLalu) do
+                if hidup[m] == nil and lalu > 0 then stats.kills = stats.kills + 1 end
+            end
+            hpLalu = hidup
+        end)
+        task.wait(0.12)
+    end
+end)
+
 task.spawn(function()
     local nextShot = 0
+    local lapor = 0
+    local okJendela, tolakJendela = 0, 0
+
+    -- Satu paket, satu titik. InvokeServer menunggu balasan server, jadi kalau
+    -- dipanggil berurutan laju kita dibatasi waktu bolak-balik jaringan, sekitar
+    -- sepuluh paket per detik. Rekaman script lain memperlihatkan beberapa paket
+    -- berangkat pada cap waktu yang sama, jadi tiap paket dikirim di utas sendiri
+    -- dan balasannya dihitung di situ juga.
+    local function kirim(tool, inst)
+        local h = inst.Parent and inst:FindFirstChildOfClass("Humanoid")
+        if (not h) or h.Health <= 0 then return nil end
+        local ok2, res = shootMany(tool, { inst })
+        if not ok2 then return nil end
+        stats.shots = stats.shots + 1
+        if bacaBalasan(res) == "tolak" then
+            tolakJendela = tolakJendela + 1
+            tolakRun = tolakRun + 1
+            return false
+        end
+        okJendela = okJendela + 1
+        pktAkum = pktAkum + 1
+        tolakRun = 0
+        return true
+    end
+
     while alive do
         local ok, err = pcall(function()
             if not S.AutoShot then task.wait(0.3) return end
             if not network() then mode = "no network"; task.wait(1) return end
-            -- server sudah memberi tahu kapan senjata siap lagi, jadi tunggu
-            -- sampai waktu itu daripada membuang paket
-            if readyAt > 0 then
-                local sisa = readyAt - os.time()
-                if sisa > 10 then readyAt = 0; sisa = 0 end
-                if sisa > 0 then
-                    mode = string.format("reload %d dtk", sisa)
-                    task.wait(0.2)
-                    return
-                end
-                readyAt = 0
-            end
+
             local h = hum()
             if not h or h.Health <= 0 then task.wait(0.5) return end
 
             local tool = pickGun()
             if not tool then mode = "tidak ada senjata"; task.wait(0.5) return end
             if not S.ExploitWeapon and gunBusy(tool) then
-                mode = "senjata sibuk"; task.wait(0.15) return
+                mode = "senjata sibuk"; task.wait(0.1) return
             end
 
             local list = enemyList()
-            if #list == 0 then mode = "tidak ada musuh"; task.wait(0.5) return end
+            if #list == 0 then mode = "tidak ada musuh"; task.wait(0.4) return end
 
-            if os.clock() < nextShot then task.wait(0.05) return end
+            if os.clock() < nextShot then task.wait(0.02) return end
             nextShot = os.clock() + SHOOT_GAP
 
-            mode = "auto shot " .. SHOT_MODE
-            local diterima, ditolak, titikTotal, korban = 0, 0, 0, 0
             local paket = math.max(1, math.floor(SHOTS_PER))
 
-            -- satu kiriman: catat HP sebelum, kirim, lalu belajar dari hasilnya
-            local function kirimKe(targets)
-                local sebelum = {}
-                for i, t in ipairs(targets) do
-                    local h = t:FindFirstChildOfClass("Humanoid")
-                    sebelum[i] = h and h.Health or 0
-                end
-                local ok2, res, titik = shootMany(tool, targets)
-                if not ok2 then return "gagal" end
-                stats.shots = stats.shots + 1
-                titikTotal = titikTotal + titik
-                if bacaBalasan(res) == "tolak" then
-                    ditolak = ditolak + 1
-                    return "tolak"
-                end
-                diterima = diterima + 1
-                task.wait(0.2)
-                local turun = 0
-                for i, t in ipairs(targets) do
-                    local h = t:FindFirstChildOfClass("Humanoid")
-                    local now = (h and h.Parent) and h.Health or 0
-                    if sebelum[i] > now then turun = turun + (sebelum[i] - now) end
-                    if sebelum[i] > 0 and ((not h) or (not h.Parent) or h.Health <= 0) then
-                        korban = korban + 1
-                    end
-                end
-                if turun > 1 then DMG_EST = DMG_EST * 0.6 + turun * 0.4 end
-                return "terima"
-            end
-
             if SHOT_MODE == "serbu" then
-                -- Satu titik per paket berarti damage penuh untuk tiap musuh.
-                -- Server menerima dua paket beruntun lalu menolak, dan jatahnya
-                -- pulih sekitar 0,3 detik, jadi cukup berhenti sebentar lalu
-                -- lanjut ke musuh berikutnya sampai batas Max Targets.
-                local list = enemyList()
+                -- Diukur dari rekaman script pihak ketiga: server meloloskan
+                -- sekitar dua paket tiap tick 0,1 detik dan menolak sisanya
+                -- dengan `false`. Penolakan tidak kena hukuman apa pun, tidak
+                -- memakan magasin, dan tidak menunda paket berikutnya. Jadi
+                -- cara tercepat adalah mengirim terus tanpa jeda dan membiarkan
+                -- server yang menyaring, bukan menunggu giliran seperti dulu.
                 local n = math.min(#list, math.max(1, math.floor(MAX_TARGETS)))
-                local i = 1
-                local gagal = 0
-                while i <= n and alive and S.AutoShot do
-                    local inst = list[i].inst
-                    local h = inst.Parent and inst:FindFirstChildOfClass("Humanoid")
-                    if (not h) or h.Health <= 0 then
-                        i = i + 1
-                    else
-                        local hasil = kirimKe({ inst })
-                        if hasil == "terima" then
-                            i = i + 1
-                            gagal = 0
-                        elseif hasil == "tolak" then
-                            gagal = gagal + 1
-                            if gagal >= 4 then break end
-                            local baru = ROTASI_GUN and gantiGun(tool) or nil
-                            if baru then
-                                -- jatah senjata baru masih utuh, jadi lanjut
-                                -- tanpa menunggu sama sekali
-                                tool = baru
-                                mode = "auto shot serbu " .. baru.Name
-                            else
-                                task.wait(PULIH)
-                            end
-                        else
-                            break
-                        end
+                for k = 1, n * paket do
+                    if not (alive and S.AutoShot) then break end
+                    local idx = ((rotasi + k - 1) % #list) + 1
+                    task.spawn(kirim, tool, list[idx].inst)
+                end
+                rotasi = (rotasi + n) % math.max(#list, 1)
+                mode = "auto shot serbu"
+
+                -- Ganti senjata hanya kalau penolakan benar-benar panjang,
+                -- kira-kira satu detik penuh tanpa satu pun paket lolos.
+                -- Jatah dihitung per senjata, jadi ini membuka jatah baru.
+                if ROTASI_GUN and tolakRun >= 12 then
+                    local baru = gantiGun(tool)
+                    if baru then
+                        tool = baru
+                        mode = "auto shot serbu " .. baru.Name
                     end
+                    tolakRun = 0
                 end
             else
-                -- mode pintar dan sapu: satu paket banyak titik, damage dibagi
-                local awal = enemyList()
-                if #awal == 0 then mode = "tidak ada musuh"; task.wait(0.4) return end
-                local grup = select(1, pilihTarget(awal, paket))
-                local berhenti = false
-
+                -- Mode pintar dan sapu: satu paket banyak titik, damage dibagi
+                -- rata. Tetap tanpa jeda, karena penolakan juga tidak dihukum.
+                local grup = select(1, pilihTarget(list, paket))
                 for _ = 1, paket do
-                    if berhenti then break end
+                    if not (alive and S.AutoShot) then break end
                     local targets = {}
                     for _, inst in ipairs(grup) do
-                        local h = inst.Parent and inst:FindFirstChildOfClass("Humanoid")
-                        if h and h.Health > 0 then targets[#targets+1] = inst end
-                    end
-                    if #targets == 0 then
-                        local segar = enemyList()
-                        if #segar == 0 then break end
-                        grup = select(1, pilihTarget(segar, 1))
-                        targets = grup
+                        local hh = inst.Parent and inst:FindFirstChildOfClass("Humanoid")
+                        if hh and hh.Health > 0 then targets[#targets+1] = inst end
                     end
                     if #targets == 0 then break end
-
-                    local hasil = kirimKe(targets)
-                    if hasil ~= "terima" then
-                        berhenti = true
-                        if hasil == "tolak" then
-                            nextShot = os.clock() + math.max(SHOOT_GAP, PULIH)
+                    task.spawn(function()
+                        local ok2, res, titik = shootMany(tool, targets)
+                        if not ok2 then return end
+                        stats.shots = stats.shots + 1
+                        if bacaBalasan(res) == "tolak" then
+                            tolakJendela = tolakJendela + 1
+                            tolakRun = tolakRun + 1
+                        else
+                            okJendela = okJendela + 1
+                            pktAkum = pktAkum + titik
+                            tolakRun = 0
                         end
-                    end
+                    end)
                 end
+                mode = "auto shot " .. SHOT_MODE
             end
-            if diterima > 0 then
-                say("%d paket, %d titik, %d mati, damage/paket ~%.0f, magasin %s",
-                    diterima, titikTotal, korban, DMG_EST, (select(1, ammoInfo(tool))))
-            elseif ditolak > 0 then
-                say("ditolak server, magasin %s", (select(1, ammoInfo(tool))))
+
+            -- Laporan dirangkum tiap dua detik, karena pada laju ini satu baris
+            -- per paket akan membanjiri panel.
+            if os.clock() - lapor >= 2 then
+                lapor = os.clock()
+                if pktAkum > 0 and dmgAkum > 0 then
+                    DMG_EST = DMG_EST * 0.5 + (dmgAkum / pktAkum) * 0.5
+                end
+                if okJendela > 0 or tolakJendela > 0 then
+                    say("%.1f paket/dtk lolos, %d ditolak, damage/paket ~%.0f, magasin %s",
+                        okJendela / 2, tolakJendela, DMG_EST, (select(1, ammoInfo(tool))))
+                end
+                okJendela, tolakJendela = 0, 0
+                dmgAkum, pktAkum = 0, 0
             end
         end)
         if not ok then mode = "err"; say("%s", tostring(err)) end
-        task.wait(0.05)
+        task.wait(0.02)
     end
 end)
 
@@ -1378,8 +1394,8 @@ geser(pCombat, "Paket per Siklus", "berapa kali menembak tiap putaran, tiap pake
     1, 5, 1, function() return SHOTS_PER end, function(v) SHOTS_PER = v end, "%d")
 geser(pCombat, "Jarak Tembak (Studs)", "musuh di luar jarak ini tidak dibidik",
     50, 900, 25, function() return SHOOT_RANGE end, function(v) SHOOT_RANGE = v end, "%d")
-geser(pCombat, "Jeda Tembak", "detik antar tembakan, jangan di bawah 0,11",
-    0.1, 2, 0.05, function() return SHOOT_GAP end, function(v) SHOOT_GAP = v end, "%.2f s")
+geser(pCombat, "Jeda Siklus", "detik antar siklus, 0,1 mengikuti tick server",
+    0.05, 1, 0.05, function() return SHOOT_GAP end, function(v) SHOOT_GAP = v end, "%.2f s")
 
 geser(pCombat, "Max Targets", "batas musuh per putaran di mode Serbu, batas titik di mode lain",
     1, 20, 1, function() return MAX_TARGETS end, function(v) MAX_TARGETS = v end, "%d")
@@ -1635,13 +1651,14 @@ bind(RunS.Heartbeat, function()
     nextStat = os.clock() + 0.2
     local h = hum()
     stat.Text = string.format(
-        "  %s\n  Food %d   O2 %d   HP %s\n  chests %d   tembakan %d   peluru %s\n  %s",
+        "  %s\n  Food %d   O2 %d   HP %s\n  chests %d   tembakan %d   mati %d   peluru %s\n  %s",
         mode,
         math.floor(tonumber(att("Food")) or 0),
         math.floor(tonumber(att("O2")) or 0),
         h and tostring(math.floor(h.Health)) or "-",
         stats.chests,
         stats.shots,
+        stats.kills,
         (select(1, ammoInfo())),
         logLine)
 end)
