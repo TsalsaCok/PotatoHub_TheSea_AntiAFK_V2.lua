@@ -625,7 +625,15 @@ local function bacaBalasan(res)
     if res == false then return "tolak" end
     if type(res) == "string" or type(res) == "number" then
         local t = tonumber(res)
-        if t and t > 1000000000 then return "tunggu", t end
+        if t and t > 1000000000 then
+            -- Angka unix dari server. Kadang isinya waktu yang masih jauh di
+            -- depan, dan itu bukan waktu reload, jadi jangan pernah menunggu
+            -- lebih dari sepuluh detik karena auto shot bisa diam selamanya.
+            local sisa = t - os.time()
+            if sisa > 0 and sisa <= 10 then return "tunggu", t end
+            return "tolak"
+        end
+        return "tolak"
     end
     return "terima"
 end
@@ -662,6 +670,9 @@ local function testShot()
     end
     if jenis == "tunggu" then
         return string.format("senjata reload, siap %d dtk lagi", math.max(0, sampai - os.time()))
+    end
+    if type(res) == "string" then
+        return string.format("server membalas %q, bukan konfirmasi kena", res)
     end
     task.wait(0.5)
     local after = h and h.Health or 0
@@ -700,6 +711,7 @@ task.spawn(function()
             -- sampai waktu itu daripada membuang paket
             if readyAt > 0 then
                 local sisa = readyAt - os.time()
+                if sisa > 10 then readyAt = 0; sisa = 0 end
                 if sisa > 0 then
                     mode = string.format("reload %d dtk", sisa)
                     task.wait(0.2)
@@ -746,6 +758,9 @@ task.spawn(function()
                     elseif jenis == "tolak" then
                         ditolak = ditolak + 1
                         berhenti = true
+                        -- magasin habis atau server menolak: jeda sebentar
+                        -- lalu coba lagi, jangan berhenti selamanya
+                        nextShot = os.clock() + math.max(SHOOT_GAP, 0.35)
                         break
                     else
                         diterima = diterima + 1
