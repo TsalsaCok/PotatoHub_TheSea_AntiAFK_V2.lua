@@ -512,6 +512,10 @@ local LAST_HIT    = true    -- musuh sekarat hanya boleh ditutup senjata pamungk
 local FINISH_NAMA = "Sniper" -- nama senjata pamungkas, dicocokkan sebagian
 local dmgMaksLain = 0       -- damage terbesar yang pernah terukur dari senjata
                             -- non-pamungkas, dipakai menebak batas sekarat
+local dmgPamungkas = 0      -- damage terbesar satu paket senjata pamungkas. Kalau
+                            -- pasifnya memang menumpuk, angka ini naik terus
+local killPamungkas = 0     -- musuh yang mati saat senjata pamungkas dipegang
+local lajuOk = 0            -- paket lolos per detik, dari jendela laporan terakhir
 local ROT_AMBANG  = 1       -- berapa penolakan beruntun sebelum senjata diganti.
                             -- 1 membuat aliran damage paling mulus, karena celah
                             -- sniper langsung ditambal senjata lain. Angka besar
@@ -870,18 +874,29 @@ task.spawn(function()
                                 dmgAkum = dmgAkum + turun
                                 -- batas sekarat ditebak dari damage nyata senjata
                                 -- lain, bukan cuma dari attribute
-                                if pegang and pamungkas and pegang ~= pamungkas
-                                    and turun > dmgMaksLain then
-                                    dmgMaksLain = turun
+                                if pegang and pamungkas and pegang ~= pamungkas then
+                                    if turun > dmgMaksLain then dmgMaksLain = turun end
+                                elseif pegang and pegang == pamungkas then
+                                    if turun > dmgPamungkas then dmgPamungkas = turun end
                                 end
                             end
-                            if lalu > 0 and h.Health <= 0 then stats.kills = stats.kills + 1 end
+                            if lalu > 0 and h.Health <= 0 then
+                                stats.kills = stats.kills + 1
+                                if pegang and pegang == pamungkas then
+                                    killPamungkas = killPamungkas + 1
+                                end
+                            end
                         end
                     end
                 end
             end
             for m, lalu in pairs(hpLalu) do
-                if hidup[m] == nil and lalu > 0 then stats.kills = stats.kills + 1 end
+                if hidup[m] == nil and lalu > 0 then
+                    stats.kills = stats.kills + 1
+                    if pegang and pegang == pamungkas then
+                        killPamungkas = killPamungkas + 1
+                    end
+                end
             end
             hpLalu = hidup
         end)
@@ -1035,6 +1050,7 @@ task.spawn(function()
             -- per paket akan membanjiri panel.
             if os.clock() - lapor >= 2 then
                 lapor = os.clock()
+                lajuOk = okJendela / 2
                 if pktAkum > 0 and dmgAkum > 0 then
                     DMG_EST = DMG_EST * 0.5 + (dmgAkum / pktAkum) * 0.5
                 end
@@ -1105,6 +1121,79 @@ Instance.new("UICorner", m).CornerRadius = UDim.new(0, 14)
 local mstroke = Instance.new("UIStroke", m)
 mstroke.Color = Color3.fromRGB(58, 65, 76)
 mstroke.Thickness = 1
+
+-- ---------- HUD kecil ----------
+-- Panel tempel yang ringan: jumlah musuh di dalam jangkauan auto shot, bukti
+-- tumpukan pasif senjata pamungkas, dan laju paket yang lolos server. Sengaja
+-- kecil dan setengah tembus pandang supaya tidak menutupi layar. Bisa digeser,
+-- dan tombol H menyembunyikannya.
+local hud = Instance.new("Frame")
+hud.Size = UDim2.fromOffset(196, 60)
+hud.Position = UDim2.new(1, -210, 0, 12)
+hud.BackgroundColor3 = T.bg
+hud.BackgroundTransparency = 0.3
+hud.BorderSizePixel = 0
+hud.Active = true
+hud.Parent = sg
+Instance.new("UICorner", hud).CornerRadius = UDim.new(0, 8)
+local hstroke = Instance.new("UIStroke", hud)
+hstroke.Color = Color3.fromRGB(58, 65, 76)
+hstroke.Thickness = 1
+hstroke.Transparency = 0.4
+
+local hudTxt = Instance.new("TextLabel")
+hudTxt.Size = UDim2.new(1, -16, 1, -10)
+hudTxt.Position = UDim2.fromOffset(9, 6)
+hudTxt.BackgroundTransparency = 1
+hudTxt.Font = Enum.Font.GothamBold
+hudTxt.TextSize = 11
+hudTxt.TextColor3 = T.text
+hudTxt.TextXAlignment = Enum.TextXAlignment.Left
+hudTxt.TextYAlignment = Enum.TextYAlignment.Top
+hudTxt.RichText = true
+hudTxt.Text = ""
+hudTxt.Parent = hud
+
+do
+    local geser, awal, mula = false, nil, nil
+    hud.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1
+            or i.UserInputType == Enum.UserInputType.Touch then
+            geser, awal, mula = true, i.Position, hud.Position
+        end
+    end)
+    hud.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1
+            or i.UserInputType == Enum.UserInputType.Touch then
+            geser = false
+        end
+    end)
+    bind(UIS.InputChanged, function(i)
+        if geser and (i.UserInputType == Enum.UserInputType.MouseMovement
+            or i.UserInputType == Enum.UserInputType.Touch) then
+            local d = i.Position - awal
+            hud.Position = UDim2.new(mula.X.Scale, mula.X.Offset + d.X,
+                                     mula.Y.Scale, mula.Y.Offset + d.Y)
+        end
+    end)
+end
+
+local nextHud = 0
+bind(RunS.Heartbeat, function()
+    if not alive or os.clock() < nextHud then return end
+    nextHud = os.clock() + 0.25
+    if not hud.Visible then return end
+    local list = enemyList()
+    local pam = finishGun()
+    hudTxt.Text = string.format(
+        '<font color="#8A96A3">MUSUH</font>  %d  <font color="#8A96A3">dalam %d st, terdekat</font> %s\n'
+        .. '<font color="#8A96A3">%s</font>  dmg %.0f  <font color="#8A96A3">kill</font> %d\n'
+        .. '<font color="#8A96A3">LOLOS</font>  %.1f paket/dtk',
+        #list, math.floor(SHOOT_RANGE),
+        list[1] and string.format("%.0f st", list[1].d) or "-",
+        pam and string.upper(pam.Name) or "PAMUNGKAS",
+        dmgPamungkas, killPamungkas, lajuOk)
+end)
 
 -- ---------- title bar ----------
 local bar = Instance.new("Frame")
@@ -1660,6 +1749,31 @@ tombol(pMove, "BASE TP", "kembali ke titik tempatmu saat script dijalankan", fun
 end)
 
 -- Visual
+judul(pVisual, "HUD")
+local hudCard = kartu(pVisual, 58)
+teks(hudCard, "HUD Tempur", 13, T.text, 14, 10, -140, true)
+teks(hudCard, "panel kecil: musuh dalam jangkauan, dmg pamungkas, laju paket", 11, T.dim, 14, 30, -140)
+local hudBtn = Instance.new("TextButton")
+hudBtn.Size = UDim2.fromOffset(120, 26)
+hudBtn.AnchorPoint = Vector2.new(1, 0.5)
+hudBtn.Position = UDim2.new(1, -14, 0.5, 0)
+hudBtn.BackgroundColor3 = T.card2
+hudBtn.BorderSizePixel = 0
+hudBtn.AutoButtonColor = false
+hudBtn.Font = Enum.Font.GothamBold
+hudBtn.TextSize = 11
+hudBtn.Parent = hudCard
+Instance.new("UICorner", hudBtn).CornerRadius = UDim.new(0, 8)
+local function catHud()
+    hudBtn.Text = hud.Visible and "ON" or "OFF"
+    hudBtn.TextColor3 = hud.Visible and T.ok or T.dim
+end
+catHud()
+hudBtn.MouseButton1Click:Connect(function()
+    hud.Visible = not hud.Visible
+    catHud()
+end)
+
 judul(pVisual, "ESP")
 saklar(pVisual, "ESP", "Item ESP", "loot biru, peti emas, makhluk merah, lengkap dengan jarak")
 judul(pVisual, "Lighting")
@@ -1848,6 +1962,7 @@ end
 
 bind(UIS.InputBegan, function(i, gp)
     if not gp and i.KeyCode == Enum.KeyCode.B then m.Visible = not m.Visible end
+    if not gp and i.KeyCode == Enum.KeyCode.H then hud.Visible = not hud.Visible end
     if not gp and i.KeyCode == Enum.KeyCode.End then u() end
 end)
 
@@ -1857,4 +1972,4 @@ do
 end
 getgenv().__POTATO_SEA = { S=S, u=u, net=network, stats=stats, base=returnToBase }
 getgenv().__ARCH_HUB = getgenv().__POTATO_SEA
-warn("[ArchHub] siap. C terbang, B sembunyikan panel, X atau End unload.")
+warn("[ArchHub] siap. C terbang, B sembunyikan panel, H sembunyikan HUD, X atau End unload.")
