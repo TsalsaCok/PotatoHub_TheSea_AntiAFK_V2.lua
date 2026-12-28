@@ -526,6 +526,7 @@ local ROT_AMBANG  = 1       -- berapa penolakan beruntun sebelum senjata diganti
                             -- membuat script bertahan di senjata ber-damage
                             -- tertinggi walau tersendat.
 local DMG_EST     = 70      -- perkiraan damage per paket, dikoreksi sendiri
+local AMMO_PATOK  = 999     -- stok peluru yang dipatok saat Exploit Weapon menyala
 local rotasi      = 0       -- penggeser urutan target antar siklus
 
 -- Hitungan untuk mengirim tanpa menunggu. Dulu tiap paket ditunggu 0,2 detik
@@ -891,11 +892,42 @@ task.spawn(function()
         pcall(function()
             if not S.ExploitWeapon then return end
             local c = char(); if not c then return end
+
+            -- Pola ini disalin dari rekaman Exploit Weapon script lain, 29
+            -- Desember 02:06: mereka menulis Reloading=false, CanFire=true,
+            -- Energy=100, dan stok peluru 999 berulang-ulang, dan nol paket
+            -- dikirim ke server. Jadi yang dilepas adalah rem di sisi client,
+            -- bukan peluru di sisi server.
+            --
+            -- SniperMag sengaja tidak disentuh. Dump 5 membuktikan server tidak
+            -- membaca angka magasin milik client, dan script lain pun
+            -- menghindarinya.
+            local daftar = {}
             for _, t in ipairs(c:GetChildren()) do
-                if t:IsA("Tool") then
-                    if t:GetAttribute("Reloading") == true then t:SetAttribute("Reloading", false) end
-                    if t:GetAttribute("Firing") == true then t:SetAttribute("Firing", false) end
+                if t:IsA("Tool") then daftar[#daftar+1] = t end
+            end
+            local bp = LP:FindFirstChildOfClass("Backpack")
+            if bp then
+                for _, t in ipairs(bp:GetChildren()) do
+                    if t:IsA("Tool") then daftar[#daftar+1] = t end
                 end
+            end
+
+            for _, t in ipairs(daftar) do
+                if t:GetAttribute("Reloading") == true then t:SetAttribute("Reloading", false) end
+                if t:GetAttribute("Firing") == true then t:SetAttribute("Firing", false) end
+                if t:GetAttribute("CanFire") == false then t:SetAttribute("CanFire", true) end
+                local at = t:GetAttribute("AmmoType")
+                if type(at) == "string" then
+                    local kunci = at .. "Ammo"
+                    if (tonumber(LP:GetAttribute(kunci)) or 0) < AMMO_PATOK then
+                        LP:SetAttribute(kunci, AMMO_PATOK)
+                    end
+                end
+            end
+
+            if (tonumber(LP:GetAttribute("Energy")) or 100) < 100 then
+                LP:SetAttribute("Energy", 100)
             end
         end)
         task.wait(0.1)
@@ -1644,7 +1676,7 @@ geser(pCombat, "Jeda Siklus", "detik antar siklus, 0,1 mengikuti tick server",
 geser(pCombat, "Max Targets", "batas musuh per putaran di mode Serbu, batas titik di mode lain",
     1, 20, 1, function() return MAX_TARGETS end, function(v) MAX_TARGETS = v end, "%d")
 saklar(pCombat, "ExploitWeapon", "Exploit Weapon",
-    "hapus penanda Reloading dan Firing, jadi tidak ada jeda dari sisi client")
+    "patok Reloading, CanFire, Energy, dan stok peluru, jadi client tidak pernah menghalangi")
 
 local modeCard = kartu(pCombat, 58)
 teks(modeCard, "Mode Tembak", 13, T.text, 14, 10, -140, true)
