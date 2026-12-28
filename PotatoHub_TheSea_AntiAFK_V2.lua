@@ -16,7 +16,8 @@ local alive = true
 local conns = {}
 local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; return c end
 
-local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false, ExploitWeapon=false }
+local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false,
+            ExploitWeapon=false, AutoHeal=false, AutoFish=false, AutoLoot=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -85,8 +86,16 @@ local function invoke(name, ...)
     return pcall(function(...) return n:InvokeServer(name, ...) end, ...)
 end
 
+-- Sebagian aksi lewat RemoteEvent, bukan RemoteFunction, jadi tidak ada
+-- balasannya. Terukur di rekaman 29 Desember 02:39: Eat dan Collect memakai
+-- jalur ini, sedangkan Heal dan Cast memakai InvokeServer.
+local function fire(name, ...)
+    local n = network(); if not n then return false end
+    return (pcall(function(...) n:FireServer(name, ...) end, ...))
+end
+
 -- ================= STATE =================
-local stats = { chests=0, shots=0, kills=0 }
+local stats = { chests=0, shots=0, kills=0, heals=0, casts=0, loot=0 }
 local mode, logLine = "idle", ""
 local function say(fmt, ...)
     local ok, s = pcall(string.format, fmt, ...)
@@ -640,7 +649,7 @@ local function ambangFinish()
     return math.max(m * 2, dmgMaksLain * 1.3, 1)
 end
 
-local function pakaiGun(t)
+local function pakaiTool(t)
     if not t then return nil end
     if t.Parent == char() then return t end
     local h = hum(); if not h then return nil end
@@ -934,6 +943,158 @@ task.spawn(function()
     end
 end)
 
+-- ================= AUTO HEAL, AUTO FISHING, AUTO COLLECT =================
+-- Ketiganya disalin dari rekaman script lain, 29 Desember 02:36 sampai 02:41,
+-- dan rinciannya ada di ALUR_HIDUP.md. Bentuk paketnya:
+--
+--   Heal    : RF:InvokeServer("ToolReplicator", "Bandage", "Heal")
+--             Bandage wajib dipegang. Satu paket menyembuhkan 27 sampai 31 HP.
+--   Cast    : RF:InvokeServer("ToolReplicator", "Fishing Rod", "Cast")
+--   FishPoof: RF:InvokeServer("ToolReplicator", "Fishing Rod", "FishPoof", CFrame)
+--             Menyusul 0,06 detik sesudah Cast. Titiknya tidak perlu unik.
+--   Collect : RE:FireServer("Collect", "<id barang>")
+--             Id barang sama dengan nama model barangnya di dunia.
+local HEAL_AT   = 60        -- persen HP, di bawah ini Bandage dipakai
+local HEAL_ITEM = "Bandage"
+local FISH_GAP  = 1.1       -- jeda antar lemparan, terukur 1,1 sampai 1,4 detik
+local LOOT_RANGE = 80       -- jangkauan pengambilan barang
+local lootDone  = {}
+
+local function toolNamed(nama)
+    local c = char()
+    if c then
+        for _, t in ipairs(c:GetChildren()) do
+            if t:IsA("Tool") and t.Name == nama then return t end
+        end
+    end
+    local bp = LP:FindFirstChildOfClass("Backpack")
+    if bp then
+        for _, t in ipairs(bp:GetChildren()) do
+            if t:IsA("Tool") and t.Name == nama then return t end
+        end
+    end
+    return nil
+end
+
+-- Auto Heal. Tool yang sedang dipegang dicatat dulu lalu dikembalikan, supaya
+-- auto shot tidak kehilangan senjatanya gara-gara Bandage ikut terpegang.
+task.spawn(function()
+    while alive do
+        pcall(function()
+            if not S.AutoHeal then task.wait(0.4) return end
+            if not network() then task.wait(1) return end
+            local h = hum()
+            if not h or h.Health <= 0 then task.wait(0.5) return end
+            local persen = h.Health / math.max(h.MaxHealth, 1) * 100
+            if persen > HEAL_AT then task.wait(0.3) return end
+
+            local bandage = toolNamed(HEAL_ITEM)
+            if not bandage then
+                mode = "tidak ada " .. HEAL_ITEM
+                task.wait(1)
+                return
+            end
+
+            local semula = nil
+            local c = char()
+            if c then
+                for _, t in ipairs(c:GetChildren()) do
+                    if t:IsA("Tool") and t ~= bandage then semula = t break end
+                end
+            end
+
+            pakaiTool(bandage)
+            task.wait(0.05)
+            -- dua paket beruntun, persis seperti yang direkam
+            invoke("ToolReplicator", HEAL_ITEM, "Heal")
+            task.wait(0.1)
+            invoke("ToolReplicator", HEAL_ITEM, "Heal")
+            stats.heals = stats.heals + 2
+            mode = "heal"
+            task.wait(0.25)
+            if semula and semula.Parent then pakaiTool(semula) end
+            task.wait(0.2)
+        end)
+        task.wait(0.1)
+    end
+end)
+
+-- Auto Fishing. Cast lalu FishPoof, tanpa minigame.
+task.spawn(function()
+    while alive do
+        pcall(function()
+            if not S.AutoFish then task.wait(0.4) return end
+            if not network() then task.wait(1) return end
+            local hp = hrp(); if not hp then task.wait(0.5) return end
+
+            local rod = toolNamed("Fishing Rod")
+            if not rod then
+                mode = "tidak ada Fishing Rod"
+                task.wait(1.5)
+                return
+            end
+            pakaiTool(rod)
+            task.wait(0.05)
+
+            invoke("ToolReplicator", "Fishing Rod", "Cast")
+            task.wait(0.06)
+
+            -- Titik umpan. Kalau game sudah membuat FakeHook, itu posisi pelampung
+            -- yang sebenarnya, jadi dipakai. Kalau belum ada, dipakai titik enam
+            -- studs di depan pemain, setinggi kakinya.
+            local titik = nil
+            local fh = Workspace:FindFirstChild("FakeHook", true)
+            if fh and fh:IsA("BasePart") then titik = fh.Position end
+            if not titik then
+                local arah = hp.CFrame.LookVector
+                titik = hp.Position + Vector3.new(arah.X, 0, arah.Z).Unit * 6
+                titik = Vector3.new(titik.X, hp.Position.Y + 1, titik.Z)
+            end
+            local arah2 = (titik - hp.Position)
+            if arah2.Magnitude < 0.1 then arah2 = hp.CFrame.LookVector end
+            invoke("ToolReplicator", "Fishing Rod", "FishPoof",
+                CFrame.lookAt(titik, titik + arah2.Unit))
+
+            stats.casts = stats.casts + 1
+            mode = "mancing"
+            task.wait(FISH_GAP)
+        end)
+        task.wait(0.05)
+    end
+end)
+
+-- Auto Collect. Barang di dunia bertanda Interactable, dan namanya adalah id
+-- yang dikirim ke server. Nama yang bukan angka dilewati, supaya tidak ada
+-- paket sia-sia ke benda yang bukan barang jarahan.
+task.spawn(function()
+    while alive do
+        pcall(function()
+            if not S.AutoLoot then task.wait(0.5) return end
+            if not network() then task.wait(1) return end
+            local hp = hrp(); if not hp then task.wait(0.5) return end
+
+            local n = 0
+            for _, v in ipairs(CS:GetTagged("Interactable")) do
+                if not (alive and S.AutoLoot) then break end
+                if v.Parent and not lootDone[v] and string.match(v.Name, "^%d+$") then
+                    local pos = pivotOf(v)
+                    if pos and (pos - hp.Position).Magnitude <= LOOT_RANGE then
+                        fire("Collect", v.Name)
+                        lootDone[v] = true
+                        stats.loot = stats.loot + 1
+                        n = n + 1
+                        task.wait(0.05)
+                        if n >= 10 then break end
+                    end
+                end
+            end
+            if n > 0 then mode = "ambil " .. n .. " barang" end
+            task.wait(0.3)
+        end)
+        task.wait(0.1)
+    end
+end)
+
 -- Pengukur damage. Paket sekarang dikirim tanpa menunggu, jadi penurunan HP
 -- musuh tidak bisa lagi diukur tepat sesudah tiap paket. Pengukurannya
 -- dipindah ke sini: HP semua musuh dibandingkan tiap 0,12 detik, lalu
@@ -1060,7 +1221,7 @@ task.spawn(function()
                 end
 
                 if #sekarat > 0 then
-                    local t2 = pakaiGun(pamungkas)
+                    local t2 = pakaiTool(pamungkas)
                     if t2 then tool = t2 end
                     local n2 = math.min(#sekarat, n)
                     for k = 1, n2 * paket do
@@ -1621,6 +1782,7 @@ end
 local pMain   = tab("main",   "Main")
 local pCombat = tab("combat", "Combat")
 local pChest  = tab("chest",  "Chests")
+local pHidup  = tab("hidup",  "Survival")
 local pMove   = tab("move",   "Movement")
 local pVisual = tab("visual", "Visual")
 local pConfig = tab("config", "Config")
@@ -1816,6 +1978,25 @@ equipBtn.MouseButton1Click:Connect(function()
     catEquip()
 end)
 
+-- Survival
+judul(pHidup, "Auto Heal")
+saklar(pHidup, "AutoHeal", "Auto Heal",
+    "pegang Bandage lalu kirim dua paket Heal, satu Bandage sembuh 27 sampai 31 HP")
+geser(pHidup, "Heal di Bawah", "persen HP yang memicu penyembuhan",
+    10, 95, 5, function() return HEAL_AT end, function(v) HEAL_AT = v end, "%d%%")
+
+judul(pHidup, "Auto Fishing")
+saklar(pHidup, "AutoFish", "Auto Fishing",
+    "Cast lalu FishPoof, memancing tanpa minigame")
+geser(pHidup, "Jeda Lempar", "detik antar lemparan, terukur 1,1 di script lain",
+    0.3, 3, 0.1, function() return FISH_GAP end, function(v) FISH_GAP = v end, "%.1f s")
+
+judul(pHidup, "Auto Collect")
+saklar(pHidup, "AutoLoot", "Auto Collect",
+    "ambil barang bertanda Interactable di sekitar, tanpa mendekatinya")
+geser(pHidup, "Jangkauan Ambil", "studs, barang di luar ini dilewati",
+    10, 400, 10, function() return LOOT_RANGE end, function(v) LOOT_RANGE = v end, "%d")
+
 -- Chests
 judul(pChest, "Farming")
 saklar(pChest, "Chest", "Auto Chests", "buka semua peti yang belum dijarah dalam jangkauan")
@@ -1979,7 +2160,8 @@ bind(RunS.Heartbeat, function()
     nextStat = os.clock() + 0.2
     local h = hum()
     stat.Text = string.format(
-        "  %s\n  Food %d   O2 %d   HP %s\n  chests %d   tembakan %d   mati %d   peluru %s\n  %s",
+        "  %s\n  Food %d   O2 %d   HP %s\n  chests %d   tembakan %d   mati %d   peluru %s"
+        .. "\n  heal %d   lempar %d   barang %d\n  %s",
         mode,
         math.floor(tonumber(att("Food")) or 0),
         math.floor(tonumber(att("O2")) or 0),
@@ -1988,6 +2170,9 @@ bind(RunS.Heartbeat, function()
         stats.shots,
         stats.kills,
         (select(1, ammoInfo())),
+        stats.heals,
+        stats.casts,
+        stats.loot,
         logLine)
 end)
 
