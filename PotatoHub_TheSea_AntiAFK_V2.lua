@@ -574,13 +574,32 @@ local function nearestEnemy()
     return best, bestD
 end
 
--- satu paket, satu arah. Dipakai oleh loop maupun tombol tes.
+-- Satu paket, satu arah. Dipakai oleh loop maupun tombol tes.
+--
+-- AIM_MODE menentukan posisi CFrame yang dikirim, dan ini yang menentukan
+-- musuh kena atau tidak:
+--   "target"  : posisi CFrame ditaruh di titik kena, yaitu Hitbox musuh, dengan
+--               arah dari moncong ke musuh. Server menerapkan damage di sekitar
+--               posisi yang dikirim, jadi mode ini yang bisa kena dari jauh.
+--   "moncong" : posisi CFrame ditaruh di moncong senjata. Ini mode awal yang
+--               ternyata cuma kena kalau musuh kebetulan dekat dengan moncong.
+local AIM_MODE = "target"
+
 local function shootAt(tool, target)
     local handle, from = muzzlePos(tool)
     if not handle or not from then return false, "tidak ada Handle" end
     local p = aimPart(target)
     if not p then return false, "tidak ada titik bidik" end
-    local cf = CFrame.lookAt(from, p.Position)
+    local to = p.Position
+    local delta = to - from
+    if delta.Magnitude < 0.1 then return false, "terlalu dekat" end
+    local dir = delta.Unit
+    local cf
+    if AIM_MODE == "moncong" then
+        cf = CFrame.lookAt(from, to)
+    else
+        cf = CFrame.lookAt(to, to + dir)
+    end
     local ok = invoke("ToolReplicator", "Gun", "Shoot", handle, { cf })
     return ok, ok and "terkirim" or "gagal kirim"
 end
@@ -766,6 +785,10 @@ end)
 btn("Jarak Tembak  +", function(b)
     SHOOT_RANGE = math.min(900, SHOOT_RANGE + 50)
     b.Text = "Jarak Tembak  +   (" .. SHOOT_RANGE .. ")"
+end)
+btn("Mode Bidik: TITIK KENA", function(b)
+    AIM_MODE = (AIM_MODE == "target") and "moncong" or "target"
+    b.Text = "Mode Bidik: " .. ((AIM_MODE == "target") and "TITIK KENA" or "MONCONG")
 end)
 btn("Auto Equip Senjata: OFF", function(b)
     AUTO_EQUIP = not AUTO_EQUIP
