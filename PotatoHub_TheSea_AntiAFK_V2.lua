@@ -16,7 +16,7 @@ local alive = true
 local conns = {}
 local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; return c end
 
-local S = { Chest=false, Fly=false, ESP=false }
+local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -86,7 +86,7 @@ local function invoke(name, ...)
 end
 
 -- ================= STATE =================
-local stats = { chests=0 }
+local stats = { chests=0, shots=0 }
 local mode, logLine = "idle", ""
 local function say(fmt, ...)
     local ok, s = pcall(string.format, fmt, ...)
@@ -340,6 +340,302 @@ task.spawn(function()
     end
 end)
 
+-- ================= NO FOG =================
+-- Hanya properti Lighting yang disentuh: fog jarak, Atmosphere, dan
+-- DepthOfField. Material/texture objek tidak diubah sama sekali, jadi benda
+-- jauh tetap tampil utuh dengan tekstur aslinya, cuma kabutnya yang hilang.
+local Lighting = game:GetService("Lighting")
+
+local FOG_FAR   = 1e6     -- FogEnd sejauh ini artinya praktis tanpa kabut
+local fogSaved  = nil     -- nilai asli Lighting
+local atmoSaved = {}      -- nilai asli tiap Atmosphere
+local dofSaved  = {}      -- nilai asli tiap DepthOfFieldEffect
+local streamTold = false
+
+local function fogCollect()
+    if not fogSaved then
+        fogSaved = { FogEnd = Lighting.FogEnd, FogStart = Lighting.FogStart }
+    end
+    for _, v in ipairs(Lighting:GetDescendants()) do
+        if v:IsA("Atmosphere") then
+            if atmoSaved[v] == nil then
+                atmoSaved[v] = { Density = v.Density, Haze = v.Haze, Glare = v.Glare }
+            end
+        elseif v:IsA("DepthOfFieldEffect") then
+            if dofSaved[v] == nil then dofSaved[v] = v.Enabled end
+        end
+    end
+end
+
+-- Kalau game pakai streaming, kabut bukan satu-satunya yang menyembunyikan
+-- objek jauh. Ini cuma dilaporkan, tidak diubah.
+local function streamCheck()
+    if streamTold then return end
+    streamTold = true
+    local ok, on = pcall(function() return Workspace.StreamingEnabled end)
+    if ok and on then
+        local okr, r = pcall(function() return Workspace.StreamingTargetRadius end)
+        say("no fog aktif. game pakai streaming (radius %s), objek sangat jauh bisa tetap belum dimuat",
+            okr and tostring(r) or "?")
+    else
+        say("no fog aktif")
+    end
+end
+
+local function fogApply()
+    fogCollect()
+    if Lighting.FogStart ~= 0 then Lighting.FogStart = 0 end
+    if Lighting.FogEnd < FOG_FAR then Lighting.FogEnd = FOG_FAR end
+    for v in pairs(atmoSaved) do
+        if v.Parent then
+            if v.Density ~= 0 then v.Density = 0 end
+            if v.Haze ~= 0 then v.Haze = 0 end
+            if v.Glare ~= 0 then v.Glare = 0 end
+        end
+    end
+    for v in pairs(dofSaved) do
+        if v.Parent and v.Enabled then v.Enabled = false end
+    end
+end
+
+local function fogRestore()
+    if fogSaved then
+        pcall(function()
+            Lighting.FogEnd = fogSaved.FogEnd
+            Lighting.FogStart = fogSaved.FogStart
+        end)
+        fogSaved = nil
+    end
+    for v, old in pairs(atmoSaved) do
+        pcall(function()
+            if v.Parent then
+                v.Density = old.Density
+                v.Haze = old.Haze
+                v.Glare = old.Glare
+            end
+        end)
+        atmoSaved[v] = nil
+    end
+    for v, old in pairs(dofSaved) do
+        pcall(function() if v.Parent then v.Enabled = old end end)
+        dofSaved[v] = nil
+    end
+    streamTold = false
+end
+
+-- loop ringan: game suka menimpa nilai Lighting lagi, jadi dipasang ulang
+task.spawn(function()
+    local wasOn = false
+    while alive do
+        pcall(function()
+            if S.NoFog then
+                if not wasOn then streamCheck() end
+                wasOn = true
+                fogApply()
+            elseif wasOn then
+                wasOn = false
+                fogRestore()
+            end
+        end)
+        task.wait(0.5)
+    end
+end)
+
+-- ================= NO SHADOW =================
+-- Mematikan bayangan dan mengangkat cahaya ambient supaya sudut-sudut gelap
+-- ikut terlihat. Yang diubah tetap hanya Lighting, jadi texture objek utuh:
+-- permukaannya cuma jadi rata terang, bukan diganti warna polos.
+local AMB_LIFT = Color3.fromRGB(150, 150, 150)
+local shadowSaved = nil
+
+local function shadowApply()
+    if not shadowSaved then
+        shadowSaved = {
+            GlobalShadows          = Lighting.GlobalShadows,
+            Ambient                = Lighting.Ambient,
+            OutdoorAmbient         = Lighting.OutdoorAmbient,
+            Brightness             = Lighting.Brightness,
+            EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
+        }
+    end
+    if Lighting.GlobalShadows then Lighting.GlobalShadows = false end
+    if Lighting.Ambient ~= AMB_LIFT then Lighting.Ambient = AMB_LIFT end
+    if Lighting.OutdoorAmbient ~= AMB_LIFT then Lighting.OutdoorAmbient = AMB_LIFT end
+    if Lighting.Brightness < 2 then Lighting.Brightness = 2 end
+    if Lighting.EnvironmentDiffuseScale < 1 then Lighting.EnvironmentDiffuseScale = 1 end
+end
+
+local function shadowRestore()
+    if not shadowSaved then return end
+    local old = shadowSaved
+    shadowSaved = nil
+    pcall(function()
+        Lighting.GlobalShadows           = old.GlobalShadows
+        Lighting.Ambient                 = old.Ambient
+        Lighting.OutdoorAmbient          = old.OutdoorAmbient
+        Lighting.Brightness              = old.Brightness
+        Lighting.EnvironmentDiffuseScale = old.EnvironmentDiffuseScale
+    end)
+end
+
+task.spawn(function()
+    local wasOn = false
+    while alive do
+        pcall(function()
+            if S.NoShadow then
+                wasOn = true
+                shadowApply()
+            elseif wasOn then
+                wasOn = false
+                shadowRestore()
+            end
+        end)
+        task.wait(0.5)
+    end
+end)
+
+-- ================= AUTO SHOT =================
+-- Paketnya dibuat sama persis dengan tembakan manual:
+--   Net:InvokeServer("ToolReplicator", "Gun", "Shoot", Handle, { CFrame })
+-- Server yang raycast dan menentukan kena atau tidak, jadi di sini tidak ada
+-- damage dan tidak ada nama target yang dikirim. Yang diatur cuma titik asal
+-- dan arahnya.
+local SHOOT_RANGE = 250     -- jarak maksimum pencarian musuh
+local SHOOT_GAP   = 0.35    -- jeda antar tembakan, jangan di bawah 0.11
+local AUTO_EQUIP  = false   -- kalau true, senjata di Backpack dipegang otomatis
+
+local function gunOf(parent)
+    if not parent then return nil end
+    for _, t in ipairs(parent:GetChildren()) do
+        if t:IsA("Tool") and t:GetAttribute("IsGun") == true and t:FindFirstChild("Handle") then
+            return t
+        end
+    end
+    return nil
+end
+
+-- senjata yang dipakai: yang di tangan dulu, baru Backpack kalau diizinkan
+local function pickGun()
+    local c = char(); if not c then return nil end
+    local g = gunOf(c)
+    if g then return g end
+    if not AUTO_EQUIP then return nil end
+    local bp = LP:FindFirstChildOfClass("Backpack")
+    local b = gunOf(bp)
+    if b then
+        local h = hum()
+        if h then pcall(function() h:EquipTool(b) end) end
+        task.wait(0.25)
+        return gunOf(char())
+    end
+    return nil
+end
+
+local function gunBusy(tool)
+    return tool:GetAttribute("Reloading") == true or tool:GetAttribute("Firing") == true
+end
+
+-- moncong: kalau tool punya Muzzle di dalam Handle, pakai itu, karena dari
+-- situlah efek tembakan keluar
+local function muzzlePos(tool)
+    local h = tool:FindFirstChild("Handle"); if not h then return nil, nil end
+    local m = h:FindFirstChild("Muzzle")
+    if m then
+        if m:IsA("Attachment") then return h, m.WorldPosition end
+        if m:IsA("BasePart") then return h, m.Position end
+    end
+    return h, h.Position
+end
+
+-- Hitbox 5x6x5 membungkus seluruh badan, jadi paling mudah kena raycast server
+local function aimPart(m)
+    return m:FindFirstChild("Hitbox")
+        or m:FindFirstChild("HumanoidRootPart")
+        or m:FindFirstChild("Torso")
+        or partOf(m)
+end
+
+local function nearestEnemy()
+    local hp = hrp(); if not hp then return nil end
+    local cc = Workspace:FindFirstChild("CreatureContainer"); if not cc then return nil end
+    local best, bestD = nil, math.huge
+    for _, m in ipairs(cc:GetChildren()) do
+        if m:IsA("Model") then
+            local h = m:FindFirstChildOfClass("Humanoid")
+            if h and h.Health > 0 then
+                local p = aimPart(m)
+                if p then
+                    local d = (p.Position - hp.Position).Magnitude
+                    if d <= SHOOT_RANGE and d < bestD then best, bestD = m, d end
+                end
+            end
+        end
+    end
+    return best, bestD
+end
+
+-- satu paket, satu arah. Dipakai oleh loop maupun tombol tes.
+local function shootAt(tool, target)
+    local handle, from = muzzlePos(tool)
+    if not handle or not from then return false, "tidak ada Handle" end
+    local p = aimPart(target)
+    if not p then return false, "tidak ada titik bidik" end
+    local cf = CFrame.lookAt(from, p.Position)
+    local ok = invoke("ToolReplicator", "Gun", "Shoot", handle, { cf })
+    return ok, ok and "terkirim" or "gagal kirim"
+end
+
+-- tombol tes: satu tembakan saja, lalu laporkan HP sebelum dan sesudah
+local function testShot()
+    local tool = pickGun()
+    if not tool then return "pegang dulu senjata ber-IsGun" end
+    if not network() then return "network tidak ketemu" end
+    local target, d = nearestEnemy()
+    if not target then return "tidak ada musuh dalam " .. SHOOT_RANGE .. " studs" end
+    local h = target:FindFirstChildOfClass("Humanoid")
+    local before = h and h.Health or 0
+    local ok, why = shootAt(tool, target)
+    if not ok then return "gagal: " .. why end
+    task.wait(0.5)
+    local after = h and h.Health or 0
+    stats.shots = stats.shots + 1
+    if after < before then
+        return string.format("KENA %s, HP %.1f -> %.1f (jarak %.0f)", target.Name, before, after, d)
+    end
+    return string.format("terkirim tapi HP %s tidak turun (%.1f, jarak %.0f)", target.Name, before, d)
+end
+
+task.spawn(function()
+    local nextShot = 0
+    while alive do
+        local ok, err = pcall(function()
+            if not S.AutoShot then task.wait(0.3) return end
+            if not network() then mode = "no network"; task.wait(1) return end
+            local h = hum()
+            if not h or h.Health <= 0 then task.wait(0.5) return end
+
+            local tool = pickGun()
+            if not tool then mode = "tidak ada senjata"; task.wait(0.5) return end
+            if gunBusy(tool) then mode = "senjata sibuk"; task.wait(0.15) return end
+
+            local target, d = nearestEnemy()
+            if not target then mode = "tidak ada musuh"; task.wait(0.5) return end
+
+            if os.clock() < nextShot then task.wait(0.05) return end
+            nextShot = os.clock() + SHOOT_GAP
+
+            mode = "auto shot"
+            local sent = shootAt(tool, target)
+            if sent then
+                stats.shots = stats.shots + 1
+                say("tembak %s (%.0f studs)", target.Name, d)
+            end
+        end)
+        if not ok then mode = "err"; say("%s", tostring(err)) end
+        task.wait(0.05)
+    end
+end)
+
 -- ================= MAIN LOOP =================
 task.spawn(function()
     while alive do
@@ -372,7 +668,7 @@ local sk=Instance.new("UIStroke",m); sk.Color=GD; sk.Thickness=1.5
 local bar=Instance.new("Frame"); bar.Size=UDim2.new(1,0,0,32); bar.BackgroundColor3=Color3.fromRGB(22,32,42)
 bar.BorderSizePixel=0; bar.Parent=m
 Instance.new("UICorner",bar).CornerRadius=UDim.new(0,10)
-local tt=Instance.new("TextLabel"); tt.Size=UDim2.new(1,-12,1,0); tt.Position=UDim2.fromOffset(12,0)
+local tt=Instance.new("TextLabel"); tt.Size=UDim2.new(1,-48,1,0); tt.Position=UDim2.fromOffset(12,0)
 tt.BackgroundTransparency=1; tt.Font=Enum.Font.GothamBold; tt.TextSize=14; tt.TextColor3=GD
 tt.TextXAlignment=Enum.TextXAlignment.Left; tt.Text="POTATO - THE SEA"; tt.Parent=bar
 
@@ -415,14 +711,6 @@ local function tg(key, txt, hint)
     b.MouseButton1Click:Connect(function()
         S[key] = not S[key]
         paint()
-
-        if key == "AntiAFK" then
-            if S[key] then
-                antiAFKEnable()
-            else
-                antiAFKDisable()
-            end
-        end
     end)
 end
 
@@ -454,8 +742,40 @@ btn("BASE TP", function(b)
     task.delay(2, function() if b and b.Parent then b.Text="BASE TP" end end)
 end)
 
+section("Combat")
+tg("AutoShot", "Auto Shot", "tembak musuh terdekat, senjata ber-IsGun harus dipegang")
+btn("TES 1 TEMBAK", function(b)
+    b.Text = "menguji..."
+    local hasil = testShot()
+    say("tes tembak: %s", hasil)
+    b.Text = hasil
+    task.delay(4, function() if b and b.Parent then b.Text = "TES 1 TEMBAK" end end)
+end)
+btn("Jeda Tembak  -", function(b)
+    SHOOT_GAP = math.max(0.15, SHOOT_GAP - 0.05)
+    b.Text = string.format("Jeda Tembak  -   (%.2fs)", SHOOT_GAP)
+end)
+btn("Jeda Tembak  +", function(b)
+    SHOOT_GAP = math.min(2, SHOOT_GAP + 0.05)
+    b.Text = string.format("Jeda Tembak  +   (%.2fs)", SHOOT_GAP)
+end)
+btn("Jarak Tembak  -", function(b)
+    SHOOT_RANGE = math.max(50, SHOOT_RANGE - 50)
+    b.Text = "Jarak Tembak  -   (" .. SHOOT_RANGE .. ")"
+end)
+btn("Jarak Tembak  +", function(b)
+    SHOOT_RANGE = math.min(900, SHOOT_RANGE + 50)
+    b.Text = "Jarak Tembak  +   (" .. SHOOT_RANGE .. ")"
+end)
+btn("Auto Equip Senjata: OFF", function(b)
+    AUTO_EQUIP = not AUTO_EQUIP
+    b.Text = "Auto Equip Senjata: " .. (AUTO_EQUIP and "ON" or "OFF")
+end)
+
 section("Visuals")
 tg("ESP", "Item ESP", "loot blue, chests gold, creatures red + distance")
+tg("NoFog", "No Fog", "kabut hilang, texture tetap utuh, jarak pandang terbuka")
+tg("NoShadow", "No Shadow", "bayangan mati + ambient naik, area gelap jadi terlihat")
 
 section("Misc")
 btn("Reset Chest List", function(b)
@@ -484,7 +804,7 @@ do
     od=od+1
     local l=Instance.new("TextLabel"); l.Size=UDim2.new(1,0,0,16); l.BackgroundTransparency=1
     l.Font=Enum.Font.Gotham; l.TextSize=10; l.TextColor3=Color3.fromRGB(110,125,135)
-    l.Text="Press  End  to unload"; l.LayoutOrder=od; l.Parent=scroll
+    l.Text="X closes it, or press  End"; l.LayoutOrder=od; l.Parent=scroll
 end
 
 do
@@ -549,13 +869,14 @@ bind(RunS.Heartbeat, function()
     if not alive or os.clock() < nextStat then return end
     nextStat = os.clock() + 0.2
     local h = hum()
-        stat.Text = string.format(
-        "  %s\n  Food %d   O2 %d   HP %s\n  chests opened %d\n  Anti AFK: %s\n  %s",
+    stat.Text = string.format(
+        "  %s\n  Food %d   O2 %d   HP %s\n  chests %d   tembakan %d\n  %s",
         mode,
         math.floor(tonumber(att("Food")) or 0),
         math.floor(tonumber(att("O2")) or 0),
         h and tostring(math.floor(h.Health)) or "-",
         stats.chests,
+        stats.shots,
         logLine)
 end)
 
@@ -564,12 +885,58 @@ local function u()
     alive = false
     for k in pairs(S) do S[k] = false end
     pcall(stopFly)
+    pcall(fogRestore)
+    pcall(shadowRestore)
     pcall(espClear)
     pcall(function() if espBoard then espBoard:Destroy() end end)
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     pcall(function() sg:Destroy() end)
     getgenv().__POTATO_SEA = nil
 end
+
+-- ---------- close button on the title bar ----------
+-- Dibuat sesudah u() supaya tombolnya memanggil fungsi unload yang asli,
+-- bukan variabel global kosong.
+do
+    local x = Instance.new("TextButton")
+    x.Name = "Close"
+    x.Size = UDim2.fromOffset(22, 22)
+    x.AnchorPoint = Vector2.new(1, 0.5)
+    x.Position = UDim2.new(1, -8, 0.5, 0)
+    x.BackgroundColor3 = Color3.fromRGB(38, 48, 60)
+    x.BorderSizePixel = 0
+    x.AutoButtonColor = false
+    x.Font = Enum.Font.GothamBold
+    x.TextSize = 13
+    x.TextColor3 = R
+    x.Text = "X"
+    x.ZIndex = 3
+    x.Parent = bar
+    Instance.new("UICorner", x).CornerRadius = UDim.new(0, 6)
+    local xs = Instance.new("UIStroke", x); xs.Color = R; xs.Thickness = 1; xs.Transparency = 0.5
+
+    -- klik pertama minta konfirmasi, supaya tidak tertutup karena salah pencet
+    local minta = false
+    x.MouseEnter:Connect(function() x.BackgroundColor3 = Color3.fromRGB(70, 30, 34) end)
+    x.MouseLeave:Connect(function() x.BackgroundColor3 = Color3.fromRGB(38, 48, 60) end)
+    x.MouseButton1Click:Connect(function()
+        if not minta then
+            minta = true
+            x.Text = "?"
+            tt.Text = "Klik X sekali lagi untuk menutup"
+            task.delay(3, function()
+                if x.Parent and minta then
+                    minta = false
+                    x.Text = "X"
+                    tt.Text = "POTATO - THE SEA"
+                end
+            end)
+            return
+        end
+        u()
+    end)
+end
+
 bind(UIS.InputBegan, function(i, gp)
     if not gp and i.KeyCode == Enum.KeyCode.B then m.Visible = not m.Visible end
     if not gp and i.KeyCode == Enum.KeyCode.End then u() end
@@ -580,4 +947,4 @@ do
     baseCF = hp and hp.CFrame or nil
 end
 getgenv().__POTATO_SEA = { S=S, u=u, net=network, stats=stats, base=returnToBase }
-warn("[POTATO SEA] loaded. C toggles fly. B hides/shows GUI. Unload: End.")
+warn("[POTATO SEA] loaded. C toggles fly. B hides/shows GUI. X or End unloads.")
