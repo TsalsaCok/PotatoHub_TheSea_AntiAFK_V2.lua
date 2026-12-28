@@ -505,6 +505,8 @@ local SHOOT_GAP   = 0.35    -- jeda antar tembakan, jangan di bawah 0.11
 local AUTO_EQUIP  = false   -- kalau true, senjata di Backpack dipegang otomatis
 local MAX_TARGETS = 1       -- berapa musuh ditembak dalam satu siklus
 local SHOTS_PER   = 1       -- berapa peluru dikirim ke tiap musuh
+local rotasi      = 0       -- penggeser urutan target antar siklus
+local readyAt     = 0       -- waktu unix saat senjata siap lagi, dari server
 
 local function gunOf(parent)
     if not parent then return nil end
@@ -611,8 +613,35 @@ local function shootAt(tool, target)
     else
         cf = CFrame.lookAt(to, to + dir)
     end
-    local ok = invoke("ToolReplicator", "Gun", "Shoot", handle, { cf })
-    return ok, ok and "terkirim" or "gagal kirim"
+    local ok, res = invoke("ToolReplicator", "Gun", "Shoot", handle, { cf })
+    return ok, res
+end
+
+-- Balasan server untuk tiap paket, ini yang mengatur segalanya:
+--   true atau kosong  -> diterima, damage masuk
+--   false             -> ditolak, biasanya magasin habis
+--   angka unix besar  -> senjata baru siap lagi pada waktu itu
+local function bacaBalasan(res)
+    if res == false then return "tolak" end
+    if type(res) == "string" or type(res) == "number" then
+        local t = tonumber(res)
+        if t and t > 1000000000 then return "tunggu", t end
+    end
+    return "terima"
+end
+
+-- sisa magasin dan stok peluru, dibaca dari attribute pemain
+local function ammoInfo(tool)
+    tool = tool or gunOf(char())
+    if not tool then return "-", nil end
+    local mag, ammo
+    local cg = tool:GetAttribute("ClassGrant")
+    if type(cg) == "string" then mag = LP:GetAttribute(cg .. "Mag") end
+    local at = tool:GetAttribute("AmmoType")
+    if type(at) == "string" then ammo = LP:GetAttribute(at .. "Ammo") end
+    return string.format("%s/%s",
+        tonumber(mag) and tostring(math.floor(mag)) or "?",
+        tonumber(ammo) and tostring(math.floor(ammo)) or "?"), tonumber(mag)
 end
 
 -- tombol tes: satu tembakan saja, lalu laporkan HP sebelum dan sesudah
@@ -624,15 +653,22 @@ local function testShot()
     if not target then return "tidak ada musuh dalam " .. SHOOT_RANGE .. " studs" end
     local h = target:FindFirstChildOfClass("Humanoid")
     local before = h and h.Health or 0
-    local ok, why = shootAt(tool, target)
-    if not ok then return "gagal: " .. why end
+    local ok, res = shootAt(tool, target)
+    if not ok then return "gagal kirim" end
+    local jenis, sampai = bacaBalasan(res)
+    stats.shots = stats.shots + 1
+    if jenis == "tolak" then
+        return string.format("DITOLAK server, magasin %s", (select(1, ammoInfo(tool))))
+    end
+    if jenis == "tunggu" then
+        return string.format("senjata reload, siap %d dtk lagi", math.max(0, sampai - os.time()))
+    end
     task.wait(0.5)
     local after = h and h.Health or 0
-    stats.shots = stats.shots + 1
     if after < before then
         return string.format("KENA %s, HP %.1f -> %.1f (jarak %.0f)", target.Name, before, after, d)
     end
-    return string.format("terkirim tapi HP %s tidak turun (%.1f, jarak %.0f)", target.Name, before, d)
+    return string.format("diterima tapi HP %s tidak turun (jarak %.0f)", target.Name, d)
 end
 
 -- Exploit Weapon: menghapus penanda Reloading dan Firing di tool yang dipegang
@@ -660,6 +696,17 @@ task.spawn(function()
         local ok, err = pcall(function()
             if not S.AutoShot then task.wait(0.3) return end
             if not network() then mode = "no network"; task.wait(1) return end
+            -- server sudah memberi tahu kapan senjata siap lagi, jadi tunggu
+            -- sampai waktu itu daripada membuang paket
+            if readyAt > 0 then
+                local sisa = readyAt - os.time()
+                if sisa > 0 then
+                    mode = string.format("reload %d dtk", sisa)
+                    task.wait(0.2)
+                    return
+                end
+                readyAt = 0
+            end
             local h = hum()
             if not h or h.Health <= 0 then task.wait(0.5) return end
 
@@ -676,19 +723,41 @@ task.spawn(function()
             nextShot = os.clock() + SHOOT_GAP
 
             mode = "auto shot"
-            local kena = 0
+            local diterima, ditolak = 0, 0
             local batas = math.min(#list, math.max(1, math.floor(MAX_TARGETS)))
-            for i = 1, batas do
-                local t = list[i]
-                for _ = 1, math.max(1, math.floor(SHOTS_PER)) do
-                    if shootAt(tool, t.inst) then
-                        stats.shots = stats.shots + 1
-                        kena = kena + 1
+            local peluru = math.max(1, math.floor(SHOTS_PER))
+            local berhenti = false
+
+            for n = 1, batas do
+                if berhenti then break end
+                -- target diputar tiap siklus supaya peluru tidak jatuh ke
+                -- musuh yang sama terus saat magasinnya kecil
+                local idx = ((rotasi + n - 1) % #list) + 1
+                local t = list[idx]
+                for _ = 1, peluru do
+                    local ok2, res = shootAt(tool, t.inst)
+                    if not ok2 then berhenti = true break end
+                    stats.shots = stats.shots + 1
+                    local jenis, sampai = bacaBalasan(res)
+                    if jenis == "tunggu" then
+                        readyAt = sampai
+                        berhenti = true
+                        break
+                    elseif jenis == "tolak" then
+                        ditolak = ditolak + 1
+                        berhenti = true
+                        break
+                    else
+                        diterima = diterima + 1
                     end
                 end
             end
-            if kena > 0 then
-                say("tembak %d musuh, %d peluru (terdekat %.0f studs)", batas, kena, list[1].d)
+            rotasi = (rotasi + math.max(1, diterima)) % math.max(1, #list)
+
+            if diterima > 0 then
+                say("%d peluru masuk, magasin %s", diterima, (select(1, ammoInfo(tool))))
+            elseif ditolak > 0 then
+                say("ditolak server, magasin %s", (select(1, ammoInfo(tool))))
             end
         end)
         if not ok then mode = "err"; say("%s", tostring(err)) end
@@ -1335,13 +1404,14 @@ bind(RunS.Heartbeat, function()
     nextStat = os.clock() + 0.2
     local h = hum()
     stat.Text = string.format(
-        "  %s\n  Food %d   O2 %d   HP %s\n  chests %d   tembakan %d\n  %s",
+        "  %s\n  Food %d   O2 %d   HP %s\n  chests %d   tembakan %d   peluru %s\n  %s",
         mode,
         math.floor(tonumber(att("Food")) or 0),
         math.floor(tonumber(att("O2")) or 0),
         h and tostring(math.floor(h.Health)) or "-",
         stats.chests,
         stats.shots,
+        (select(1, ammoInfo())),
         logLine)
 end)
 
