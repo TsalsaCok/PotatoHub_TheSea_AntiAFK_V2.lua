@@ -505,7 +505,8 @@ local SHOOT_GAP   = 0.35    -- jeda antar tembakan, jangan di bawah 0.11
 local AUTO_EQUIP  = false   -- kalau true, senjata di Backpack dipegang otomatis
 local MAX_TARGETS = 1       -- berapa musuh ditembak dalam satu siklus
 local SHOTS_PER   = 1       -- berapa peluru dikirim ke tiap musuh
-local SHOT_MODE   = "pintar" -- pintar | sapu | fokus
+local SHOT_MODE   = "serbu" -- serbu | pintar | sapu
+local PULIH       = 0.35    -- jeda saat ditolak, diukur 0,31 detik di dump 5
 local DMG_EST     = 70      -- perkiraan total damage per paket, dikoreksi sendiri
 local rotasi      = 0       -- penggeser urutan target antar siklus
 local readyAt     = 0       -- waktu unix saat senjata siap lagi, dari server
@@ -591,7 +592,7 @@ local function pilihTarget(list, paket)
     local batas = math.max(1, math.floor(MAX_TARGETS))
     paket = math.max(1, paket or 1)
 
-    if SHOT_MODE == "fokus" then
+    if SHOT_MODE == "serbu" then
         return { list[1].inst }, 1
     end
 
@@ -675,20 +676,11 @@ end
 --   true atau kosong  -> diterima, damage masuk
 --   false             -> ditolak, biasanya magasin habis
 --   angka unix besar  -> senjata baru siap lagi pada waktu itu
+-- Diukur di dump kelima: hanya `false` yang berarti ditolak. Balasan berupa
+-- angka unix pun tetap menghasilkan damage, jadi itu bukan penolakan dan
+-- bukan waktu reload.
 local function bacaBalasan(res)
     if res == false then return "tolak" end
-    if type(res) == "string" or type(res) == "number" then
-        local t = tonumber(res)
-        if t and t > 1000000000 then
-            -- Angka unix dari server. Kadang isinya waktu yang masih jauh di
-            -- depan, dan itu bukan waktu reload, jadi jangan pernah menunggu
-            -- lebih dari sepuluh detik karena auto shot bisa diam selamanya.
-            local sisa = t - os.time()
-            if sisa > 0 and sisa <= 10 then return "tunggu", t end
-            return "tolak"
-        end
-        return "tolak"
-    end
     return "terima"
 end
 
@@ -791,76 +783,96 @@ task.spawn(function()
             mode = "auto shot " .. SHOT_MODE
             local diterima, ditolak, titikTotal, korban = 0, 0, 0, 0
             local paket = math.max(1, math.floor(SHOTS_PER))
-            local berhenti = false
 
-            -- kelompok target dikunci sekali di awal siklus, supaya rencana
-            -- lintas paket benar-benar jatuh ke musuh yang sama
-            local awal = enemyList()
-            if #awal == 0 then mode = "tidak ada musuh"; task.wait(0.4) return end
-            local grup = select(1, pilihTarget(awal, paket))
-
-            for _ = 1, paket do
-                if berhenti then break end
-
-                -- buang yang sudah mati, isi lagi kalau grupnya menipis
-                local targets = {}
-                for _, inst in ipairs(grup) do
-                    local h = inst.Parent and inst:FindFirstChildOfClass("Humanoid")
-                    if h and h.Health > 0 then targets[#targets+1] = inst end
-                end
-                if #targets == 0 then
-                    local segar = enemyList()
-                    if #segar == 0 then break end
-                    grup = select(1, pilihTarget(segar, 1))
-                    targets = grup
-                end
-                if #targets == 0 then break end
-
-                -- HP sebelum, untuk mengoreksi perkiraan total damage
+            -- satu kiriman: catat HP sebelum, kirim, lalu belajar dari hasilnya
+            local function kirimKe(targets)
                 local sebelum = {}
                 for i, t in ipairs(targets) do
                     local h = t:FindFirstChildOfClass("Humanoid")
                     sebelum[i] = h and h.Health or 0
                 end
-
                 local ok2, res, titik = shootMany(tool, targets)
-                if not ok2 then berhenti = true break end
+                if not ok2 then return "gagal" end
                 stats.shots = stats.shots + 1
                 titikTotal = titikTotal + titik
-
-                local jenis, sampai = bacaBalasan(res)
-                if jenis == "tunggu" then
-                    readyAt = sampai
-                    berhenti = true
-                elseif jenis == "tolak" then
+                if bacaBalasan(res) == "tolak" then
                     ditolak = ditolak + 1
-                    berhenti = true
-                    -- magasin habis atau server menolak: jeda sebentar lalu
-                    -- coba lagi, jangan berhenti selamanya
-                    nextShot = os.clock() + math.max(SHOOT_GAP, 0.35)
-                else
-                    diterima = diterima + 1
-                    -- belajar dari hasilnya: total damage sebenarnya dipakai
-                    -- untuk menghitung jumlah titik di tembakan berikutnya
-                    task.wait(0.2)
-                    local turun = 0
-                    for i, t in ipairs(targets) do
-                        local h = t:FindFirstChildOfClass("Humanoid")
-                        local now = (h and h.Parent) and h.Health or 0
-                        if sebelum[i] > now then turun = turun + (sebelum[i] - now) end
+                    return "tolak"
+                end
+                diterima = diterima + 1
+                task.wait(0.2)
+                local turun = 0
+                for i, t in ipairs(targets) do
+                    local h = t:FindFirstChildOfClass("Humanoid")
+                    local now = (h and h.Parent) and h.Health or 0
+                    if sebelum[i] > now then turun = turun + (sebelum[i] - now) end
+                    if sebelum[i] > 0 and ((not h) or (not h.Parent) or h.Health <= 0) then
+                        korban = korban + 1
                     end
-                    if turun > 1 then
-                        DMG_EST = DMG_EST * 0.6 + turun * 0.4
+                end
+                if turun > 1 then DMG_EST = DMG_EST * 0.6 + turun * 0.4 end
+                return "terima"
+            end
+
+            if SHOT_MODE == "serbu" then
+                -- Satu titik per paket berarti damage penuh untuk tiap musuh.
+                -- Server menerima dua paket beruntun lalu menolak, dan jatahnya
+                -- pulih sekitar 0,3 detik, jadi cukup berhenti sebentar lalu
+                -- lanjut ke musuh berikutnya sampai batas Max Targets.
+                local list = enemyList()
+                local n = math.min(#list, math.max(1, math.floor(MAX_TARGETS)))
+                local i = 1
+                local gagal = 0
+                while i <= n and alive and S.AutoShot do
+                    local inst = list[i].inst
+                    local h = inst.Parent and inst:FindFirstChildOfClass("Humanoid")
+                    if (not h) or h.Health <= 0 then
+                        i = i + 1
+                    else
+                        local hasil = kirimKe({ inst })
+                        if hasil == "terima" then
+                            i = i + 1
+                            gagal = 0
+                        elseif hasil == "tolak" then
+                            gagal = gagal + 1
+                            if gagal >= 3 then break end
+                            task.wait(PULIH)
+                        else
+                            break
+                        end
                     end
-                    for i, t in ipairs(targets) do
-                        local h = t:FindFirstChildOfClass("Humanoid")
-                        if sebelum[i] > 0 and ((not h) or (not h.Parent) or h.Health <= 0) then
-                            korban = korban + 1
+                end
+            else
+                -- mode pintar dan sapu: satu paket banyak titik, damage dibagi
+                local awal = enemyList()
+                if #awal == 0 then mode = "tidak ada musuh"; task.wait(0.4) return end
+                local grup = select(1, pilihTarget(awal, paket))
+                local berhenti = false
+
+                for _ = 1, paket do
+                    if berhenti then break end
+                    local targets = {}
+                    for _, inst in ipairs(grup) do
+                        local h = inst.Parent and inst:FindFirstChildOfClass("Humanoid")
+                        if h and h.Health > 0 then targets[#targets+1] = inst end
+                    end
+                    if #targets == 0 then
+                        local segar = enemyList()
+                        if #segar == 0 then break end
+                        grup = select(1, pilihTarget(segar, 1))
+                        targets = grup
+                    end
+                    if #targets == 0 then break end
+
+                    local hasil = kirimKe(targets)
+                    if hasil ~= "terima" then
+                        berhenti = true
+                        if hasil == "tolak" then
+                            nextShot = os.clock() + math.max(SHOOT_GAP, PULIH)
                         end
                     end
                 end
             end
-
             if diterima > 0 then
                 say("%d paket, %d titik, %d mati, damage/paket ~%.0f, magasin %s",
                     diterima, titikTotal, korban, DMG_EST, (select(1, ammoInfo(tool))))
@@ -1317,7 +1329,7 @@ geser(pCombat, "Jarak Tembak (Studs)", "musuh di luar jarak ini tidak dibidik",
 geser(pCombat, "Jeda Tembak", "detik antar tembakan, jangan di bawah 0,11",
     0.1, 2, 0.05, function() return SHOOT_GAP end, function(v) SHOOT_GAP = v end, "%.2f s")
 
-geser(pCombat, "Max Targets", "batas titik dalam satu paket, dipakai mode Sapu dan Pintar",
+geser(pCombat, "Max Targets", "batas musuh per putaran di mode Serbu, batas titik di mode lain",
     1, 20, 1, function() return MAX_TARGETS end, function(v) MAX_TARGETS = v end, "%d")
 saklar(pCombat, "ExploitWeapon", "Exploit Weapon",
     "hapus penanda Reloading dan Firing, jadi tidak ada jeda dari sisi client")
@@ -1338,12 +1350,12 @@ modeBtn.TextColor3 = T.acc
 modeBtn.Parent = modeCard
 Instance.new("UICorner", modeBtn).CornerRadius = UDim.new(0, 8)
 local function catMode()
-    if SHOT_MODE == "fokus" then
-        modeBtn.Text = "FOKUS"
-        modeKet.Text = "satu titik, bunuh cepat satu per satu"
+    if SHOT_MODE == "serbu" then
+        modeBtn.Text = "SERBU"
+        modeKet.Text = "damage penuh ke tiap musuh, bergantian secepat server mengizinkan"
     elseif SHOT_MODE == "sapu" then
         modeBtn.Text = "SAPU"
-        modeKet.Text = "titik sebanyak Max Targets, semua turun bareng"
+        modeKet.Text = "satu paket banyak titik, damage dibagi, semua turun bareng"
     else
         modeBtn.Text = "PINTAR"
         modeKet.Text = "kombo: titik dihitung lintas paket agar sebanyak mungkin mati"
@@ -1351,9 +1363,9 @@ local function catMode()
 end
 catMode()
 modeBtn.MouseButton1Click:Connect(function()
-    SHOT_MODE = (SHOT_MODE == "pintar") and "sapu"
-        or (SHOT_MODE == "sapu") and "fokus"
-        or "pintar"
+    SHOT_MODE = (SHOT_MODE == "serbu") and "pintar"
+        or (SHOT_MODE == "pintar") and "sapu"
+        or "serbu"
     catMode()
 end)
 
