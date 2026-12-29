@@ -26,7 +26,7 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             -- jenis barang yang dipungut Auto Collect, lewat dropdown Isi Collect
             ColAmmo=true, ColSenjata=true, ColBahan=true, ColArmor=true,
             ColLain=false, ColPrompt=true,
-            ColArmorUp=true, ChestNear=false, ArenaESP=false }
+            ColArmorUp=true, ArenaESP=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -2005,9 +2005,12 @@ local HID = {
     eatMode  = "ambang",-- ambang | brutal
     eatAt    = 80,      -- Food di bawah ini baru makan, untuk mode ambang
     eatRange = 300,     -- permintaan pengguna, batas terukur sebelumnya 60
-    colRange = 100,     -- jangkauan Auto Collect, permintaan 29 Desember
+    -- Dikoreksi 30 Desember 03:11. Pengguna mengukur sendiri: Collect hanya
+    -- menyambut sekitar 10 studs, jadi server memang memeriksa jarak untuk
+    -- barang, tidak seperti Eat yang jalan sampai 300. Bawaannya diturunkan
+    -- ke 15 supaya dekat dengan batas aslinya tanpa terlalu mepet.
+    colRange = 15,      -- jangkauan Auto Collect
     colArmorMin = "diamond", -- ambang armor: auto, wooden, bronze, iron, warrior, diamond
-    chestNear = 15,     -- jangkauan Auto Open Peti Dekat, lihat catatan 30k
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
 local hidup = { lootDone = {}, eatBukan = {} }  -- lootDone dipakai barangDekat
@@ -2551,6 +2554,12 @@ do
         "craft", "kerajinan", "bench", "workbench", "meja",
         "shop", "toko", "store", "mukubu", "buy", "beli", "sell", "jual",
         "aquarium", "akuarium", "upgrade", "tingkatkan",
+        -- Pintu masuk arena boss, permintaan 30 Desember 02:41. Terukur di
+        -- dump boss: Frostfall Cavern.GrottoPortal dengan ActionText "Enter".
+        -- Kalau dipicu otomatis, pemain tersedot masuk arena hanya karena
+        -- lewat di dekat portalnya.
+        "portal", "grotto", "enter", "masuk", "exit", "keluar", "leave",
+        "teleport",
     }
 
     local function promptBoleh(p)
@@ -2678,6 +2687,7 @@ do
                     -- Nilai armornya dihitung sebelum paket dikirim, karena
                     -- sesudah terpungut modelnya hilang dari Workspace dan
                     -- attribute-nya ikut hilang.
+                    local jauh = (b.d or 0) > 15
                     local nilaiBaru = nil
                     if jenisBarang(b.m) == "armor" then
                         if armorAmbil then
@@ -2696,9 +2706,17 @@ do
                     -- itu yang dipakai sebagai bukti, bukan balasan paket, yang
                     -- memang tidak ada di jalur RemoteEvent. Yang masih berdiri
                     -- dicatat sekali, dan baru dicoret kalau gagal dua kali.
+                    --
+                    -- Kegagalan di luar 15 studs tidak dihitung sama sekali.
+                    -- Dulu dihitung, dan akibatnya fatal: barang yang kebetulan
+                    -- terlihat dari jauh langsung masuk daftar coret, lalu saat
+                    -- pemain benar-benar berdiri di sebelahnya barang itu sudah
+                    -- tidak pernah dicoba lagi.
                     task.delay(1.2, function()
                         if b.m and b.m.Parent then
-                            colGagal[nama] = (colGagal[nama] == 1) and true or 1
+                            if not jauh then
+                                colGagal[nama] = (colGagal[nama] == 1) and true or 1
+                            end
                         else
                             stats.loot = stats.loot + 1
                             colGagal[nama] = nil
@@ -2718,148 +2736,16 @@ do
                     task.wait(0.08)
                 end
                 if n > 0 then mode = "collect " .. n end
-                task.wait(n > 0 and 0.25 or 0.5)
+                -- Jangkauannya sekarang pendek, jadi barang baru masuk
+                -- jangkauan sambil pemain berjalan. Putarannya dipercepat
+                -- supaya tidak ada jeda terasa saat melewati barang.
+                task.wait(n > 0 and 0.15 or 0.25)
             end)
             task.wait(0.05)
         end
     end)
 end
 
-
--- ================= AUTO OPEN PETI DEKAT =================
--- Beda dari Auto Chests yang memindahkan pemain ke tiap peti. Yang ini diam
--- saja: begitu sebuah peti masuk jangkauan karena Anda lewat di dekatnya,
--- petinya dibuka.
---
--- Jangkauannya kecil dengan alasan terukur, bukan karena hati-hati berlebihan.
--- Di PotatoSea_dump_collect2.txt, OpenChest dibalas false dari 277 dan 350
--- studs, sedangkan ProximityPrompt petinya sendiri ber-MaxActivationDistance
--- 10 sampai 13. Jadi server memang memeriksa jarak, dan mengirim paket dari
--- jauh cuma membuang paket.
---
--- Petinya dipakai bersama dengan Auto Chests lewat chestDone, jadi peti yang
--- sudah dibuka di sini tidak akan didatangi lagi oleh yang satunya.
-do
-    -- Dikoreksi 29 Desember 20:15. Versi pertama mengirim
-    -- RF:InvokeServer("OpenChest", peti) dan itu tidak membuka apa-apa.
-    -- Yang terbukti membuka peti justru jalur yang satunya: kategori
-    -- "Tombol E di sekitar" milik Auto Collect, yang memicu ProximityPrompt
-    -- peti lewat fireproximityprompt. Artinya yang membuka peti adalah
-    -- picuan prompt di sisi server, sedangkan OpenChest cuma pemeriksaan di
-    -- sisi client, dan itu cocok dengan uji di dump: OpenChest dibalas false
-    -- walaupun yang mengirimnya kode game sendiri.
-    --
-    -- Jadi urutannya dibalik: prompt dulu, OpenChest hanya cadangan kalau
-    -- peti itu memang tidak punya prompt.
-    local chestCoba = {}
-    local chestPromptT = {}
-
-    -- Dikoreksi 30 Desember 01:13. Pengguna melaporkan jalur "Tombol E di
-    -- sekitar" tetap membuka peti sedangkan loop di bawah tidak. Bedanya satu:
-    -- jalur itu menunggu PromptShown, yaitu saat game sendiri menyatakan
-    -- promptnya sedang bisa ditekan. Loop di bawah menebak dari jarak saja,
-    -- dan tebakan itu melewatkan syarat lain seperti Enabled dan garis
-    -- pandang. Jadi jalur yang terbukti itu dipakai juga di sini, cuma
-    -- disaring khusus peti, dan berdiri sendiri tanpa perlu Auto Collect.
-    local function promptnyaPeti(p)
-        local mdl = p:FindFirstAncestorOfClass("Model")
-        local folder = Workspace:FindFirstChild("Chests")
-        if mdl and folder and mdl:IsDescendantOf(folder) then return mdl end
-        local aksi = string.lower(tostring(p.ActionText or ""))
-        if string.find(aksi, "chest", 1, true)
-            or string.find(aksi, "crate", 1, true)
-            or string.find(aksi, "peti", 1, true) then
-            return mdl
-        end
-        return nil
-    end
-
-    pcall(function()
-        local PPS = game:GetService("ProximityPromptService")
-        bind(PPS.PromptShown, function(p)
-            if not S.ChestNear then return end
-            if type(fireproximityprompt) ~= "function" then return end
-            local okm, mdl = pcall(promptnyaPeti, p)
-            if not (okm and mdl) then return end
-            if chestDone[mdl] then return end
-            local t = os.clock()
-            if (chestPromptT[p] or 0) > t - 1.5 then return end
-            chestPromptT[p] = t
-            if pcall(fireproximityprompt, p) then
-                chestDone[mdl] = true
-                chestCoba[mdl] = nil
-                stats.chests = stats.chests + 1
-                say("peti dibuka: %s", mdl.Name)
-            end
-        end)
-    end)
-
-    local function promptPeti(c)
-        local ok, d = pcall(function()
-            return c:FindFirstChildWhichIsA("ProximityPrompt", true)
-        end)
-        return ok and d or nil
-    end
-
-    task.spawn(function()
-        while alive do
-            pcall(function()
-                if not S.ChestNear then task.wait(0.5) return end
-                local hp = hrp()
-                if not hp then task.wait(0.5) return end
-
-                local folder = Workspace:FindFirstChild("Chests")
-                if not folder then task.wait(1) return end
-
-                for _, c in ipairs(folder:GetChildren()) do
-                    if not (alive and S.ChestNear) then break end
-                    if c:IsA("Model") and not chestDone[c] then
-                        local pos = pivotOf(c)
-                        local jr = pos and (pos - hp.Position).Magnitude or 1e9
-                        local pr = promptPeti(c)
-                        -- Jarak yang dipakai yang paling ketat di antara
-                        -- slider dan MaxActivationDistance prompt itu sendiri,
-                        -- karena memicu dari luar jangkauan prompt sia-sia.
-                        local batas = HID.chestNear
-                        if pr then
-                            batas = math.min(batas, pr.MaxActivationDistance)
-                        end
-                        if jr <= batas then
-                            local sukses = false
-                            if pr and type(fireproximityprompt) == "function" then
-                                pcall(fireproximityprompt, pr)
-                                task.wait(0.45)
-                                sukses = (pr.Parent == nil) or (c.Parent == nil)
-                            else
-                                local ok, res = invoke("OpenChest", c)
-                                task.wait(0.2)
-                                sukses = (ok and res) == true
-                            end
-
-                            if sukses then
-                                chestDone[c] = true
-                                chestCoba[c] = nil
-                                stats.chests = stats.chests + 1
-                                say("peti dibuka: %s", c.Name)
-                            else
-                                -- Tidak langsung ditandai selesai. Peti yang
-                                -- gagal sekali bisa saja cuma belum sempat,
-                                -- dan menandainya selesai berarti Auto Chests
-                                -- ikut melewatinya selamanya.
-                                local n = (chestCoba[c] or 0) + 1
-                                chestCoba[c] = n
-                                if n >= 4 then chestDone[c] = true end
-                                task.wait(0.15)
-                            end
-                        end
-                    end
-                end
-                task.wait(0.3)
-            end)
-            task.wait(0.05)
-        end
-    end)
-end
 
 
 -- ================= ESP ARENA BOSS NATAL =================
@@ -3594,7 +3480,7 @@ ver.Font = Enum.Font.Gotham
 ver.TextSize = 11
 ver.TextColor3 = T.dim
 ver.TextXAlignment = Enum.TextXAlignment.Left
-ver.Text = "100 Days at Sea  .  tekan minus untuk jadi orb"
+ver.Text = "100 Days at Sea  .  tekan B untuk jadi orb"
 ver.Parent = bar
 
 -- Satu tabel untuk keadaan tampilan, supaya tidak menambah banyak local.
@@ -3616,8 +3502,7 @@ UIX.pin = {
 UIX.nama = {
     AutoShot = "Auto Shot", Chest = "Auto Chests", AutoHeal = "Auto Heal",
     AutoEat = "Auto Eat", AutoFish = "Auto Fishing", Fly = "Fly",
-    AutoCollect = "Auto Collect", ChestNear = "Peti Dekat",
-    ArenaESP = "ESP Arena Natal",
+    AutoCollect = "Auto Collect", ArenaESP = "ESP Arena Natal",
     Speed = "Speed", ESP = "Item ESP", PlayerESP = "Player ESP",
     FishESP = "Fish Finder", ReefESP = "ESP Terumbu", NoFog = "No Fog",
     NoShadow = "No Shadow", ExploitWeapon = "Exploit Weapon",
@@ -3812,6 +3697,23 @@ do
         NumberSequenceKeypoint.new(1, 0),
     })
 
+    -- Lampu berjalan. Tiga titik yang mengelilingi orb dengan jarak sudut
+    -- sama, plus satu titik kepala yang lebih besar dan lebih cepat, supaya
+    -- geraknya tidak terbaca sebagai sekadar perputaran.
+    local titik = {}
+    for i = 1, 4 do
+        local d = Instance.new("Frame")
+        d.Name = "Lampu" .. i
+        d.AnchorPoint = Vector2.new(0.5, 0.5)
+        d.Size = UDim2.fromOffset(i == 4 and 7 or 5, i == 4 and 7 or 5)
+        d.BackgroundColor3 = T.acc
+        d.BorderSizePixel = 0
+        d.ZIndex = 3
+        d.Parent = orb
+        Instance.new("UICorner", d).CornerRadius = UDim.new(1, 0)
+        titik[i] = d
+    end
+
     local inti = Instance.new("TextLabel")
     inti.Size = UDim2.fromScale(1, 1)
     inti.BackgroundTransparency = 1
@@ -3850,10 +3752,12 @@ do
         TS:Create(orb, cepat, { Size = UDim2.fromOffset(BESAR, BESAR) }):Play()
         TS:Create(m, halus, { BackgroundTransparency = 1 }):Play()
         task.delay(0.16, function()
-            if UIX.kecil then
-                m.Visible = false
-                m.BackgroundTransparency = math.min(0.6, UIX.tembus or 0.25)
-            end
+            if UIX.kecil then m.Visible = false end
+            -- Dikembalikan tanpa syarat. Dulu hanya dikembalikan kalau masih
+            -- mengecil, jadi kalau panel dibuka lagi sebelum 0,16 detik, nilai
+            -- 1 dari tween itu tertinggal dan panelnya jadi bening sepenuhnya.
+            -- Itu yang dilaporkan pengguna 30 Desember 03:14.
+            m.BackgroundTransparency = math.min(0.6, UIX.tembus or 0.25)
         end)
     end
 
@@ -3862,6 +3766,9 @@ do
         UIX.kecil = false
         m:SetAttribute("Lipat", false)
         m.Visible = true
+        -- Latar dipulihkan di sini juga, bukan hanya di keOrb, supaya tween
+        -- yang belum selesai tidak meninggalkan panel dalam keadaan bening.
+        m.BackgroundTransparency = math.min(0.6, UIX.tembus or 0.25)
         TS:Create(orb, halus, { Size = UDim2.fromOffset(0, 0) }):Play()
         task.delay(0.2, function()
             if not UIX.kecil then orb.Visible = false end
@@ -3907,6 +3814,28 @@ do
 
                 local napas = 0.5 + 0.35 * math.sin(os.clock() * 2)
                 cStroke.Transparency = napas
+
+                -- Lampu berjalan mengelilingi orb. Tiga titik ekor berjarak
+                -- 120 derajat, lalu satu titik kepala yang berlari lebih cepat
+                -- dan arahnya berlawanan.
+                local jam = os.clock()
+                for i = 1, 4 do
+                    local d = titik[i]
+                    local sdt, jari
+                    if i == 4 then
+                        sdt = -jam * 2.6
+                        jari = 0.60
+                    else
+                        sdt = jam * 1.5 + (i - 1) * (math.pi * 2 / 3)
+                        jari = 0.67
+                    end
+                    d.Position = UDim2.fromScale(
+                        0.5 + jari * math.cos(sdt),
+                        0.5 + jari * math.sin(sdt))
+                    d.BackgroundColor3 = warna
+                    d.BackgroundTransparency = (i == 4) and 0
+                        or (0.15 + 0.35 * (0.5 + 0.5 * math.sin(jam * 3 + i)))
+                end
             end
             task.wait(0.05)
         end
@@ -4884,12 +4813,6 @@ geser(pHidup, "Sebaran Umpan",
 -- Chests
 judul(pChest, "Peti")
 saklar(pChest, "Chest", "Auto Chests", "buka semua peti yang belum dijarah dalam jangkauan")
-saklar(pChest, "ChestNear", "Auto Open Peti Dekat",
-    "peti yang Anda lewati langsung dibuka, tanpa berpindah tempat")
-geser(pChest, "Jangkauan Peti Dekat",
-    "server memeriksa jarak peti, promptnya sendiri hanya 10 sampai 13 studs",
-    5, 60, 5, function() return HID.chestNear end,
-    function(v) HID.chestNear = v end, "%d st")
 tombol(pChest, "Reset Daftar Peti", "peti yang sudah ditandai dibuka akan dicoba lagi", function(b)
     chestDone = {}
     say("chest list cleared")
@@ -4916,8 +4839,8 @@ dropdown(pChest, "Armor Minimum",
       { "wooden", "Wooden ke atas" }, { "auto", "Auto, baca dari badan" } },
     function() return HID.colArmorMin end,
     function(v) HID.colArmorMin = v end)
-geser(pChest, "Jangkauan Collect", "jarak pungut dalam studs, Auto Eat terbukti jalan sampai 300",
-    25, 400, 25, function() return HID.colRange end,
+geser(pChest, "Jangkauan Collect", "server menyambut sekitar 10 studs saja, lebih jauh dari itu paketnya terbuang",
+    5, 200, 5, function() return HID.colRange end,
     function(v) HID.colRange = v end, "%d st")
 
 -- Movement
@@ -5135,8 +5058,7 @@ KON.angka = {
     { "RANGE", 100, 5000, function() return RANGE end, function(v) RANGE = v end },
     { "IKAN_RANGE", 500, 20000, function() return IKAN.range end, function(v) IKAN.range = v end },
     { "fishAcak", 0, 1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end },
-    { "colRange", 25, 400, function() return HID.colRange end, function(v) HID.colRange = v end },
-    { "chestNear", 5, 60, function() return HID.chestNear end, function(v) HID.chestNear = v end },
+    { "colRange", 5, 200, function() return HID.colRange end, function(v) HID.colRange = v end },
     { "tembus", 0, 0.9, function() return UIX.tembus end,
         function(v)
             UIX.tembus = v
@@ -5524,7 +5446,7 @@ dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di kisi halaman Ma
     { { "AutoShot", "Auto Shot" }, { "Chest", "Auto Chests" },
       { "AutoHeal", "Auto Heal" }, { "AutoEat", "Auto Eat" },
       { "AutoFish", "Auto Fishing" }, { "AutoCollect", "Auto Collect" },
-      { "ChestNear", "Peti Dekat" }, { "ArenaESP", "ESP Arena Natal" },
+      { "ArenaESP", "ESP Arena Natal" },
       { "Fly", "Fly" }, { "Speed", "Speed" },
       { "ESP", "Item ESP" }, { "PlayerESP", "Player ESP" },
       { "FishESP", "Fish Finder" }, { "ReefESP", "ESP Terumbu" },
@@ -5812,11 +5734,15 @@ bind(UIS.InputBegan, function(i, gp)
         if UIX.repaintAll then UIX.repaintAll() end
         say("%d fitur dimatikan", n)
     end
+    -- B sekarang mengecilkan dan membesarkan, bukan menyembunyikan panel.
+    -- Permintaan 30 Desember 03:14: satu tombol untuk alur minimize.
     if not gp and i.KeyCode == Enum.KeyCode.B then
         if UIX.kecil then
             UIX.dariOrb()
+        elseif m.Visible then
+            UIX.keOrb()
         else
-            m.Visible = not m.Visible
+            m.Visible = true
         end
     end
     if not gp and i.KeyCode == Enum.KeyCode.H then hud.Visible = not hud.Visible end
