@@ -25,7 +25,7 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             EspLoot=true, EspPeti=true, EspMakhluk=true, EspBoss=true,
             -- jenis barang yang dipungut Auto Collect, lewat dropdown Isi Collect
             ColAmmo=true, ColSenjata=true, ColBahan=true, ColArmor=true,
-            ColMaterial=true, ColLain=false, ColPrompt=true,
+            ColLain=false, ColPrompt=true,
             ColArmorUp=true }
 
 local RANGE      = 900     -- chest / ESP search radius
@@ -2301,7 +2301,6 @@ do
         senjata  = "ColSenjata",
         bahan    = "ColBahan",
         armor    = "ColArmor",
-        material = "ColMaterial",
         lain     = "ColLain",
     }
     -- kata pada attribute Item yang menandai pelindung badan. Dipakai hanya
@@ -2310,14 +2309,31 @@ do
     -- "armour" ejaan Inggris ikut masuk, dan itu bukan tambahan iseng: di game
     -- ini namanya memang Bronze Armour, bukan Bronze Armor. Tanpa ejaan ini
     -- tidak ada satu pun armor yang pernah terbaca sebagai armor.
-    local KATA_ARMOR = { "armour", "armor", "vest", "helmet", "kevlar", "shield" }
+    -- Terukur dari tangkapan layar 29 Desember 19:40: bagian bawah armor
+    -- berdiri sebagai barang sendiri dan namanya tidak memuat kata armor sama
+    -- sekali, melainkan "Kaki Berlian", yaitu Diamond Legs. Jadi daftar ini
+    -- harus memuat nama bagian badan juga, dan ejaan Indonesia, karena nama
+    -- yang terlihat pengguna sudah diterjemahkan.
+    local KATA_ARMOR = {
+        "armour", "armor", "vest", "kevlar", "shield",
+        "legs", "leg", "pants", "greaves", "helmet", "helm",
+        "kaki", "celana", "baju", "zirah", "perisai",
+    }
 
     -- Terukur dari DATA ARMOR 29 Desember 19:17. Armor yang dipakai tidak
     -- menyimpan angka apa pun: Armor_Chest dan Armor_Legs di dalam karakter
     -- cuma punya attribute Consumable=true. Jadi tingkatnya dibaca dari nama,
     -- dan tangganya diambil dari GlossaryFound milik pemain, yang mencatat
     -- Wooden, Bronze, Iron, Warrior, dan Diamond Armour.
-    local TINGKAT = { wooden = 1, bronze = 2, iron = 3, warrior = 4, diamond = 5 }
+    -- Ejaan Indonesia ikut masuk karena nama barang yang sampai ke pemain
+    -- sudah diterjemahkan, misalnya Diamond Legs jadi "Kaki Berlian".
+    local TINGKAT = {
+        wooden = 1, kayu = 1,
+        bronze = 2, perunggu = 2,
+        iron = 3, besi = 3,
+        warrior = 4, prajurit = 4, ksatria = 4,
+        diamond = 5, berlian = 5,
+    }
     local URUT_TINGKAT = { "wooden", "bronze", "iron", "warrior", "diamond" }
     local SLOT_ARMOR = { "Armor_Chest", "Armor_Legs" }
 
@@ -2480,9 +2496,13 @@ do
         for _, kata in ipairs(KATA_ARMOR) do
             if string.find(itl, kata, 1, true) then return "armor" end
         end
-        -- Batu masuk lewat sini sebagai Resource=Stone, sama seperti Pallet
-        -- yang Resource=Wood.
-        if a.Resource ~= nil then return "material" end
+        -- Nama tingkat sendiri sudah menandakan armor, karena Wooden, Bronze,
+        -- Iron, Warrior dan Diamond di game ini hanya dipakai untuk armor.
+        -- Ini jaring terakhir kalau nama bagian badannya di luar daftar.
+        if tingkatNama(itl) then return "armor" end
+        -- Kategori Material dihapus atas permintaan pengguna 29 Desember
+        -- 19:40. Barang ber-Resource, termasuk batu dan Pallet, dilewati.
+        if a.Resource ~= nil then return nil end
         if a.AmmoType ~= nil then return "senjata" end
         if a.Fuel ~= nil or a.BonfireFuel ~= nil then return "bahan" end
         if a.Consumable ~= nil and string.find(it, "Ammo", 1, true) then
@@ -4472,7 +4492,6 @@ saklar(pChest, "AutoCollect", "Auto Collect",
 dropdown(pChest, "Isi Collect", "pilih jenis barang yang dipungut, makanan tetap milik Auto Eat",
     { { "ColAmmo", "Amunisi" }, { "ColSenjata", "Senjata" },
       { "ColArmor", "Armor" }, { "ColBahan", "Bahan Bakar" },
-      { "ColMaterial", "Material, termasuk batu" },
       { "ColLain", "Lain-lain" },
       { "ColPrompt", "Tombol E di sekitar" } },
     function(k) return S[k] == true end,
