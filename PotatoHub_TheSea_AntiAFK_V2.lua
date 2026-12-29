@@ -963,9 +963,9 @@ end)
 -- dengan mengirim paket khusus.
 local HID = {
     healAt   = 60,      -- persen HP, di bawah ini Bandage dipakai
-    fishGap  = 1.2,     -- jeda antar lemparan, DYHUB sekitar 2,2 detik
+    fishGap  = 2,       -- jeda antar lemparan, DYHUB sekitar 2,2 detik
     fishRange = 40,     -- batas jarak titik kursor dari pemain
-    fishAcak = 6,       -- geseran acak titik umpan, supaya ikannya tidak seragam
+    fishAcak = 8,       -- geseran acak titik umpan, supaya ikannya tidak seragam
     eatMode  = "ambang",-- ambang | brutal
     eatAt    = 70,      -- Food di bawah ini baru makan, untuk mode ambang
     eatRange = 60,
@@ -973,7 +973,7 @@ local HID = {
     antar    = "mati",  -- mati | bonfire | grinder | terdekat
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
-local hidup = { fishCast = false, lootDone = {}, eatBukan = {} }
+local hidup = { lootDone = {}, eatBukan = {} }
 local mouse = LP:GetMouse()
 
 local function heldNamed(nama)
@@ -1127,10 +1127,10 @@ local function airLevel()
     return HID.airY
 end
 
--- Auto Fishing. Cast wajib di depan FishPoof, terbukti karena FishPoof polos
--- ditolak server. Fitur ini hanya jalan saat Fishing Rod sedang dipegang, dan
--- titik umpannya mengikuti kursor tapi dipaksa ke permukaan air. Jenis ikan
--- ikut berubah mengikuti titiknya, jadi titiknya digeser acak tiap lemparan.
+-- Auto Fishing, mengikuti DYHUB: Cast lalu FishPoof, berpasangan tiap putaran,
+-- jadi lemparannya jalan sendiri selama Fishing Rod dipegang. Titik umpannya
+-- mengikuti kursor tapi dipaksa ke permukaan air, dan digeser acak tiap
+-- lemparan supaya tangkapannya tidak itu-itu saja.
 task.spawn(function()
     while alive do
         pcall(function()
@@ -1158,7 +1158,6 @@ task.spawn(function()
                 titik = hp.Position + beda.Unit * HID.fishRange
                 beda = titik - hp.Position
             end
-            if beda.Magnitude < 0.1 then beda = hp.CFrame.LookVector end
 
             -- Titik yang sama persis berulang kali tampaknya memberi jenis ikan
             -- yang itu-itu saja, jadi titiknya digeser acak sedikit tiap paket.
@@ -1167,24 +1166,23 @@ task.spawn(function()
                 local r = HID.fishAcak
                 titik = titik + Vector3.new(
                     (math.random() * 2 - 1) * r, 0, (math.random() * 2 - 1) * r)
-                beda = titik - hp.Position
-                if beda.Magnitude < 0.1 then beda = hp.CFrame.LookVector end
             end
 
-            if hidup.fishCast then
-                invoke("ToolReplicator", "Fishing Rod", "Cast")
-                task.wait(0.06)
-            end
-
-            local ok, res = invoke("ToolReplicator", "Fishing Rod", "FishPoof",
-                CFrame.lookAt(titik, titik + beda.Unit))
-            if ok and res == false and not hidup.fishCast then
-                hidup.fishCast = true
-                mode = "fishing butuh Cast"
-            else
-                stats.casts = stats.casts + 1
-                mode = hidup.fishCast and "mancing, pakai Cast" or "mancing langsung"
-            end
+            -- DYHUB selalu mengirim Cast lebih dulu, lalu FishPoof sekitar 0,05
+            -- detik kemudian, dan memang itu yang membuat lemparannya jalan
+            -- sendiri tanpa pemain melempar. Penolakan Cast tidak berbalas
+            -- false melainkan tanpa balasan sama sekali, jadi tidak ada gunanya
+            -- menebak dari balasannya: Cast dikirim apa adanya tiap putaran.
+            invoke("ToolReplicator", "Fishing Rod", "Cast")
+            task.wait(0.05)
+            -- Arah hadap CFrame milik DYHUB tidak mengikuti arah pemain, isinya
+            -- arah mendatar yang berbeda-beda tiap lemparan, jadi ditiru begitu.
+            local sudut = math.random() * math.pi * 2
+            local hadap = Vector3.new(math.cos(sudut), 0, math.sin(sudut))
+            invoke("ToolReplicator", "Fishing Rod", "FishPoof",
+                CFrame.lookAt(titik, titik + hadap))
+            stats.casts = stats.casts + 1
+            mode = "mancing"
             task.wait(HID.fishGap)
         end)
         task.wait(0.05)
@@ -2215,9 +2213,9 @@ geser(pHidup, "Jangkauan Makan", "studs, barang di luar ini tidak dicoba",
 
 judul(pHidup, "Auto Fishing")
 saklar(pHidup, "AutoFish", "Auto Fishing",
-    "jalan saat Fishing Rod dipegang, ikan keluar di titik kursor tanpa melempar")
+    "cukup pegang Fishing Rod, lemparannya dikirim sendiri tiap putaran")
 geser(pHidup, "Jeda Lempar", "detik antar lemparan, DYHUB sekitar 2,2 detik",
-    0.2, 3, 0.1, function() return HID.fishGap end, function(v) HID.fishGap = v end, "%.1f s")
+    0.2, 4, 0.1, function() return HID.fishGap end, function(v) HID.fishGap = v end, "%.1f s")
 geser(pHidup, "Jangkauan Kursor", "studs, titik kursor yang lebih jauh ditarik ke batas ini",
     10, 150, 5, function() return HID.fishRange end, function(v) HID.fishRange = v end, "%d")
 geser(pHidup, "Sebaran Umpan", "studs, geseran acak titik umpan tiap paket, 0 berarti tepat di kursor",
