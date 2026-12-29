@@ -18,13 +18,14 @@ local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; ret
 
 local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false,
             ExploitWeapon=false, AutoHeal=false, AutoFish=false, AutoLoot=false,
-            AutoEat=false, HarpoonOnly=true, AutoSack=false }
+            AutoEat=false, HarpoonOnly=true, AutoSack=false, Speed=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
 local ACT_WAIT   = 0.25
 local O2_FLOOR   = 25      -- surface below this: chests can sit underwater
 local FLY_SPEED  = 90      -- studs/sec, Shift doubles it
+local WALK_SPEED = 16      -- WalkSpeed saat fitur Movement Speed menyala
 
 -- ---------- character ----------
 local function char() return LP.Character end
@@ -214,6 +215,25 @@ bind(RunS.Heartbeat, function()
     flyBV.Velocity = (dir.Magnitude > 0) and (dir.Unit * speed) or Vector3.zero
     if flyGyro then flyGyro.CFrame = cf end
 end)
+
+-- Movement Speed. WalkSpeed dipatok ulang tiap heartbeat karena skrip game
+-- menyetelnya kembali setiap kali keadaan pemain berubah, misalnya sesudah
+-- makan atau sesudah masuk air. Begitu fitur dimatikan, nilai bawaan 16
+-- dikembalikan sekali saja supaya script tidak terus melawan game.
+do
+    local nyala = false
+    bind(RunS.Heartbeat, function()
+        if not alive then return end
+        local h = hum(); if not h then return end
+        if S.Speed then
+            nyala = true
+            if h.WalkSpeed ~= WALK_SPEED then h.WalkSpeed = WALK_SPEED end
+        elseif nyala then
+            nyala = false
+            h.WalkSpeed = 16
+        end
+    end)
+end
 
 -- Keadaan isi tangan. Dideklarasikan di sini karena sudah dipakai handler
 -- respawn di bawah, jauh sebelum pengawasnya sendiri dibuat.
@@ -2360,6 +2380,9 @@ local function geser(page, nama, ket, minV, maxV, langkah, ambil, pasang, format
             dariX(i.Position.X)
         end
     end)
+    -- Nilai yang sama bisa muncul di dua halaman, dan bisa juga berubah dari
+    -- luar, misalnya waktu preset dimuat. Jadi slider ikut disegarkan berkala.
+    repaints[#repaints+1] = segar
     return segar
 end
 
@@ -2505,6 +2528,18 @@ do
         repaints[#repaints+1] = cat
     end
 end
+
+judul(pMain, "Gerak")
+saklar(pMain, "Fly", "Fly  [C]", "WASD, Space naik, Ctrl turun, Shift dua kali lipat")
+geser(pMain, "Kecepatan Terbang", "studs per detik, Shift menggandakannya", 20, 400, 10,
+    function() return FLY_SPEED end, function(v) FLY_SPEED = v end, "%d")
+saklar(pMain, "Speed", "Movement Speed", "WalkSpeed dipatok terus, kebal reset dari game")
+geser(pMain, "Kecepatan Jalan", "WalkSpeed, bawaan game 16", 16, 200, 2,
+    function() return WALK_SPEED end, function(v) WALK_SPEED = v end, "%d")
+tombol(pMain, "BASE TP", "kembali ke titik tempatmu saat script dijalankan", function(b)
+    b.Text = returnToBase() and "    Kembali Ke Base" or "    Base belum tercatat"
+    task.delay(2, function() if b and b.Parent then b.Text = "    BASE TP" end end)
+end)
 
 judul(pMain, "Status")
 local statCard = kartu(pMain, 104)
@@ -2993,6 +3028,10 @@ judul(pMove, "Terbang")
 saklar(pMove, "Fly", "Fly  [C]", "WASD, Space naik, Ctrl turun, Shift dua kali lipat")
 geser(pMove, "Kecepatan Terbang", nil, 20, 400, 10,
     function() return FLY_SPEED end, function(v) FLY_SPEED = v end, "%d")
+saklar(pMove, "Speed", "Movement Speed", "WalkSpeed dipatok terus, kebal reset dari game")
+geser(pMove, "Kecepatan Jalan", nil, 16, 200, 2,
+    function() return WALK_SPEED end, function(v) WALK_SPEED = v end, "%d")
+
 judul(pMove, "Teleport")
 tombol(pMove, "BASE TP", "kembali ke titik tempatmu saat script dijalankan", function(b)
     b.Text = returnToBase() and "    Kembali Ke Base" or "    Base belum tercatat"
@@ -3032,6 +3071,385 @@ saklar(pVisual, "NoFog", "No Fog", "kabut hilang, texture tetap utuh, jarak pand
 saklar(pVisual, "NoShadow", "No Shadow", "bayangan mati dan ambient naik, area gelap jadi terlihat")
 
 -- Config
+-- ================= PRESET CONFIG =================
+-- Semua setelan bisa disimpan ke file lalu dimuat lagi. Isi file di disk adalah
+-- data dari luar: bisa rusak, bisa diubah tangan, bisa juga dibuat versi script
+-- yang lain. Jadi tiap nilai dicocokkan ulang dengan jangkauan slidernya atau
+-- daftar nilai yang sah, dan kunci yang tidak dikenal diabaikan begitu saja.
+local KON = { folder = "ArchHub", nama = "default", pilih = nil, daftar = {} }
+
+KON.angka = {
+    { "SHOOT_RANGE", 50, 5000, function() return SHOOT_RANGE end, function(v) SHOOT_RANGE = v end },
+    { "SHOOT_GAP", 0.05, 1, function() return SHOOT_GAP end, function(v) SHOOT_GAP = v end },
+    { "MAX_TARGETS", 1, 20, function() return MAX_TARGETS end, function(v) MAX_TARGETS = v end },
+    { "SHOTS_PER", 1, 5, function() return SHOTS_PER end, function(v) SHOTS_PER = v end },
+    { "SNIPE_HP", 0, 90, function() return SNIPE_HP end, function(v) SNIPE_HP = v end },
+    { "ROT_AMBANG", 1, 12, function() return ROT_AMBANG end, function(v) ROT_AMBANG = v end },
+    { "FLY_SPEED", 20, 400, function() return FLY_SPEED end, function(v) FLY_SPEED = v end },
+    { "WALK_SPEED", 16, 200, function() return WALK_SPEED end, function(v) WALK_SPEED = v end },
+    { "RANGE", 100, 5000, function() return RANGE end, function(v) RANGE = v end },
+    { "healAt", 0, 100, function() return HID.healAt end, function(v) HID.healAt = v end },
+    { "fishGap", 0.2, 10, function() return HID.fishGap end, function(v) HID.fishGap = v end },
+    { "fishRange", 5, 200, function() return HID.fishRange end, function(v) HID.fishRange = v end },
+    { "fishAcak", 0, 40, function() return HID.fishAcak end, function(v) HID.fishAcak = v end },
+    { "eatAt", 0, 100, function() return HID.eatAt end, function(v) HID.eatAt = v end },
+    { "eatRange", 5, 300, function() return HID.eatRange end, function(v) HID.eatRange = v end },
+    { "lootRange", 50, 5000, function() return HID.lootRange end, function(v) HID.lootRange = v end },
+    { "sackGap", 0.1, 5, function() return HID.sackGap end, function(v) HID.sackGap = v end },
+}
+
+KON.boolean = {
+    { "ROTASI_GUN", function() return ROTASI_GUN end, function(v) ROTASI_GUN = v end },
+    { "LAST_HIT", function() return LAST_HIT end, function(v) LAST_HIT = v end },
+    { "AUTO_EQUIP", function() return AUTO_EQUIP end, function(v) AUTO_EQUIP = v end },
+    { "PRESET_ON", function() return PRESET.on end, function(v) PRESET.on = v end },
+}
+
+KON.pilihan = {
+    { "SHOT_MODE", { serbu = true, pintar = true, sapu = true },
+        function() return SHOT_MODE end, function(v) SHOT_MODE = v end },
+    { "AIM_MODE", { target = true, moncong = true },
+        function() return AIM_MODE end, function(v) AIM_MODE = v end },
+    { "eatMode", { ambang = true, brutal = true },
+        function() return HID.eatMode end, function(v) HID.eatMode = v end },
+    { "antar", { mati = true, pemain = true, bonfire = true, grinder = true, terdekat = true },
+        function() return HID.antar end, function(v) HID.antar = v end },
+}
+
+function KON.kumpul()
+    local d = { versi = 1, S = {}, N = {}, B = {}, P = {}, senjata = {}, bahan = {} }
+    for k, v in pairs(S) do d.S[k] = (v == true) end
+    for _, f in ipairs(KON.angka) do d.N[f[1]] = f[4]() end
+    for _, f in ipairs(KON.boolean) do d.B[f[1]] = (f[2]() == true) end
+    for _, f in ipairs(KON.pilihan) do d.P[f[1]] = f[3]() end
+    for i, n in ipairs(PRESET.slot) do d.senjata[i] = n end
+    for n, v in pairs(HID.pilih) do if v then d.bahan[#d.bahan+1] = n end end
+    d.finish = FINISH_NAMA
+    return d
+end
+
+function KON.terap(d)
+    if type(d) ~= "table" then return false, "isi preset bukan tabel" end
+    if type(d.S) == "table" then
+        for k in pairs(S) do
+            if type(d.S[k]) == "boolean" then S[k] = d.S[k] end
+        end
+    end
+    if type(d.N) == "table" then
+        for _, f in ipairs(KON.angka) do
+            local v = tonumber(d.N[f[1]])
+            if v then f[5](math.clamp(v, f[2], f[3])) end
+        end
+    end
+    if type(d.B) == "table" then
+        for _, f in ipairs(KON.boolean) do
+            if type(d.B[f[1]]) == "boolean" then f[3](d.B[f[1]]) end
+        end
+    end
+    if type(d.P) == "table" then
+        for _, f in ipairs(KON.pilihan) do
+            local v = d.P[f[1]]
+            if type(v) == "string" and f[2][v] then f[4](v) end
+        end
+    end
+    if type(d.senjata) == "table" then
+        PRESET.slot = {}
+        for _, n in ipairs(d.senjata) do
+            if type(n) == "string" and #n > 0 and #n <= 40 and #PRESET.slot < 2 then
+                PRESET.slot[#PRESET.slot+1] = n
+            end
+        end
+    end
+    if type(d.bahan) == "table" then
+        HID.pilih = {}
+        for _, n in ipairs(d.bahan) do
+            if type(n) == "string" and #n > 0 and #n <= 40 then HID.pilih[n] = true end
+        end
+    end
+    if type(d.finish) == "string" and #d.finish > 0 and #d.finish <= 24 then
+        FINISH_NAMA = d.finish
+    end
+    return true
+end
+
+-- nama file dibersihkan: hanya huruf, angka, strip, dan garis bawah
+function KON.bersih(n)
+    n = string.lower(tostring(n or "")):gsub("[^%w_%-]", "")
+    if #n == 0 then n = "default" end
+    return string.sub(n, 1, 24)
+end
+
+function KON.jalur(n)
+    return KON.folder .. "/preset_" .. KON.bersih(n) .. ".json"
+end
+
+function KON.bisa()
+    return typeof(writefile) == "function" and typeof(readfile) == "function"
+        and typeof(isfile) == "function"
+end
+
+function KON.sandi(d)
+    local ok, teksJson = pcall(function()
+        return game:GetService("HttpService"):JSONEncode(d)
+    end)
+    return ok and teksJson or nil
+end
+
+function KON.urai(teksJson)
+    local ok, d = pcall(function()
+        return game:GetService("HttpService"):JSONDecode(teksJson)
+    end)
+    return ok and d or nil
+end
+
+function KON.simpan(n)
+    if not KON.bisa() then return false, "executor tidak punya writefile" end
+    local teksJson = KON.sandi(KON.kumpul())
+    if not teksJson then return false, "gagal menyandi preset" end
+    if typeof(makefolder) == "function" and typeof(isfolder) == "function" then
+        if not isfolder(KON.folder) then pcall(makefolder, KON.folder) end
+    end
+    local ok = pcall(writefile, KON.jalur(n), teksJson)
+    return ok, ok and ("tersimpan sebagai " .. KON.bersih(n)) or "gagal menulis file"
+end
+
+function KON.muat(n)
+    if not KON.bisa() then return false, "executor tidak punya readfile" end
+    local jalur = KON.jalur(n)
+    if not isfile(jalur) then return false, "preset " .. KON.bersih(n) .. " tidak ada" end
+    local ok, teksJson = pcall(readfile, jalur)
+    if not ok then return false, "gagal membaca file" end
+    local d = KON.urai(teksJson)
+    if not d then return false, "isi file rusak" end
+    local ok2, kenapa = KON.terap(d)
+    if not ok2 then return false, kenapa end
+    return true, "preset " .. KON.bersih(n) .. " dimuat"
+end
+
+function KON.hapus(n)
+    if typeof(delfile) ~= "function" or not KON.bisa() then return false, "tidak didukung" end
+    local jalur = KON.jalur(n)
+    if not isfile(jalur) then return false, "preset tidak ada" end
+    local ok = pcall(delfile, jalur)
+    return ok, ok and "preset dihapus" or "gagal menghapus"
+end
+
+function KON.autoNama()
+    if not KON.bisa() then return nil end
+    local jalur = KON.folder .. "/autoload.txt"
+    if not isfile(jalur) then return nil end
+    local ok, isi = pcall(readfile, jalur)
+    if not ok then return nil end
+    isi = KON.bersih((tostring(isi):gsub("%s", "")))
+    return (#isi > 0) and isi or nil
+end
+
+function KON.setAuto(n)
+    if not KON.bisa() then return false end
+    local jalur = KON.folder .. "/autoload.txt"
+    if n == nil then
+        if typeof(delfile) == "function" and isfile(jalur) then pcall(delfile, jalur) end
+        return true
+    end
+    if typeof(makefolder) == "function" and typeof(isfolder) == "function" then
+        if not isfolder(KON.folder) then pcall(makefolder, KON.folder) end
+    end
+    return (pcall(writefile, jalur, KON.bersih(n)))
+end
+
+function KON.baca()
+    local out = {}
+    if typeof(listfiles) == "function" and typeof(isfolder) == "function" and isfolder(KON.folder) then
+        local ok, isi = pcall(listfiles, KON.folder)
+        if ok and type(isi) == "table" then
+            for _, f in ipairs(isi) do
+                local n = string.match(tostring(f), "preset_([%w_%-]+)%.json$")
+                if n then out[#out+1] = n end
+            end
+        end
+    end
+    table.sort(out)
+    return out
+end
+
+judul(pConfig, "Preset")
+
+do
+    local konCard = kartu(pConfig, 58)
+    teks(konCard, "Nama Preset", 13, T.text, 14, 10, -180, true)
+    teks(konCard, "huruf, angka, strip, dan garis bawah saja", 11, T.dim, 14, 30, -180)
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.fromOffset(150, 28)
+    box.AnchorPoint = Vector2.new(1, 0.5)
+    box.Position = UDim2.new(1, -14, 0.5, 0)
+    box.BackgroundColor3 = T.card2
+    box.BorderSizePixel = 0
+    box.Font = Enum.Font.GothamBold
+    box.TextSize = 12
+    box.TextColor3 = T.acc
+    box.PlaceholderText = "default"
+    box.PlaceholderColor3 = T.dim
+    box.ClearTextOnFocus = false
+    box.Text = KON.nama
+    box.Parent = konCard
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 8)
+    KON.box = box
+    box.FocusLost:Connect(function()
+        KON.nama = KON.bersih(box.Text)
+        box.Text = KON.nama
+        if KON.segar then KON.segar() end
+    end)
+end
+
+-- Daftar preset yang ada di folder. Satu baris satu preset; yang ditandai akan
+-- dimuat otomatis tiap kali script dieksekusi.
+KON.frame = Instance.new("Frame")
+KON.frame.Size = UDim2.new(1, 0, 0, 28)
+KON.frame.BackgroundColor3 = T.card
+KON.frame.BorderSizePixel = 0
+KON.frame.LayoutOrder = nextOrd()
+KON.frame.Parent = pConfig
+Instance.new("UICorner", KON.frame).CornerRadius = UDim.new(0, 10)
+do
+    local ly = Instance.new("UIListLayout", KON.frame)
+    ly.Padding = UDim.new(0, 2)
+    local pd = Instance.new("UIPadding", KON.frame)
+    pd.PaddingTop = UDim.new(0, 6)
+    pd.PaddingBottom = UDim.new(0, 6)
+    pd.PaddingLeft = UDim.new(0, 10)
+    pd.PaddingRight = UDim.new(0, 10)
+end
+
+function KON.segar()
+    for _, c in ipairs(KON.frame:GetChildren()) do
+        if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
+    end
+    if KON.box then KON.box.Text = KON.nama end
+
+    if not KON.bisa() then
+        local l = teks(KON.frame, "executor ini tidak punya writefile, preset tidak bisa disimpan",
+            11, T.dim, 0, 0, -20)
+        l.Size = UDim2.new(1, -20, 0, 18)
+        KON.frame.Size = UDim2.new(1, 0, 0, 34)
+        return
+    end
+
+    KON.daftar = KON.baca()
+    local auto = KON.autoNama()
+    if #KON.daftar == 0 then
+        local l = teks(KON.frame, "belum ada preset tersimpan, isi namanya lalu tekan Simpan Preset",
+            11, T.dim, 0, 0, -20)
+        l.Size = UDim2.new(1, -20, 0, 18)
+        KON.frame.Size = UDim2.new(1, 0, 0, 34)
+        return
+    end
+
+    for _, nama in ipairs(KON.daftar) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(1, 0, 0, 20)
+        b.BackgroundTransparency = 1
+        b.AutoButtonColor = false
+        b.Font = Enum.Font.Gotham
+        b.TextSize = 11
+        b.TextXAlignment = Enum.TextXAlignment.Left
+        b.TextColor3 = (nama == KON.nama) and T.acc or T.dim
+        b.Text = string.format("%s %s%s",
+            (nama == KON.nama) and "[x]" or "[  ]", nama,
+            (nama == auto) and "   auto load" or "")
+        b.Parent = KON.frame
+        b.MouseButton1Click:Connect(function()
+            KON.nama = nama
+            KON.segar()
+        end)
+    end
+    KON.frame.Size = UDim2.new(1, 0, 0, #KON.daftar * 22 + 12)
+end
+
+tombol(pConfig, "Simpan Preset", "tulis semua setelan sekarang ke nama di atas", function(b)
+    local ok, kenapa = KON.simpan(KON.nama)
+    say("%s", kenapa)
+    b.Text = "    " .. kenapa
+    KON.segar()
+    task.delay(2.5, function()
+        if b and b.Parent then b.Text = "    Simpan Preset" end
+    end)
+end)
+tombol(pConfig, "Muat Preset", "pakai setelan dari preset yang dipilih", function(b)
+    local ok, kenapa = KON.muat(KON.nama)
+    say("%s", kenapa)
+    b.Text = "    " .. kenapa
+    for _, f in ipairs(repaints) do pcall(f) end
+    task.delay(2.5, function()
+        if b and b.Parent then b.Text = "    Muat Preset" end
+    end)
+end)
+tombol(pConfig, "Hapus Preset", "buang file preset yang dipilih", function(b)
+    local ok, kenapa = KON.hapus(KON.nama)
+    say("%s", kenapa)
+    b.Text = "    " .. kenapa
+    KON.segar()
+    task.delay(2.5, function()
+        if b and b.Parent then b.Text = "    Hapus Preset" end
+    end)
+end)
+tombol(pConfig, "Auto Load Preset Ini", "nyalakan atau matikan pemuatan otomatis saat eksekusi",
+    function(b)
+        local auto = KON.autoNama()
+        local hasil
+        if auto == KON.bersih(KON.nama) then
+            KON.setAuto(nil)
+            hasil = "auto load dimatikan"
+        else
+            KON.setAuto(KON.nama)
+            hasil = "auto load: " .. KON.bersih(KON.nama)
+        end
+        say("%s", hasil)
+        b.Text = "    " .. hasil
+        KON.segar()
+        task.delay(2.5, function()
+            if b and b.Parent then b.Text = "    Auto Load Preset Ini" end
+        end)
+    end)
+tombol(pConfig, "Salin Preset ke Clipboard", "buat dipindah ke perangkat lain", function(b)
+    local teksJson = KON.sandi(KON.kumpul())
+    local salin = (setclipboard) or (toclipboard) or (writeclipboard)
+        or (syn and syn.write_clipboard)
+    local ok = teksJson ~= nil and salin ~= nil and pcall(salin, teksJson)
+    b.Text = ok and "    Tersalin!" or "    executor tidak punya setclipboard"
+    task.delay(2.5, function()
+        if b and b.Parent then b.Text = "    Salin Preset ke Clipboard" end
+    end)
+end)
+tombol(pConfig, "Tempel Preset dari Clipboard", "pakai preset yang ada di clipboard sekarang",
+    function(b)
+        local baca = (getclipboard) or (readclipboard) or (getclipboardtext)
+        local hasil = "executor tidak punya getclipboard"
+        if baca then
+            local ok, isi = pcall(baca)
+            if ok and type(isi) == "string" and #isi > 0 then
+                local d = KON.urai(isi)
+                if d then
+                    local ok2, kenapa = KON.terap(d)
+                    hasil = ok2 and "preset dari clipboard dipakai" or kenapa
+                    for _, f in ipairs(repaints) do pcall(f) end
+                else
+                    hasil = "isi clipboard bukan preset"
+                end
+            else
+                hasil = "clipboard kosong"
+            end
+        end
+        say("%s", hasil)
+        b.Text = "    " .. hasil
+        task.delay(2.5, function()
+            if b and b.Parent then b.Text = "    Tempel Preset dari Clipboard" end
+        end)
+    end)
+tombol(pConfig, "Segarkan Daftar Preset", "baca ulang folder ArchHub", function()
+    KON.segar()
+end)
+KON.segar()
+
 judul(pConfig, "Panel")
 tombol(pConfig, "Sembunyikan Panel  [B]", "panel disembunyikan, script tetap jalan", function()
     m.Visible = false
@@ -3059,6 +3477,19 @@ teks(infoCard, "Auto Shot mengirim paket yang bentuknya sama dengan tembakan man
 
 pilih("main")
 if UIX.terapkan then pcall(UIX.terapkan) end
+
+-- Auto load. Dijalankan paling akhir supaya semua saklar dan slider sudah ada,
+-- jadi nilai yang dimuat langsung terlihat di panel.
+do
+    local n = KON.autoNama()
+    if n then
+        KON.nama = n
+        local ok, kenapa = KON.muat(n)
+        say("auto load: %s", kenapa)
+        KON.segar()
+        for _, f in ipairs(repaints) do pcall(f) end
+    end
+end
 
 -- ---------- geser panel ----------
 do
