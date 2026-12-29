@@ -944,29 +944,38 @@ task.spawn(function()
     end
 end)
 
--- ================= AUTO HEAL, AUTO FISHING, AUTO COLLECT =================
--- Ketiganya disalin dari rekaman script lain, 29 Desember 02:36 sampai 02:41,
--- dan rinciannya ada di ALUR_HIDUP.md. Bentuk paketnya:
+-- ================= AUTO HEAL, EAT, FISHING, COLLECT =================
+-- Semuanya terukur dari rekaman, rinciannya di ALUR_HIDUP.md. Bentuk paketnya:
 --
 --   Heal    : RF:InvokeServer("ToolReplicator", "Bandage", "Heal")
 --             Bandage wajib dipegang. Satu paket menyembuhkan 27 sampai 31 HP.
---   Cast    : RF:InvokeServer("ToolReplicator", "Fishing Rod", "Cast")
 --   FishPoof: RF:InvokeServer("ToolReplicator", "Fishing Rod", "FishPoof", CFrame)
---             Menyusul 0,06 detik sesudah Cast. Titiknya tidak perlu unik.
---   Collect : RE:FireServer("Collect", "<id barang>")
---             Id barang sama dengan nama model barangnya di dunia.
-local HEAL_AT   = 60        -- persen HP, di bawah ini Bandage dipakai
-local HEAL_ITEM = "Bandage"
-local FISH_GAP  = 0.35      -- jeda antar paket FishPoof
-local LOOT_RANGE = 80       -- jangkauan pengambilan barang
-local FISH_RANGE = 40       -- batas jarak titik kursor dari pemain
-local EAT_MODE  = "ambang"  -- ambang | brutal
-local EAT_AT    = 70        -- Food di bawah ini baru makan, untuk mode ambang
-local EAT_RANGE = 60
-local fishCast  = false
-local lootDone  = {}
-local eatBukan  = {}
-local mouse     = LP:GetMouse()
+--             Ini yang mengeluarkan ikan. Cast cuma lemparan dan animasinya.
+--   Harpoon : RF:InvokeServer("ToolReplicator", "Harpoon", "Fire", asal, tujuan)
+--             lalu "Retract", lalu "Grab" dengan model barangnya, yang membalas
+--             id barang, lalu "LetGo" dengan model, kecepatan, dan CFrame.
+--   Drag    : RF:InvokeServer("AttemptDrag", part)  membalas true kalau barang
+--             sudah boleh kita seret, dan sejak itu part-nya milik kita.
+--   Eat     : RE:FireServer("Eat", "<id>")  tapi hanya sesudah AttemptDrag.
+--   Lepas   : RE:FireServer("GiveUpOwnership", part, kecepatan)
+--
+-- Memasukkan barang ke bangunan ternyata tidak punya paket sendiri sama sekali.
+-- Di rekaman, sebuah Propellor berakhir di Workspace.SpawnIsland.Grinder.
+-- Grinding.1798506101 sebelum GiveUpOwnership, jadi server membaca posisi
+-- barangnya. Artinya pengalihan dilakukan dengan memindahkan part-nya, bukan
+-- dengan mengirim paket khusus.
+local HID = {
+    healAt   = 60,      -- persen HP, di bawah ini Bandage dipakai
+    fishGap  = 0.35,    -- jeda antar paket FishPoof
+    fishRange = 40,     -- batas jarak titik kursor dari pemain
+    eatMode  = "ambang",-- ambang | brutal
+    eatAt    = 70,      -- Food di bawah ini baru makan, untuk mode ambang
+    eatRange = 60,
+    lootRange = 80,
+    antar    = "mati",  -- mati | bonfire | grinder | terdekat
+}
+local hidup = { fishCast = false, lootDone = {}, eatBukan = {} }
+local mouse = LP:GetMouse()
 
 local function heldNamed(nama)
     local c = char(); if not c then return nil end
@@ -994,6 +1003,100 @@ local function toolNamed(nama)
     return nil
 end
 
+-- Barang di dunia berupa model di Workspace.DebrisField yang namanya id angka,
+-- dan isinya satu atau beberapa part seperti Plank, ScrapMetal, atau Potato1.
+local function partUtama(m)
+    if m:IsA("BasePart") then return m end
+    for _, d in ipairs(m:GetDescendants()) do
+        if d:IsA("BasePart") then return d end
+    end
+    return nil
+end
+
+local function barangDekat(jarak, saring)
+    local hp = hrp(); if not hp then return {} end
+    local out = {}
+    for _, w in ipairs({ Workspace:FindFirstChild("DebrisField"), Workspace }) do
+        if w then
+            for _, m in ipairs(w:GetChildren()) do
+                if string.match(m.Name, "^%d+$") and not hidup.lootDone[m] then
+                    local part = partUtama(m)
+                    if part then
+                        local d = (part.Position - hp.Position).Magnitude
+                        if d <= jarak and (not saring or saring(m, part)) then
+                            out[#out+1] = { m = m, part = part, d = d }
+                        end
+                    end
+                end
+            end
+        end
+        if #out > 0 then break end
+    end
+    table.sort(out, function(a, b) return a.d < b.d end)
+    return out
+end
+
+-- Rantai harpoon sampai barang boleh diseret. Balasan Grab adalah id barang,
+-- dan balasan AttemptDrag adalah true kalau part-nya sudah jadi milik kita.
+local function tarikBarang(m, part)
+    local hp = hrp(); if not hp then return nil end
+
+    -- Kalau barangnya sudah cukup dekat, AttemptDrag saja sudah cukup dan
+    -- harpoon tidak perlu dipakai. Balasan Grab sendiri sama dengan nama model.
+    local okD, bolehD = invoke("AttemptDrag", part)
+    if okD and bolehD == true then return m.Name end
+    if not heldNamed("Harpoon") then return nil end
+
+    local asal = hp.Position
+    local ok, id = invoke("ToolReplicator", "Harpoon", "Fire", asal, part.Position)
+    task.wait(0.08)
+    invoke("ToolReplicator", "Harpoon", "Retract")
+    ok, id = invoke("ToolReplicator", "Harpoon", "Grab", m, Vector3.new())
+    if not (ok and type(id) == "string") then return nil end
+    local dekat = CFrame.lookAt(asal + hp.CFrame.LookVector * 4, asal)
+    invoke("ToolReplicator", "Harpoon", "LetGo", m, Vector3.new(), dekat, true)
+    local ok2, boleh = invoke("AttemptDrag", part)
+    if not (ok2 and boleh == true) then return nil end
+    return id
+end
+
+-- Bangunan tujuan pengalihan. Bonfire ada di Workspace.SpawnIsland.Bonfire,
+-- dan penggiling di Workspace.SpawnIsland.Grinder.
+local function bangunan(pilih)
+    local si = Workspace:FindFirstChild("SpawnIsland")
+    if not si then return nil end
+    local nama = (pilih == "grinder") and "Grinder" or "Bonfire"
+    local b = si:FindFirstChild(nama) or si:FindFirstChild("Bonfire") or si:FindFirstChild("Grinder")
+    if pilih == "terdekat" then
+        local hp = hrp()
+        local pilihan, jarak = nil, math.huge
+        for _, n in ipairs({ "Bonfire", "Grinder", "Campfire" }) do
+            local c = si:FindFirstChild(n)
+            local p = c and partUtama(c)
+            if p and hp then
+                local d = (p.Position - hp.Position).Magnitude
+                if d < jarak then pilihan, jarak = c, d end
+            end
+        end
+        b = pilihan or b
+    end
+    return b and partUtama(b) or nil
+end
+
+-- Sesudah AttemptDrag, part-nya milik kita, jadi memindahkannya cukup dengan
+-- mengubah CFrame lalu melepas kepemilikan di tempat tujuan.
+local function antarKe(part, tujuan)
+    if not (part and part.Parent and tujuan) then return false end
+    local sasaran = tujuan.Position + Vector3.new(0, tujuan.Size.Y * 0.5 + 2, 0)
+    pcall(function()
+        part.CFrame = CFrame.new(sasaran)
+        part.AssemblyLinearVelocity = Vector3.new()
+    end)
+    task.wait(0.15)
+    fire("GiveUpOwnership", part, Vector3.new())
+    return true
+end
+
 -- Auto Heal. Tool yang sedang dipegang dicatat dulu lalu dikembalikan, supaya
 -- auto shot tidak kehilangan senjatanya gara-gara Bandage ikut terpegang.
 task.spawn(function()
@@ -1004,11 +1107,11 @@ task.spawn(function()
             local h = hum()
             if not h or h.Health <= 0 then task.wait(0.5) return end
             local persen = h.Health / math.max(h.MaxHealth, 1) * 100
-            if persen > HEAL_AT then task.wait(0.3) return end
+            if persen > HID.healAt then task.wait(0.3) return end
 
-            local bandage = toolNamed(HEAL_ITEM)
+            local bandage = toolNamed("Bandage")
             if not bandage then
-                mode = "tidak ada " .. HEAL_ITEM
+                mode = "tidak ada Bandage"
                 task.wait(1)
                 return
             end
@@ -1024,9 +1127,9 @@ task.spawn(function()
             pakaiTool(bandage)
             task.wait(0.05)
             -- dua paket beruntun, persis seperti yang direkam
-            invoke("ToolReplicator", HEAL_ITEM, "Heal")
+            invoke("ToolReplicator", "Bandage", "Heal")
             task.wait(0.1)
-            invoke("ToolReplicator", HEAL_ITEM, "Heal")
+            invoke("ToolReplicator", "Bandage", "Heal")
             stats.heals = stats.heals + 2
             mode = "heal"
             task.wait(0.25)
@@ -1037,11 +1140,10 @@ task.spawn(function()
     end
 end)
 
--- Auto Fishing. Yang membuat ikan keluar adalah FishPoof, bukan Cast. Cast cuma
--- lemparan dan animasinya. Jadi fitur ini hanya jalan saat Fishing Rod sedang
--- dipegang, lalu FishPoof dikirim berulang ke titik kursor, tanpa melempar.
--- Kalau ternyata server menolak FishPoof polos, balasannya false, dan sejak itu
--- Cast dikirim sekali di depan tiap FishPoof.
+-- Auto Fishing. Yang membuat ikan keluar adalah FishPoof, bukan Cast. Jadi
+-- fitur ini hanya jalan saat Fishing Rod sedang dipegang, lalu FishPoof dikirim
+-- berulang ke titik kursor, tanpa melempar. Kalau server menolak FishPoof
+-- polos, balasannya false, dan sejak itu Cast dikirim di depan tiap paket.
 task.spawn(function()
     while alive do
         pcall(function()
@@ -1049,121 +1151,100 @@ task.spawn(function()
             if not network() then task.wait(1) return end
             local hp = hrp(); if not hp then task.wait(0.5) return end
 
-            local rod = heldNamed("Fishing Rod")
-            if not rod then
+            if not heldNamed("Fishing Rod") then
                 mode = "pegang Fishing Rod dulu"
                 task.wait(0.5)
                 return
             end
 
-            -- Titik umpan diambil dari kursor, lalu jaraknya dari pemain dibatasi,
-            -- karena semua titik yang terekam ada dalam belasan studs dari pemain.
             local titik = mouse.Hit and mouse.Hit.Position or nil
             if not titik then
                 local arah = hp.CFrame.LookVector
                 titik = hp.Position + Vector3.new(arah.X, 0, arah.Z).Unit * 6
             end
             local beda = titik - hp.Position
-            if beda.Magnitude > FISH_RANGE then
-                titik = hp.Position + beda.Unit * FISH_RANGE
+            if beda.Magnitude > HID.fishRange then
+                titik = hp.Position + beda.Unit * HID.fishRange
                 beda = titik - hp.Position
             end
             if beda.Magnitude < 0.1 then beda = hp.CFrame.LookVector end
 
-            if fishCast then
+            if hidup.fishCast then
                 invoke("ToolReplicator", "Fishing Rod", "Cast")
                 task.wait(0.06)
             end
 
             local ok, res = invoke("ToolReplicator", "Fishing Rod", "FishPoof",
                 CFrame.lookAt(titik, titik + beda.Unit))
-            if ok and res == false and not fishCast then
-                -- server menolak tanpa lemparan, jadi mulai sekarang dilempar dulu
-                fishCast = true
+            if ok and res == false and not hidup.fishCast then
+                hidup.fishCast = true
                 mode = "fishing butuh Cast"
             else
                 stats.casts = stats.casts + 1
-                mode = fishCast and "mancing, pakai Cast" or "mancing langsung"
+                mode = hidup.fishCast and "mancing, pakai Cast" or "mancing langsung"
             end
-            task.wait(FISH_GAP)
+            task.wait(HID.fishGap)
         end)
         task.wait(0.05)
     end
 end)
 
--- Auto Eat. Paketnya tidak butuh tool apa pun, dan id-nya sama bentuknya dengan
--- id Collect, yaitu nama model barang di dunia. Mana yang makanan belum bisa
--- dibedakan dari luar, jadi dipelajari sambil jalan: kalau sesudah dikirim Eat
--- bar Food tidak naik, id itu dicatat sebagai bukan makanan dan tidak dicoba
--- lagi. Pelajaran hanya diambil saat Food belum penuh, karena saat penuh semua
--- makanan pun tidak menaikkan apa-apa.
+-- Auto Eat. Terukur di rekaman: Eat baru berhasil sesudah barangnya ditarik
+-- harpoon lalu AttemptDrag membalas true. Jadi paket Eat polos tidak cukup.
+-- Mana barang yang makanan dipelajari sambil jalan: kalau Food tidak naik,
+-- id itu dicatat dan tidak dicoba lagi. Pelajaran hanya diambil saat Food
+-- masih di bawah 99, karena saat penuh makanan betulan pun tidak menaikkan apa-apa.
 task.spawn(function()
     while alive do
         pcall(function()
             if not S.AutoEat then task.wait(0.4) return end
             if not network() then task.wait(1) return end
-            local hp = hrp(); if not hp then task.wait(0.5) return end
+            if not hrp() then task.wait(0.5) return end
 
             local food = tonumber(att("Food")) or 100
-            if EAT_MODE == "ambang" and food >= EAT_AT then task.wait(0.4) return end
+            if HID.eatMode == "ambang" and food >= HID.eatAt then task.wait(0.4) return end
 
+            local daftar = barangDekat(HID.eatRange, function(m)
+                return not hidup.eatBukan[m.Name]
+            end)
             local n = 0
-            for _, v in ipairs(CS:GetTagged("Interactable")) do
+            for _, b in ipairs(daftar) do
                 if not (alive and S.AutoEat) then break end
-                if v.Parent and not eatBukan[v.Name] and string.match(v.Name, "^%d+$") then
-                    local pos = pivotOf(v)
-                    if pos and (pos - hp.Position).Magnitude <= EAT_RANGE then
-                        local sebelum = tonumber(att("Food")) or 0
-                        fire("Eat", v.Name)
-                        task.wait(0.3)
-                        local sesudah = tonumber(att("Food")) or 0
-                        if sesudah > sebelum + 0.5 then
-                            stats.eats = stats.eats + 1
-                            n = n + 1
-                        elseif sebelum < 99 then
-                            eatBukan[v.Name] = true
-                        end
-                        if EAT_MODE == "ambang"
-                            and (tonumber(att("Food")) or 0) >= EAT_AT then break end
-                        if n >= 12 then break end
+                local sebelum = tonumber(att("Food")) or 0
+                local id = tarikBarang(b.m, b.part)
+                if id then
+                    fire("Eat", id)
+                    task.wait(0.3)
+                    local sesudah = tonumber(att("Food")) or 0
+                    if sesudah > sebelum + 0.5 then
+                        stats.eats = stats.eats + 1
+                        n = n + 1
+                    elseif sebelum < 99 then
+                        hidup.eatBukan[b.m.Name] = true
+                        fire("GiveUpOwnership", b.part, Vector3.new())
                     end
                 end
+                if HID.eatMode == "ambang"
+                    and (tonumber(att("Food")) or 0) >= HID.eatAt then break end
+                if n >= 6 then break end
             end
             if n > 0 then mode = "makan " .. n end
-            task.wait(EAT_MODE == "brutal" and 0.1 or 0.4)
+            task.wait(HID.eatMode == "brutal" and 0.1 or 0.4)
         end)
         task.wait(0.1)
     end
 end)
 
--- Auto Collect. Barang di dunia bertanda Interactable, dan namanya adalah id
--- yang dikirim ke server. Nama yang bukan angka dilewati, supaya tidak ada
--- paket sia-sia ke benda yang bukan barang jarahan. Harpoon-lah yang mengambil
--- material seperti goo, crate, wood, dan metal, jadi fitur ini bisa dikunci
--- supaya hanya jalan saat harpoon dipegang.
-local function materialkah(v)
-    local MATERIAL = { "goo", "crate", "wood", "metal", "plank", "scrap",
-                       "log", "cloth", "rope", "barrel", "debris" }
-    local nama = string.lower(v.Name)
-    for _, a in ipairs({ "Type", "Item", "Material", "ItemType" }) do
-        local x = v:GetAttribute(a)
-        if type(x) == "string" then nama = nama .. " " .. string.lower(x) end
-    end
-    for _, d in ipairs(v:GetDescendants()) do
-        nama = nama .. " " .. string.lower(d.Name)
-    end
-    for _, kata in ipairs(MATERIAL) do
-        if string.find(nama, kata, 1, true) then return true end
-    end
-    return false
-end
-
+-- Auto Collect. Harpoon yang mengambil material seperti goo, crate, wood, dan
+-- metal, jadi fitur ini bisa dikunci supaya hanya jalan saat harpoon dipegang.
+-- Kalau pengalihan dinyalakan, barangnya diantar ke bonfire atau penggiling
+-- sesudah jadi milik kita, lalu kepemilikannya dilepas di sana.
 task.spawn(function()
     while alive do
         pcall(function()
             if not S.AutoLoot then task.wait(0.5) return end
             if not network() then task.wait(1) return end
-            local hp = hrp(); if not hp then task.wait(0.5) return end
+            if not hrp() then task.wait(0.5) return end
 
             if S.HarpoonOnly and not heldNamed("Harpoon") then
                 mode = "pegang Harpoon dulu"
@@ -1171,23 +1252,47 @@ task.spawn(function()
                 return
             end
 
-            local n = 0
-            for _, v in ipairs(CS:GetTagged("Interactable")) do
-                if not (alive and S.AutoLoot) then break end
-                if v.Parent and not lootDone[v] and string.match(v.Name, "^%d+$") then
-                    local pos = pivotOf(v)
-                    if pos and (pos - hp.Position).Magnitude <= LOOT_RANGE
-                        and (not S.LootMaterial or materialkah(v)) then
-                        fire("Collect", v.Name)
-                        lootDone[v] = true
-                        stats.loot = stats.loot + 1
-                        n = n + 1
-                        task.wait(0.05)
-                        if n >= 10 then break end
-                    end
+            local daftar = barangDekat(HID.lootRange, function(m, part)
+                if not S.LootMaterial then return true end
+                local nama = string.lower(m.Name .. " " .. part.Name)
+                for _, d in ipairs(m:GetChildren()) do
+                    nama = nama .. " " .. string.lower(d.Name)
                 end
+                for _, kata in ipairs({ "goo", "crate", "wood", "metal", "plank",
+                    "scrap", "log", "cloth", "rope", "barrel", "debris" }) do
+                    if string.find(nama, kata, 1, true) then return true end
+                end
+                return false
+            end)
+
+            local n = 0
+            for _, b in ipairs(daftar) do
+                if not (alive and S.AutoLoot) then break end
+                if HID.antar == "mati" then
+                    -- jalur lama yang sudah terbukti: cukup kirim id barangnya
+                    fire("Collect", b.m.Name)
+                    hidup.lootDone[b.m] = true
+                    stats.loot = stats.loot + 1
+                    n = n + 1
+                    task.wait(0.05)
+                else
+                    local id = tarikBarang(b.m, b.part)
+                    if id then
+                        local tujuan = bangunan(HID.antar)
+                        if tujuan and antarKe(b.part, tujuan) then
+                            stats.loot = stats.loot + 1
+                            n = n + 1
+                        end
+                        hidup.lootDone[b.m] = true
+                    end
+                    task.wait(0.1)
+                end
+                if n >= 10 then break end
             end
-            if n > 0 then mode = "ambil " .. n .. " barang" end
+            if n > 0 then
+                mode = (HID.antar == "mati") and ("ambil " .. n .. " barang")
+                    or ("antar " .. n .. " ke " .. HID.antar)
+            end
             task.wait(0.3)
         end)
         task.wait(0.1)
@@ -2082,41 +2187,52 @@ judul(pHidup, "Auto Heal")
 saklar(pHidup, "AutoHeal", "Auto Heal",
     "pegang Bandage lalu kirim dua paket Heal, satu Bandage sembuh 27 sampai 31 HP")
 geser(pHidup, "Heal di Bawah", "persen HP yang memicu penyembuhan",
-    10, 95, 5, function() return HEAL_AT end, function(v) HEAL_AT = v end, "%d%%")
+    10, 95, 5, function() return HID.healAt end, function(v) HID.healAt = v end, "%d%%")
 
 judul(pHidup, "Auto Eat")
 saklar(pHidup, "AutoEat", "Auto Eat",
-    "makan barang di sekitar tanpa memegang apa pun, satu makanan menambah 6 Food")
+    "tarik makanan dengan harpoon lalu makan, satu makanan menambah 6 Food")
 do
     local b = tombol(pHidup, "Mode Makan", "", function(bb)
-        EAT_MODE = (EAT_MODE == "ambang") and "brutal" or "ambang"
-        bb.Text = (EAT_MODE == "ambang") and "    Mode Makan: AMBANG"
+        HID.eatMode = (HID.eatMode == "ambang") and "brutal" or "ambang"
+        bb.Text = (HID.eatMode == "ambang") and "    Mode Makan: AMBANG"
             or "    Mode Makan: BRUTAL"
     end)
     b.Text = "    Mode Makan: AMBANG"
 end
 geser(pHidup, "Makan di Bawah", "khusus mode ambang, berhenti begitu Food mencapai angka ini",
-    20, 99, 1, function() return EAT_AT end, function(v) EAT_AT = v end, "%d")
+    20, 99, 1, function() return HID.eatAt end, function(v) HID.eatAt = v end, "%d")
 geser(pHidup, "Jangkauan Makan", "studs, barang di luar ini tidak dicoba",
-    10, 300, 10, function() return EAT_RANGE end, function(v) EAT_RANGE = v end, "%d")
+    10, 300, 10, function() return HID.eatRange end, function(v) HID.eatRange = v end, "%d")
 
 judul(pHidup, "Auto Fishing")
 saklar(pHidup, "AutoFish", "Auto Fishing",
     "jalan saat Fishing Rod dipegang, ikan keluar di titik kursor tanpa melempar")
 geser(pHidup, "Jeda Poof", "detik antar paket FishPoof",
-    0.1, 2, 0.05, function() return FISH_GAP end, function(v) FISH_GAP = v end, "%.2f s")
+    0.1, 2, 0.05, function() return HID.fishGap end, function(v) HID.fishGap = v end, "%.2f s")
 geser(pHidup, "Jangkauan Kursor", "studs, titik kursor yang lebih jauh ditarik ke batas ini",
-    10, 150, 5, function() return FISH_RANGE end, function(v) FISH_RANGE = v end, "%d")
+    10, 150, 5, function() return HID.fishRange end, function(v) HID.fishRange = v end, "%d")
 
 judul(pHidup, "Auto Collect")
 saklar(pHidup, "AutoLoot", "Auto Collect",
-    "ambil barang bertanda Interactable di sekitar, tanpa mendekatinya")
+    "ambil barang di DebrisField sekitar, tanpa mendekatinya")
 saklar(pHidup, "HarpoonOnly", "Hanya saat Harpoon",
     "harpoon yang mengambil material, matikan kalau ada barang yang tidak butuh harpoon")
 saklar(pHidup, "LootMaterial", "Hanya Material",
     "batasi ke goo, crate, wood, metal, dan sejenisnya")
+do
+    local b = tombol(pHidup, "Antar Ke", "barang diantar ke bangunan, bukan diambil biasa",
+        function(bb)
+            HID.antar = (HID.antar == "mati") and "bonfire"
+                or (HID.antar == "bonfire") and "grinder"
+                or (HID.antar == "grinder") and "terdekat"
+                or "mati"
+            bb.Text = "    Antar Ke: " .. string.upper(HID.antar)
+        end)
+    b.Text = "    Antar Ke: MATI"
+end
 geser(pHidup, "Jangkauan Ambil", "studs, barang di luar ini dilewati",
-    10, 400, 10, function() return LOOT_RANGE end, function(v) LOOT_RANGE = v end, "%d")
+    10, 400, 10, function() return HID.lootRange end, function(v) HID.lootRange = v end, "%d")
 
 -- Chests
 judul(pChest, "Farming")
