@@ -20,8 +20,12 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             ExploitWeapon=false, AutoHeal=false, AutoFish=false,
             AutoEat=false, Speed=false,
             PlayerESP=false, FishESP=false, ReefESP=false,
+            AutoCollect=false,
             -- pilihan target ESP, diatur lewat dropdown Target ESP
-            EspLoot=true, EspPeti=true, EspMakhluk=true, EspBoss=true }
+            EspLoot=true, EspPeti=true, EspMakhluk=true, EspBoss=true,
+            -- jenis barang yang dipungut Auto Collect, lewat dropdown Isi Collect
+            ColAmmo=true, ColSenjata=true, ColBahan=true,
+            ColMaterial=false, ColLain=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -1981,6 +1985,7 @@ local HID = {
     eatMode  = "ambang",-- ambang | brutal
     eatAt    = 80,      -- Food di bawah ini baru makan, untuk mode ambang
     eatRange = 300,     -- permintaan pengguna, batas terukur sebelumnya 60
+    colRange = 100,     -- jangkauan Auto Collect, permintaan 29 Desember
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
 local hidup = { lootDone = {}, eatBukan = {} }  -- lootDone dipakai barangDekat
@@ -2260,6 +2265,113 @@ task.spawn(function()
         task.wait(0.1)
     end
 end)
+
+
+-- ================= AUTO COLLECT =================
+-- Terukur dari PotatoSea_dump_collect2.txt, 29 Desember 18:39. Tombol E yang
+-- muncul di kanan bawah layar itu BUKAN ProximityPrompt: dari 32 prompt di
+-- sekitar pemain, semuanya GatePrompt milik pintu gerbang dengan maxJarak 10,
+-- sedangkan ke-58 barang di DebrisField tercatat tanpa prompt sama sekali.
+-- Jadi tombolnya UI buatan game, dan tidak ada gunanya memakai
+-- fireproximityprompt untuk memungut barang.
+--
+-- Paket aslinya cuma satu, sebentuk dengan Eat:
+--
+--   RE:FireServer("Collect", "~s1798545104")
+--
+-- "1798545104" itu nama model barangnya di Workspace.DebrisField. AttemptDrag
+-- dan GiveUpOwnership yang ikut terlihat di rekaman hanya muncul kalau
+-- barangnya sempat diseret pemain. Empat kali di rekaman hanya Collect yang
+-- keluar dan barangnya tetap terpungut, jadi satu paket itu memang cukup.
+--
+-- Peti beda sendiri dan tidak bisa ditiru dari jauh: OpenChest dikirim lewat
+-- InvokeServer dengan Instance modelnya, dan balasannya false di jarak 277
+-- maupun 350 studs. Jarak peti diperiksa server, jadi Auto Chests tetap harus
+-- mendekat.
+--
+-- Jenis barang dibaca dari attribute-nya, bukan dari namanya, karena namanya
+-- cuma angka. Urutan pembacaan penting: Pallet punya BonfireFuel sekaligus
+-- Resource, dan yang dimaksud pengguna itu material, jadi Resource dibaca
+-- lebih dulu daripada bahan bakar.
+do
+    local KOL = {
+        amunisi  = "ColAmmo",
+        senjata  = "ColSenjata",
+        bahan    = "ColBahan",
+        material = "ColMaterial",
+        lain     = "ColLain",
+    }
+    -- barang yang sudah dicoba tapi tidak hilang juga, biar tidak dikirimi
+    -- paket terus-menerus. Dibersihkan tiap kali fiturnya dinyalakan ulang.
+    local colGagal = {}
+    local colNyala = false
+
+    local function jenisBarang(m)
+        local ok, a = pcall(function() return m:GetAttributes() end)
+        if not ok or type(a) ~= "table" then return nil end
+        -- makanan selalu dilewati: itu wilayah Auto Eat, dan kalau dipungut
+        -- malah hilang dari jangkauan makan.
+        if a.Food ~= nil then return nil end
+        if a.Resource ~= nil then return "material" end
+        if a.AmmoType ~= nil then return "senjata" end
+        if a.Fuel ~= nil or a.BonfireFuel ~= nil then return "bahan" end
+        local it = tostring(a.Item or "")
+        if a.Consumable ~= nil and string.find(it, "Ammo", 1, true) then
+            return "amunisi"
+        end
+        if a.Item ~= nil then return "lain" end
+        return nil
+    end
+
+    task.spawn(function()
+        while alive do
+            pcall(function()
+                if not S.AutoCollect then
+                    colNyala = false
+                    task.wait(0.4)
+                    return
+                end
+                if not colNyala then
+                    colNyala = true
+                    colGagal = {}
+                end
+                if not network() then task.wait(1) return end
+                if not hrp() then task.wait(0.5) return end
+
+                local daftar = barangDekat(HID.colRange, function(m)
+                    if colGagal[m.Name] == true then return false end
+                    local j = jenisBarang(m)
+                    return j ~= nil and S[KOL[j]] == true
+                end)
+
+                local n = 0
+                for _, b in ipairs(daftar) do
+                    if not (alive and S.AutoCollect) then break end
+                    local nama = b.m.Name
+                    fire("Collect", nama)
+                    n = n + 1
+                    -- barang yang berhasil dipungut hilang dari Workspace, jadi
+                    -- itu yang dipakai sebagai bukti, bukan balasan paket, yang
+                    -- memang tidak ada di jalur RemoteEvent. Yang masih berdiri
+                    -- dicatat sekali, dan baru dicoret kalau gagal dua kali.
+                    task.delay(1.2, function()
+                        if b.m and b.m.Parent then
+                            colGagal[nama] = (colGagal[nama] == 1) and true or 1
+                        else
+                            stats.loot = stats.loot + 1
+                            colGagal[nama] = nil
+                        end
+                    end)
+                    if n >= 12 then break end
+                    task.wait(0.08)
+                end
+                if n > 0 then mode = "collect " .. n end
+                task.wait(n > 0 and 0.25 or 0.5)
+            end)
+            task.wait(0.05)
+        end
+    end)
+end
 
 
 -- Pengukur damage. Paket sekarang dikirim tanpa menunggu, jadi penurunan HP
@@ -2805,12 +2917,13 @@ UIX.diam = {
 -- fitur yang dipin ke Akses Cepat di halaman Main
 UIX.pin = {
     AutoShot = true, Chest = true, AutoHeal = true, AutoEat = true,
-    AutoFish = true, ESP = true, PlayerESP = true, FishESP = true,
-    ReefESP = true, NoFog = true,
+    AutoFish = true, AutoCollect = true, ESP = true, PlayerESP = true,
+    FishESP = true, ReefESP = true, NoFog = true,
 }
 UIX.nama = {
     AutoShot = "Auto Shot", Chest = "Auto Chests", AutoHeal = "Auto Heal",
     AutoEat = "Auto Eat", AutoFish = "Auto Fishing", Fly = "Fly",
+    AutoCollect = "Auto Collect",
     Speed = "Speed", ESP = "Item ESP", PlayerESP = "Player ESP",
     FishESP = "Fish Finder", ReefESP = "ESP Terumbu", NoFog = "No Fog",
     NoShadow = "No Shadow", ExploitWeapon = "Exploit Weapon",
@@ -4065,6 +4178,17 @@ geser(pHidup, "Sebaran Umpan",
 -- Chests
 judul(pChest, "Farming")
 saklar(pChest, "Chest", "Auto Chests", "buka semua peti yang belum dijarah dalam jangkauan")
+saklar(pChest, "AutoCollect", "Auto Collect",
+    "memungut barang di sekitar tanpa menekan E, sebentuk dengan Auto Eat")
+dropdown(pChest, "Isi Collect", "pilih jenis barang yang dipungut, makanan tetap milik Auto Eat",
+    { { "ColAmmo", "Amunisi" }, { "ColSenjata", "Senjata" },
+      { "ColBahan", "Bahan Bakar" }, { "ColMaterial", "Material" },
+      { "ColLain", "Lain-lain" } },
+    function(k) return S[k] == true end,
+    function(k, v) S[k] = v end, true)
+geser(pChest, "Jangkauan Collect", "jarak pungut dalam studs, Auto Eat terbukti jalan sampai 300",
+    25, 400, 25, function() return HID.colRange end,
+    function(v) HID.colRange = v end, "%d st")
 tombol(pChest, "Reset Daftar Peti", "peti yang sudah ditandai dibuka akan dicoba lagi", function(b)
     chestDone = {}
     say("chest list cleared")
@@ -4285,6 +4409,7 @@ KON.angka = {
     { "RANGE", 100, 5000, function() return RANGE end, function(v) RANGE = v end },
     { "IKAN_RANGE", 500, 20000, function() return IKAN.range end, function(v) IKAN.range = v end },
     { "fishAcak", 0, 1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end },
+    { "colRange", 25, 400, function() return HID.colRange end, function(v) HID.colRange = v end },
     { "tembus", 0, 0.9, function() return UIX.tembus end,
         function(v)
             UIX.tembus = v
@@ -4668,7 +4793,8 @@ judul(pConfig, "Akses Cepat")
 dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di kisi halaman Main",
     { { "AutoShot", "Auto Shot" }, { "Chest", "Auto Chests" },
       { "AutoHeal", "Auto Heal" }, { "AutoEat", "Auto Eat" },
-      { "AutoFish", "Auto Fishing" }, { "Fly", "Fly" }, { "Speed", "Speed" },
+      { "AutoFish", "Auto Fishing" }, { "AutoCollect", "Auto Collect" },
+      { "Fly", "Fly" }, { "Speed", "Speed" },
       { "ESP", "Item ESP" }, { "PlayerESP", "Player ESP" },
       { "FishESP", "Fish Finder" }, { "ReefESP", "ESP Terumbu" },
       { "NoFog", "No Fog" }, { "NoShadow", "No Shadow" },
