@@ -2000,6 +2000,12 @@ end
 -- dengan mengirim paket khusus.
 -- Angka di sini dipatok, bukan lagi slider. Permintaan 29 Desember: panelnya
 -- terlalu banyak setelan, jadi yang tersisa hanya yang benar-benar selera.
+-- Jembatan antara fitur dungeon Corrupt dan GUI. Tidak bisa lewat UIX, karena
+-- UIX baru lahir di bagian GUI, jauh di bawah blok-blok fitur. Menulis ke UIX
+-- dari sini membuat scriptnya mati sebelum GUI-nya sempat dibuat, dan itulah
+-- yang terjadi pada 30 Desember 05:17.
+local DUNG = {}
+
 local HID = {
     healAt   = 90,      -- persen HP, di bawah ini Bandage dipakai
     fishGap  = 0.7,     -- jeda antar lemparan
@@ -3273,7 +3279,7 @@ do
         end
     end)
 
-    UIX.korPesan = function() return korPesan end
+    DUNG.korPesan = function() return korPesan end
 end
 
 -- ================= AUTO CORRUPT, JALUR PENUH =================
@@ -3737,13 +3743,13 @@ do
         { "Boss",         function() return tahapBoss() end },
     }
 
-    UIX.jaKeadaan = function()
+    DUNG.jaKeadaan = function()
         if not S.CorruptRun then return "mati" end
         local nm = URUT[jaTahap] and URUT[jaTahap][1] or "-"
         return string.format("%d/%d %s . %s", jaTahap, #URUT, nm, jaPesan)
     end
-    UIX.jaLanjut = function() jaLanjut = true end
-    UIX.jaUlang = function() jaTahap = 0 end
+    DUNG.jaLanjut = function() jaLanjut = true end
+    DUNG.jaUlang = function() jaTahap = 0 end
 
     task.spawn(function()
         while alive do
@@ -5691,10 +5697,10 @@ saklar(pChest, "CorruptRun", "Corrupt Jalur Penuh",
 saklar(pChest, "CorruptDrum", "Ikut Kerjakan Drum",
     "taruh drum di pintu batu lalu ledakkan, matikan kalau mau mengerjakan sendiri")
 tombol(pChest, "Lanjut Tahap", "paksa pindah ke tahap berikutnya kalau macet", function()
-    if UIX.jaLanjut then UIX.jaLanjut() end
+    if DUNG.jaLanjut then DUNG.jaLanjut() end
 end)
 tombol(pChest, "Ulangi dari Tahap Satu", "mulai larian dari portal lagi", function()
-    if UIX.jaUlang then UIX.jaUlang() end
+    if DUNG.jaUlang then DUNG.jaUlang() end
 end)
 
 -- Kartu tahap. Larian panjang ini bekerja jauh dari pandangan pemain, jadi
@@ -5704,7 +5710,7 @@ do
     teks(f, "Tahap Larian", 12, T.dim, 14, 8, -20)
     local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
     repaints[#repaints+1] = function()
-        local t = UIX.jaKeadaan and UIX.jaKeadaan() or "mati"
+        local t = DUNG.jaKeadaan and DUNG.jaKeadaan() or "mati"
         lbl.Text = t
         lbl.TextColor3 = (t == "mati") and T.dim or T.acc
     end
@@ -5723,7 +5729,7 @@ do
             lbl.TextColor3 = T.dim
             return
         end
-        local pesan = UIX.korPesan and UIX.korPesan() or ""
+        local pesan = DUNG.korPesan and DUNG.korPesan() or ""
         lbl.Text = (pesan ~= "") and pesan or "menunggu peragaan"
         lbl.TextColor3 = T.acc
     end
