@@ -309,10 +309,9 @@ local function espMark(inst, kind, dist)
         gui.Adornee = partOf(inst)
         gui.Parent = espBoard
 
-        -- Chip gelap di belakang teks, supaya tetap terbaca di atas laut yang
-        -- terang maupun langit putih.
-        -- Dua baris, keduanya rata tengah: nama di dalam kotak bergaris, lalu
-        -- jaraknya polos di bawahnya.
+        -- Dua baris polos, keduanya rata tengah: nama lalu jaraknya. Tanpa
+        -- kotak, tanpa garis tepi, cuma garis luar huruf supaya tetap terbaca
+        -- di atas laut yang terang maupun langit putih.
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.new(1, 0, 0, 18)
         lbl.BackgroundTransparency = 1
@@ -636,6 +635,41 @@ end
 -- CreatureClient untuk dapat posisinya, dan namanya dipakai apa adanya. Ini
 -- juga menutup lubang lama, yaitu ikan langka yang di tabel bernama generik
 -- seperti Crab sehingga lolos dari daftar nama.
+-- Penanda berbayar dibuang begitu ikannya selesai, mau ditangkap mau dibunuh.
+-- Tiga jalan sekaligus, karena server tidak memberi satu paket yang pasti:
+-- kata kunci di paket, turunnya attribute RareFishToFind, dan bukti di tempat
+-- yaitu pemain sudah sampai di titiknya tapi tidak ada ikan langka lagi di sana.
+function IKAN.buangPing(nama)
+    local n = 0
+    for i = #IKAN.ping, 1, -1 do
+        local g = IKAN.ping[i]
+        if (not nama) or nama == "" or g.nama == nama
+            or string.find(string.lower(g.nama), string.lower(nama), 1, true) then
+            table.remove(IKAN.ping, i)
+            n = n + 1
+        end
+    end
+    if n > 0 then say("%d penanda ikan dibuang, ikannya sudah selesai", n) end
+    return n
+end
+
+function IKAN.buangPingTerdekat()
+    local hp = hrp()
+    if not hp or #IKAN.ping == 0 then return 0 end
+    local idx, best = nil, nil
+    for i, g in ipairs(IKAN.ping) do
+        local d = (g.pos - hp.Position).Magnitude
+        if not best or d < best then idx, best = i, d end
+    end
+    if idx then
+        local g = IKAN.ping[idx]
+        table.remove(IKAN.ping, idx)
+        say("penanda %s dibuang, ikannya sudah selesai", g.nama)
+        return 1
+    end
+    return 0
+end
+
 function IKAN.pasangPing()
     if IKAN.pingPasang then return end
     local n = network()
@@ -654,6 +688,17 @@ function IKAN.pasangPing()
         for i = 1, paket.n do
             local v = paket[i]
             if type(v) == "string" and string.find(v, "RareFish", 1, true) then
+                local rendah = string.lower(v)
+                local selesai = string.find(rendah, "remove", 1, true)
+                    or string.find(rendah, "clear", 1, true)
+                    or string.find(rendah, "caught", 1, true)
+                    or string.find(rendah, "catch", 1, true)
+                    or string.find(rendah, "killed", 1, true)
+                    or string.find(rendah, "complete", 1, true)
+                    or string.find(rendah, "found", 1, true)
+                if selesai then
+                    IKAN.buangPing(string.match(v, "RareFishFinder_([^;}]+)"))
+                end
                 local nama = string.match(v, "RareFishFinder_([^;}]+)")
                 local x, y, z = string.match(v,
                     "pos=~v(-?[%d%.]+),(-?[%d%.]+),(-?[%d%.]+)")
@@ -668,6 +713,18 @@ function IKAN.pasangPing()
             end
         end
     end)
+    -- Jatah pencarian turun tiap kali satu ikan langka selesai. Itu tanda
+    -- paling andal bahwa penandanya sudah tidak ada gunanya.
+    IKAN.sisaCari = tonumber(LP:GetAttribute("RareFishToFind"))
+    bind(LP:GetAttributeChangedSignal("RareFishToFind"), function()
+        local baru = tonumber(LP:GetAttribute("RareFishToFind"))
+        local lama = IKAN.sisaCari
+        IKAN.sisaCari = baru
+        if baru and lama and baru < lama then
+            IKAN.buangPingTerdekat()
+        end
+    end)
+
     IKAN.pingPasang = true
 end
 
@@ -938,7 +995,34 @@ task.spawn(function()
             -- penanda berbayar ikut ditampilkan, dan dibuang sesudah 15 menit
             for i = #IKAN.ping, 1, -1 do
                 local g = IKAN.ping[i]
-                if (os.clock() - g.t) > 900 then
+                local dPing = (g.pos - hp.Position).Magnitude
+
+                -- Sudah sampai di titiknya. Kalau tidak ada satu pun ikan langka
+                -- atau boss dalam 250 studs dari titik itu selama 6 detik, berarti
+                -- ikannya memang sudah tidak ada lagi di sana.
+                if dPing <= 150 then
+                    local ada = false
+                    for _, c in ipairs(out) do
+                        if c.peran == "boss" and c.inst
+                            and (c.pos - g.pos).Magnitude <= 250 then
+                            ada = true
+                            break
+                        end
+                    end
+                    if ada then
+                        g.kosong = nil
+                    else
+                        g.kosong = g.kosong or os.clock()
+                    end
+                else
+                    g.kosong = nil
+                end
+
+                if (os.clock() - g.t) > 900
+                    or (g.kosong and (os.clock() - g.kosong) > 6) then
+                    if g.kosong then
+                        say("penanda %s dibuang, ikannya sudah tidak ada", g.nama)
+                    end
                     table.remove(IKAN.ping, i)
                 else
                     out[#out+1] = { key = "ping" .. i, nama = "PING " .. g.nama,
@@ -2284,13 +2368,11 @@ task.spawn(function()
 
             local list = enemyList()
             if #list == 0 then
-                -- Musuh habis. Senjata pamungkas dikembalikan ke tangan supaya
-                -- musuh berikutnya, atau sisa musuh yang muncul lagi, langsung
-                -- ditembak sniper sejak paket pertama.
-                if LAST_HIT then
-                    local f = finishGun()
-                    if f and f.Parent ~= char() then pakaiTool(f) end
-                end
+                -- Musuh habis, sesi tembak selesai. Permintaan 29 Desember:
+                -- apa pun keadaannya, penutup sesi harus sniper, jadi ini tidak
+                -- lagi bergantung pada saklar Last Hit.
+                local f = finishGun()
+                if f and f.Parent ~= char() then pakaiTool(f) end
                 mode = "tidak ada musuh"
                 task.wait(0.4)
                 return
@@ -2320,7 +2402,9 @@ task.spawn(function()
                 -- Sekarang sniper hanya masuk pada musuh yang pasti mati dalam
                 -- satu paket, dan hanya sekali tiap beberapa siklus. Sisanya
                 -- senjata penggerus yang bekerja ke banyak musuh sekaligus.
-                local pamungkas = LAST_HIT and finishGun() or nil
+                -- Sniper dipakai kalau Last Hit menyala, dan juga selalu saat
+                -- tinggal satu musuh, karena paket itulah penutup sesinya.
+                local pamungkas = (LAST_HIT or #list <= 1) and finishGun() or nil
                 local tutup = {}
                 if pamungkas then
                     local satuPaket = dmgOf(pamungkas)
