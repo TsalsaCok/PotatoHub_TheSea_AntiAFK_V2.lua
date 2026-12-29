@@ -2751,36 +2751,45 @@ barFix.BorderSizePixel = 0
 barFix.Parent = bar
 
 local mark = Instance.new("TextLabel")
-mark.Size = UDim2.fromOffset(30, 30)
-mark.Position = UDim2.fromOffset(14, 11)
+mark.Size = UDim2.fromOffset(32, 32)
+mark.Position = UDim2.fromOffset(14, 10)
 mark.BackgroundColor3 = T.acc
-mark.Font = Enum.Font.GothamBold
-mark.TextSize = 16
+mark.Font = Enum.Font.GothamBlack
+mark.TextSize = 17
 mark.TextColor3 = T.side
 mark.Text = "A"
 mark.Parent = bar
-Instance.new("UICorner", mark).CornerRadius = UDim.new(0, 9)
+Instance.new("UICorner", mark).CornerRadius = UDim.new(1, 0)
+do
+    local g = Instance.new("UIGradient", mark)
+    g.Color = ColorSequence.new(T.acc, Color3.fromRGB(255, 214, 140))
+    g.Rotation = 35
+    local st = Instance.new("UIStroke", mark)
+    st.Color = Color3.fromRGB(255, 226, 170)
+    st.Thickness = 1
+    st.Transparency = 0.4
+end
 
 local tt = Instance.new("TextLabel")
-tt.Size = UDim2.fromOffset(120, 18)
-tt.Position = UDim2.fromOffset(52, 10)
+tt.Size = UDim2.fromOffset(190, 18)
+tt.Position = UDim2.fromOffset(56, 9)
 tt.BackgroundTransparency = 1
 tt.Font = Enum.Font.GothamBold
 tt.TextSize = 15
 tt.TextColor3 = T.text
 tt.TextXAlignment = Enum.TextXAlignment.Left
-tt.Text = "ArchHub"
+tt.Text = "A R C H H U B"
 tt.Parent = bar
 
 local ver = Instance.new("TextLabel")
-ver.Size = UDim2.fromOffset(150, 14)
-ver.Position = UDim2.fromOffset(52, 28)
+ver.Size = UDim2.fromOffset(280, 14)
+ver.Position = UDim2.fromOffset(56, 28)
 ver.BackgroundTransparency = 1
 ver.Font = Enum.Font.Gotham
 ver.TextSize = 11
 ver.TextColor3 = T.dim
 ver.TextXAlignment = Enum.TextXAlignment.Left
-ver.Text = "100 Days at Sea"
+ver.Text = "100 Days at Sea  .  tekan minus untuk jadi orb"
 ver.Parent = bar
 
 -- Satu tabel untuk keadaan tampilan, supaya tidak menambah banyak local.
@@ -2945,19 +2954,156 @@ do
     local kecil = tombolBar("-", -48)
     local tutup = tombolBar("x", -14)
     kecil.MouseButton1Click:Connect(function()
-        UIX.kecil = not UIX.kecil
-        m:SetAttribute("Lipat", UIX.kecil)
-        if UIX.kecil then
-            UIX.penuh = m.Size
-            m.Size = UDim2.fromOffset(UIX.penuh.X.Offset, 52)
-            kecil.Text = "+"
-        else
-            m.Size = UIX.penuh
-            kecil.Text = "-"
-        end
-        for _, f in ipairs(UIX.isi or {}) do f.Visible = not UIX.kecil end
+        if UIX.keOrb then UIX.keOrb() end
     end)
     tutup.MouseButton1Click:Connect(function() m.Visible = false end)
+end
+
+-- ---------- orb ArchHub ----------
+-- Mengecilkan panel tidak lagi menyisakan baris judul, tapi menyusut jadi satu
+-- ikon bundar yang bisa digeser ke mana saja. Ikonnya bernapas pelan, cincinnya
+-- berputar, dan ikut berdenyut tiap kali ada fitur yang hidup.
+do
+    local TS = game:GetService("TweenService")
+
+    local orb = Instance.new("Frame")
+    orb.Name = "ArchHubOrb"
+    orb.Size = UDim2.fromOffset(0, 0)
+    orb.AnchorPoint = Vector2.new(0.5, 0.5)
+    orb.Position = UDim2.new(0, 90, 0.5, 0)
+    orb.BackgroundColor3 = T.side
+    orb.BackgroundTransparency = 0.1
+    orb.BorderSizePixel = 0
+    orb.Visible = false
+    orb.Active = true
+    orb.Draggable = true
+    orb.Parent = sg
+    Instance.new("UICorner", orb).CornerRadius = UDim.new(1, 0)
+
+    local tepi = Instance.new("UIStroke", orb)
+    tepi.Color = T.acc
+    tepi.Thickness = 2
+    tepi.Transparency = 0.15
+
+    -- cincin luar yang berputar pelan
+    local cincin = Instance.new("Frame")
+    cincin.Size = UDim2.fromScale(1.34, 1.34)
+    cincin.AnchorPoint = Vector2.new(0.5, 0.5)
+    cincin.Position = UDim2.fromScale(0.5, 0.5)
+    cincin.BackgroundTransparency = 1
+    cincin.ZIndex = 0
+    cincin.Parent = orb
+    local cStroke = Instance.new("UIStroke", cincin)
+    cStroke.Color = T.acc
+    cStroke.Thickness = 1
+    cStroke.Transparency = 0.65
+    Instance.new("UICorner", cincin).CornerRadius = UDim.new(1, 0)
+    local grad = Instance.new("UIGradient", cStroke)
+    grad.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0),
+        NumberSequenceKeypoint.new(0.5, 1),
+        NumberSequenceKeypoint.new(1, 0),
+    })
+
+    local inti = Instance.new("TextLabel")
+    inti.Size = UDim2.fromScale(1, 1)
+    inti.BackgroundTransparency = 1
+    inti.Font = Enum.Font.GothamBlack
+    inti.TextSize = 20
+    inti.TextColor3 = T.acc
+    inti.Text = "AH"
+    inti.Parent = orb
+
+    local jml = Instance.new("TextLabel")
+    jml.Size = UDim2.new(1, 0, 0, 12)
+    jml.Position = UDim2.new(0, 0, 1, -16)
+    jml.BackgroundTransparency = 1
+    jml.Font = Enum.Font.GothamBold
+    jml.TextSize = 10
+    jml.TextColor3 = T.dim
+    jml.Text = ""
+    jml.Parent = orb
+
+    local hit = Instance.new("TextButton")
+    hit.Size = UDim2.fromScale(1, 1)
+    hit.BackgroundTransparency = 1
+    hit.Text = ""
+    hit.Parent = orb
+
+    local BESAR = (sg:GetAttribute("Sentuh") == true) and 72 or 62
+    local cepat = TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+    local halus = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+    UIX.keOrb = function()
+        if UIX.kecil then return end
+        UIX.kecil = true
+        m:SetAttribute("Lipat", true)
+        orb.Visible = true
+        orb.Size = UDim2.fromOffset(0, 0)
+        TS:Create(orb, cepat, { Size = UDim2.fromOffset(BESAR, BESAR) }):Play()
+        TS:Create(m, halus, { BackgroundTransparency = 1 }):Play()
+        task.delay(0.16, function()
+            if UIX.kecil then
+                m.Visible = false
+                m.BackgroundTransparency = math.min(0.6, UIX.tembus or 0.25)
+            end
+        end)
+    end
+
+    UIX.dariOrb = function()
+        if not UIX.kecil then return end
+        UIX.kecil = false
+        m:SetAttribute("Lipat", false)
+        m.Visible = true
+        TS:Create(orb, halus, { Size = UDim2.fromOffset(0, 0) }):Play()
+        task.delay(0.2, function()
+            if not UIX.kecil then orb.Visible = false end
+        end)
+    end
+
+    hit.MouseButton1Click:Connect(function()
+        TS:Create(inti, TweenInfo.new(0.1), { TextSize = 26 }):Play()
+        task.delay(0.1, function()
+            TS:Create(inti, TweenInfo.new(0.12), { TextSize = 20 }):Play()
+        end)
+        UIX.dariOrb()
+    end)
+    hit.MouseEnter:Connect(function()
+        TS:Create(orb, halus, { Size = UDim2.fromOffset(BESAR + 8, BESAR + 8) }):Play()
+        TS:Create(tepi, halus, { Transparency = 0 }):Play()
+    end)
+    hit.MouseLeave:Connect(function()
+        if UIX.kecil then
+            TS:Create(orb, halus, { Size = UDim2.fromOffset(BESAR, BESAR) }):Play()
+        end
+        TS:Create(tepi, halus, { Transparency = 0.15 }):Play()
+    end)
+
+    -- animasi: cincin berputar, inti bernapas, denyut mengikuti fitur aktif
+    task.spawn(function()
+        local sudut = 0
+        while alive do
+            if orb.Visible then
+                sudut = (sudut + 4) % 360
+                grad.Rotation = sudut
+                cincin.Rotation = sudut * 0.25
+
+                local n = 0
+                for k, v in pairs(S) do
+                    if v == true and UIX.nama[k] then n = n + 1 end
+                end
+                jml.Text = (n > 0) and (tostring(n) .. " aktif") or ""
+                local warna = (n > 0) and T.acc or T.off
+                cStroke.Color = warna
+                tepi.Color = warna
+                inti.TextColor3 = (n > 0) and T.acc or T.text
+
+                local napas = 0.5 + 0.35 * math.sin(os.clock() * 2)
+                cStroke.Transparency = napas
+            end
+            task.wait(0.05)
+        end
+    end)
 end
 
 -- ---------- sidebar ----------
@@ -4809,7 +4955,13 @@ bind(UIS.InputBegan, function(i, gp)
         if UIX.repaintAll then UIX.repaintAll() end
         say("%d fitur dimatikan", n)
     end
-    if not gp and i.KeyCode == Enum.KeyCode.B then m.Visible = not m.Visible end
+    if not gp and i.KeyCode == Enum.KeyCode.B then
+        if UIX.kecil then
+            UIX.dariOrb()
+        else
+            m.Visible = not m.Visible
+        end
+    end
     if not gp and i.KeyCode == Enum.KeyCode.H then hud.Visible = not hud.Visible end
     if not gp and i.KeyCode == Enum.KeyCode.End then u() end
 end)
