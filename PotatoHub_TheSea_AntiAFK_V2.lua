@@ -544,6 +544,7 @@ local rotasi      = 0       -- penggeser urutan target antar siklus
 -- menahan laju kita di sekitar 6 paket per detik, padahal server meloloskan
 -- sekitar 15. Sekarang penolakan diabaikan dan damage diukur terpisah.
 local tolakRun = 0          -- penolakan beruntun, pemicu ganti senjata
+local tembakAkhir = 0       -- kapan terakhir kali benar-benar menembak
 local dmgAkum  = 0          -- total penurunan HP musuh dalam jendela laporan
 local pktAkum  = 0          -- paket yang lolos dalam jendela yang sama
 local hpLalu   = {}         -- HP musuh pada pengukuran sebelumnya
@@ -1487,6 +1488,7 @@ task.spawn(function()
 
             if os.clock() < nextShot then task.wait(0.02) return end
             nextShot = os.clock() + SHOOT_GAP
+            tembakAkhir = os.clock()
 
             local paket = math.max(1, math.floor(SHOTS_PER))
 
@@ -1600,6 +1602,24 @@ task.spawn(function()
         end)
         if not ok then mode = "err"; say("%s", tostring(err)) end
         task.wait(0.02)
+    end
+end)
+
+-- Senjata yang dipegang saat menganggur. Pengembalian di dalam loop tembak
+-- tidak cukup, karena loop itu sering keluar lebih awal: saat senjata sedang
+-- isi ulang, atau saat masih ada burung dan hiu jauh yang membuat daftar musuh
+-- tidak pernah benar-benar kosong. Jadi patokannya waktu tembakan terakhir:
+-- satu setengah detik tanpa menembak berarti menganggur, dan senjata pamungkas
+-- dikembalikan ke tangan.
+task.spawn(function()
+    while alive do
+        pcall(function()
+            if S.AutoShot and LAST_HIT and (os.clock() - tembakAkhir) > 1.5 then
+                local f = finishGun()
+                if f and f.Parent ~= char() then pakaiTool(f) end
+            end
+        end)
+        task.wait(0.4)
     end
 end)
 
