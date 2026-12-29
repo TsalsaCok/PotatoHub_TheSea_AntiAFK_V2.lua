@@ -18,7 +18,8 @@ local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; ret
 
 local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false,
             ExploitWeapon=false, AutoHeal=false, AutoFish=false, AutoLoot=false,
-            AutoEat=false, HarpoonOnly=true, AutoSack=false, Speed=false }
+            AutoEat=false, HarpoonOnly=true, AutoSack=false, Speed=false,
+            PlayerESP=false, FishESP=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -53,7 +54,8 @@ end
 -- creatures and chests are named properly on the model; only loot spawns hide
 -- behind an id, and their real name is the Item attribute
 local function itemName(inst, kind)
-    if kind == "creature" or kind == "chest" then
+    if kind == "creature" or kind == "chest" or kind == "boss"
+        or kind == "player" or kind == "ikan" then
         return (inst.Name:gsub("_CLIENT$", ""))
     end
     local n = inst:GetAttribute("Item")
@@ -260,6 +262,9 @@ local ESP_COLOR = {
     loot     = Color3.fromRGB(120, 200, 255),
     chest    = Color3.fromRGB(255, 205, 90),
     creature = Color3.fromRGB(255, 105, 105),
+    player   = Color3.fromRGB(170, 160, 255),
+    boss     = Color3.fromRGB(255, 160, 60),
+    ikan     = Color3.fromRGB(110, 240, 190),
 }
 
 local function espClear()
@@ -299,11 +304,30 @@ local function espMark(inst, kind, dist)
         lbl.TextStrokeTransparency = 0.4
         lbl.Parent = gui
 
-        mark = { hl = hl, gui = gui, lbl = lbl }
+        mark = { hl = hl, gui = gui, lbl = lbl, kind = kind }
         espMarks[inst] = mark
+    elseif mark.kind ~= kind then
+        -- makhluk bisa berganti peran, misalnya boss yang baru dikenali
+        mark.kind = kind
+        pcall(function()
+            mark.hl.FillColor = ESP_COLOR[kind]
+            mark.hl.OutlineColor = ESP_COLOR[kind]
+            mark.lbl.TextColor3 = ESP_COLOR[kind]
+        end)
     end
     if mark.lbl then
-        mark.lbl.Text = string.format("%s  %dm", itemName(inst, kind), math.floor(dist))
+        local ekor = ""
+        if kind == "player" or kind == "boss" or kind == "creature" then
+            local h = inst:FindFirstChildOfClass("Humanoid")
+            local hv = inst:FindFirstChild("Health")
+            if h then
+                ekor = string.format("  %d hp", math.floor(h.Health))
+            elseif hv and hv:IsA("NumberValue") then
+                ekor = string.format("  %d hp", math.floor(hv.Value))
+            end
+        end
+        mark.lbl.Text = string.format("%s  %dm%s",
+            itemName(inst, kind), math.floor(dist), ekor)
     end
     mark.seen = true
 end
@@ -355,8 +379,32 @@ task.spawn(function()
                             local p = pivotOf(m)
                             if p then
                                 local d = (p - hp.Position).Magnitude
-                                if d <= RANGE then pool[#pool+1] = { inst=m, kind="creature", d=d } end
+                                -- boss dibedakan warnanya: namanya berawalan King,
+                                -- berakhiran Boss, atau ada di daftar khusus
+                                local jenis = "creature"
+                                if string.sub(m.Name, 1, 4) == "King"
+                                    or string.match(m.Name, "Boss$")
+                                    or m.Name == "Krampus" or m.Name == "Kraken"
+                                    or m.Name == "Juggernaut" or m.Name == "Meglabone" then
+                                    jenis = "boss"
+                                end
+                                if d <= RANGE then pool[#pool+1] = { inst=m, kind=jenis, d=d } end
                             end
+                        end
+                    end
+                end
+            end
+
+            -- Pemain lain. Karakternya Model di tingkat atas Workspace bertag
+            -- Character, jadi cukup lewat objek Player, tidak perlu menyisir.
+            if S.PlayerESP then
+                for _, pl in ipairs(Players:GetPlayers()) do
+                    if pl ~= LP and pl.Character then
+                        local pp = pl.Character:FindFirstChild("HumanoidRootPart")
+                            or partOf(pl.Character)
+                        if pp then
+                            local d = (pp.Position - hp.Position).Magnitude
+                            pool[#pool+1] = { inst = pl.Character, kind = "player", d = d }
                         end
                     end
                 end
@@ -376,6 +424,249 @@ task.spawn(function()
             end
         end)
         task.wait(ESP_TICK)
+    end
+end)
+
+-- ================= PENCARI IKAN LANGKA =================
+-- Terukur di rekaman 29 Desember 12:36: modul
+-- ReplicatedStorage.Modules.Systems.CreatureClient menyimpan tabel ById berisi
+-- SELURUH makhluk di server, satu entri per makhluk, dengan name, netId, model,
+-- rootAttach, dan targetCF. Banyak entri punya posisi walau modelnya belum
+-- diparent ke Workspace sama sekali, misalnya Seagull di 1802, 200, -2478. Jadi
+-- tabel itu tahu posisi makhluk yang belum dirender, dan itu persis yang
+-- dibutuhkan pencari ikan langka. Tidak perlu membeli Rare Fish Finder.
+local IKAN = {
+    board = nil, marks = {}, ping = {}, modul = nil, lbl = nil,
+    mode = "langka",     -- langka | boss | semua
+    range = 8000,
+    pingPasang = false,
+    ringkas = "finder mati",
+}
+
+-- Jenis yang dihitung sebagai ikan, diambil dari
+-- ReplicatedStorage.Modules.Data.FishFacts dan attribute BestiarySeen.
+IKAN.ikan = {
+    Crab = true, Eel = true, Jellyfish = true, Koi = true, Lobster = true,
+    Redfish = true, ["Sea Bass"] = true, Shark = true, Squid = true,
+    Swordfish = true, Tilapia = true, Tuna = true, Snail = true,
+    TreasureCrab = true, IceCrab = true, KillerWhale = true,
+    Salamander = true, Penguin = true,
+}
+
+-- Boss yang namanya tidak berawalan King dan tidak berakhiran Boss.
+IKAN.bossEkstra = {
+    Krampus = true, Kraken = true, Juggernaut = true, Greenbeard = true,
+    Meglabone = true, Mimic = true, GhostPirateCaptain = true,
+}
+
+function IKAN.peran(nama)
+    if string.sub(nama, 1, 4) == "King" or string.match(nama, "Boss$")
+        or IKAN.bossEkstra[nama] then
+        return "boss"
+    end
+    if IKAN.ikan[nama] then return "ikan" end
+    return "lain"
+end
+
+-- Modul dicari lewat jalur namanya dulu, baru lewat getgc kalau jalurnya
+-- berubah. require pada ModuleScript yang sudah dipakai client mengembalikan
+-- tabel yang sama, bukan salinan, jadi isinya ikut hidup.
+function IKAN.cari()
+    if type(IKAN.modul) == "table" and type(rawget(IKAN.modul, "ById")) == "table" then
+        return IKAN.modul
+    end
+    IKAN.modul = nil
+    pcall(function()
+        local rs = game:GetService("ReplicatedStorage")
+        local mo = rs:FindFirstChild("Modules")
+        local sy = mo and mo:FindFirstChild("Systems")
+        local cl = sy and sy:FindFirstChild("CreatureClient")
+        if cl and cl:IsA("ModuleScript") then
+            local t = require(cl)
+            if type(t) == "table" and type(rawget(t, "ById")) == "table" then
+                IKAN.modul = t
+            end
+        end
+    end)
+    if not IKAN.modul and typeof(getgc) == "function" then
+        pcall(function()
+            for _, v in pairs(getgc(true)) do
+                if type(v) == "table" and rawget(v, "ById") and rawget(v, "Blink") then
+                    IKAN.modul = v
+                    return
+                end
+            end
+        end)
+    end
+    return IKAN.modul
+end
+
+-- Penanda berbayar tetap ditangkap kalau pemain memang membelinya: server
+-- membalas dengan aksi PingTargetInWorld berisi pingType RareFish dan koordinat
+-- ikannya. Argumen masih tersandi, jadi dibaca langsung dari teksnya.
+function IKAN.pasangPing()
+    if IKAN.pingPasang then return end
+    local n = network()
+    if not (n and typeof(rawget(n, "RE")) == "Instance") then return end
+    bind(n.RE.OnClientEvent, function(...)
+        local paket = table.pack(...)
+        for i = 1, paket.n do
+            local v = paket[i]
+            if type(v) == "string" and string.find(v, "RareFish", 1, true) then
+                local nama = string.match(v, "RareFishFinder_([^;}]+)")
+                local x, y, z = string.match(v,
+                    "pos=~v(-?[%d%.]+),(-?[%d%.]+),(-?[%d%.]+)")
+                if x then
+                    IKAN.ping[#IKAN.ping+1] = {
+                        nama = nama or "Rare Fish",
+                        pos = Vector3.new(tonumber(x), tonumber(y), tonumber(z)),
+                        t = os.clock(),
+                    }
+                    say("penanda ikan langka: %s", nama or "tidak bernama")
+                end
+            end
+        end
+    end)
+    IKAN.pingPasang = true
+end
+
+function IKAN.bersih()
+    for k, mk in pairs(IKAN.marks) do
+        pcall(function() if mk.part then mk.part:Destroy() end end)
+        pcall(function() if mk.gui then mk.gui:Destroy() end end)
+        IKAN.marks[k] = nil
+    end
+end
+
+function IKAN.tanda(key, nama, pos, d, peran)
+    local mk = IKAN.marks[key]
+    if not mk then
+        local part = Instance.new("Part")
+        part.Name = "IkanTanda"
+        part.Anchored = true
+        part.CanCollide = false
+        part.CanQuery = false
+        part.CanTouch = false
+        part.Size = Vector3.new(1, 1, 1)
+        part.Transparency = 1
+        part.Parent = IKAN.board
+
+        local gui = Instance.new("BillboardGui")
+        gui.Size = UDim2.fromOffset(210, 16)
+        gui.AlwaysOnTop = true
+        gui.Adornee = part
+        gui.Parent = IKAN.board
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.fromScale(1, 1)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextSize = 11
+        lbl.TextStrokeTransparency = 0.4
+        lbl.Parent = gui
+
+        mk = { part = part, gui = gui, lbl = lbl }
+        IKAN.marks[key] = mk
+    end
+    pcall(function() mk.part.Position = pos end)
+    mk.lbl.TextColor3 = (peran == "boss") and ESP_COLOR.boss or ESP_COLOR.ikan
+    mk.lbl.Text = string.format("%s  %dm", nama, math.floor(d))
+    mk.seen = true
+end
+
+-- daftar hasil terakhir, dipakai tombol teleport dan kartu di panel
+IKAN.hasil = {}
+
+task.spawn(function()
+    while alive do
+        pcall(function()
+            if not S.FishESP then
+                if next(IKAN.marks) then IKAN.bersih() end
+                IKAN.ringkas = "finder mati"
+                return
+            end
+            if not IKAN.board or not IKAN.board.Parent then
+                IKAN.board = Instance.new("Folder")
+                IKAN.board.Name = "PotatoIkan"
+                IKAN.board.Parent = (typeof(gethui) == "function") and gethui()
+                    or game:GetService("CoreGui")
+            end
+            IKAN.pasangPing()
+            local hp = hrp(); if not hp then return end
+            for _, mk in pairs(IKAN.marks) do mk.seen = false end
+
+            local out = {}
+            local mod = IKAN.cari()
+            if mod then
+                for id, e in pairs(mod.ById) do
+                    if type(e) == "table" and type(e.name) == "string" then
+                        local peran = IKAN.peran(e.name)
+                        local tampil = (IKAN.mode == "semua")
+                            or (IKAN.mode == "boss" and peran == "boss")
+                            or (IKAN.mode == "langka" and peran ~= "lain")
+                        if tampil then
+                            local pos = nil
+                            local ra = e.rootAttach
+                            if typeof(ra) == "Instance" and ra:IsA("BasePart") and ra.Parent then
+                                pos = ra.Position
+                            elseif typeof(e.targetCF) == "CFrame" then
+                                pos = e.targetCF.Position
+                            elseif typeof(e.model) == "Instance" and e.model.Parent then
+                                pos = pivotOf(e.model)
+                            end
+                            if pos then
+                                local d = (pos - hp.Position).Magnitude
+                                if d <= IKAN.range then
+                                    out[#out+1] = { key = id, nama = e.name, pos = pos,
+                                                    d = d, peran = peran }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+
+            -- penanda berbayar ikut ditampilkan, dan dibuang sesudah 15 menit
+            for i = #IKAN.ping, 1, -1 do
+                local g = IKAN.ping[i]
+                if (os.clock() - g.t) > 900 then
+                    table.remove(IKAN.ping, i)
+                else
+                    out[#out+1] = { key = "ping" .. i, nama = "PING " .. g.nama,
+                                    pos = g.pos, d = (g.pos - hp.Position).Magnitude,
+                                    peran = "boss" }
+                end
+            end
+
+            table.sort(out, function(a, b) return a.d < b.d end)
+            IKAN.hasil = out
+            for i = 1, math.min(#out, 60) do
+                local t = out[i]
+                IKAN.tanda(t.key, t.nama, t.pos, t.d, t.peran)
+            end
+
+            for k, mk in pairs(IKAN.marks) do
+                if not mk.seen then
+                    pcall(function() if mk.part then mk.part:Destroy() end end)
+                    pcall(function() if mk.gui then mk.gui:Destroy() end end)
+                    IKAN.marks[k] = nil
+                end
+            end
+
+            if #out == 0 then
+                IKAN.ringkas = mod and "tidak ada yang cocok dalam jangkauan"
+                    or "tabel CreatureClient tidak ketemu"
+            else
+                local bits = {}
+                for i = 1, math.min(#out, 6) do
+                    bits[#bits+1] = string.format("  %s  %dm",
+                        out[i].nama, math.floor(out[i].d))
+                end
+                IKAN.ringkas = string.format("%d terlihat\n%s", #out,
+                    table.concat(bits, "\n"))
+            end
+        end)
+        task.wait(1)
     end
 end)
 
@@ -2472,7 +2763,7 @@ end
 -- menunjukkan keadaan yang sama.
 judul(pMain, "Akses Cepat")
 do
-    local f = kartu(pMain, 212)
+    local f = kartu(pMain, 274)
     local pad = Instance.new("UIPadding", f)
     pad.PaddingTop = UDim.new(0, 12)
     pad.PaddingLeft = UDim.new(0, 12)
@@ -2491,6 +2782,8 @@ do
         { "AutoLoot", "Auto Collect" },
         { "Fly", "Fly" },
         { "ESP", "Item ESP" },
+        { "PlayerESP", "Player ESP" },
+        { "FishESP", "Fish Finder" },
     }
     for i, d in ipairs(daftar) do
         local key, label = d[1], d[2]
@@ -3065,7 +3358,92 @@ hudBtn.MouseButton1Click:Connect(function()
 end)
 
 judul(pVisual, "ESP")
-saklar(pVisual, "ESP", "Item ESP", "loot biru, peti emas, makhluk merah, lengkap dengan jarak")
+saklar(pVisual, "ESP", "Item ESP", "loot biru, peti emas, makhluk merah, boss oranye, lengkap dengan jarak")
+saklar(pVisual, "PlayerESP", "Player ESP", "pemain lain disorot ungu beserta jarak dan HP-nya")
+
+judul(pVisual, "Pencari Ikan Langka")
+saklar(pVisual, "FishESP", "Fish Finder", "membaca tabel makhluk milik client, tanpa membeli penanda")
+do
+    local c = kartu(pVisual, 58)
+    teks(c, "Mode Finder", 13, T.text, 14, 10, -140, true)
+    local ket = teks(c, "", 11, T.dim, 14, 30, -140)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.fromOffset(120, 26)
+    b.AnchorPoint = Vector2.new(1, 0.5)
+    b.Position = UDim2.new(1, -14, 0.5, 0)
+    b.BackgroundColor3 = T.card2
+    b.BorderSizePixel = 0
+    b.AutoButtonColor = false
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 11
+    b.TextColor3 = T.acc
+    b.Parent = c
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+    local function cat()
+        if IKAN.mode == "boss" then
+            b.Text = "BOSS SAJA"
+            ket.Text = "hanya King dan boss lain, yang paling sepi di layar"
+        elseif IKAN.mode == "semua" then
+            b.Text = "SEMUA"
+            ket.Text = "semua makhluk di tabel, termasuk burung dan kepiting biasa"
+        else
+            b.Text = "LANGKA"
+            ket.Text = "boss dan semua jenis ikan, menyembunyikan makhluk biasa"
+        end
+    end
+    cat()
+    b.MouseButton1Click:Connect(function()
+        IKAN.mode = (IKAN.mode == "langka") and "boss"
+            or (IKAN.mode == "boss") and "semua" or "langka"
+        cat()
+    end)
+    repaints[#repaints+1] = cat
+end
+geser(pVisual, "Jangkauan Finder", "makhluk tetap terbaca client walau ribuan studs jauhnya",
+    500, 20000, 500, function() return IKAN.range end, function(v) IKAN.range = v end, "%d")
+do
+    local c = kartu(pVisual, 112)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -28, 1, -20)
+    l.Position = UDim2.fromOffset(14, 10)
+    l.BackgroundTransparency = 1
+    l.Font = Enum.Font.Gotham
+    l.TextSize = 11
+    l.TextColor3 = T.dim
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.TextYAlignment = Enum.TextYAlignment.Top
+    l.Text = "finder mati"
+    l.Parent = c
+    IKAN.lbl = l
+    repaints[#repaints+1] = function()
+        if IKAN.lbl then IKAN.lbl.Text = IKAN.ringkas end
+    end
+end
+tombol(pVisual, "Teleport ke Ikan Terdekat", "pindah ke atas target terdekat yang sedang ditandai",
+    function(b)
+        local t = IKAN.hasil and IKAN.hasil[1]
+        if not t then
+            b.Text = "    belum ada target"
+        elseif warp(CFrame.new(t.pos + Vector3.new(0, 8, 0))) then
+            say("teleport ke %s", t.nama)
+            b.Text = string.format("    menuju %s", t.nama)
+        else
+            b.Text = "    karakter belum siap"
+        end
+        task.delay(2.5, function()
+            if b and b.Parent then b.Text = "    Teleport ke Ikan Terdekat" end
+        end)
+    end)
+tombol(pVisual, "Hapus Penanda Berbayar", "buang penanda PingTargetInWorld yang tersimpan",
+    function(b)
+        local n = #IKAN.ping
+        IKAN.ping = {}
+        b.Text = string.format("    %d penanda dibuang", n)
+        task.delay(2.5, function()
+            if b and b.Parent then b.Text = "    Hapus Penanda Berbayar" end
+        end)
+    end)
+
 judul(pVisual, "Lighting")
 saklar(pVisual, "NoFog", "No Fog", "kabut hilang, texture tetap utuh, jarak pandang terbuka")
 saklar(pVisual, "NoShadow", "No Shadow", "bayangan mati dan ambient naik, area gelap jadi terlihat")
@@ -3088,6 +3466,7 @@ KON.angka = {
     { "FLY_SPEED", 20, 400, function() return FLY_SPEED end, function(v) FLY_SPEED = v end },
     { "WALK_SPEED", 16, 200, function() return WALK_SPEED end, function(v) WALK_SPEED = v end },
     { "RANGE", 100, 5000, function() return RANGE end, function(v) RANGE = v end },
+    { "IKAN_RANGE", 500, 20000, function() return IKAN.range end, function(v) IKAN.range = v end },
     { "healAt", 0, 100, function() return HID.healAt end, function(v) HID.healAt = v end },
     { "fishGap", 0.2, 10, function() return HID.fishGap end, function(v) HID.fishGap = v end },
     { "fishRange", 5, 200, function() return HID.fishRange end, function(v) HID.fishRange = v end },
@@ -3114,6 +3493,8 @@ KON.pilihan = {
         function() return HID.eatMode end, function(v) HID.eatMode = v end },
     { "antar", { mati = true, pemain = true, bonfire = true, grinder = true, terdekat = true },
         function() return HID.antar end, function(v) HID.antar = v end },
+    { "fishMode", { langka = true, boss = true, semua = true },
+        function() return IKAN.mode end, function(v) IKAN.mode = v end },
 }
 
 function KON.kumpul()
@@ -3619,6 +4000,12 @@ local function u()
     pcall(shadowRestore)
     pcall(espClear)
     pcall(function() if espBoard then espBoard:Destroy() end end)
+    pcall(IKAN.bersih)
+    pcall(function() if IKAN.board then IKAN.board:Destroy() end end)
+    pcall(function()
+        local h = hum()
+        if h then h.WalkSpeed = 16 end
+    end)
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     pcall(function() sg:Destroy() end)
     getgenv().__POTATO_SEA = nil
