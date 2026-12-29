@@ -580,7 +580,10 @@ local function pickGun()
     local b = gunOf(bp)
     if b then
         local h = hum()
-        if h then pcall(function() h:EquipTool(b) end) end
+        if h then
+            equipKita = os.clock()
+            pcall(function() h:EquipTool(b) end)
+        end
         task.wait(0.25)
         return gunOf(char())
     end
@@ -677,16 +680,17 @@ function pantauTangan(c)
     if not c then return end
     bind(c.ChildAdded, function(t)
         if not t:IsA("Tool") then return end
-        if os.clock() - equipKita < 0.5 then return end
+        if os.clock() - equipKita < 0.3 then return end
         tanganManual = not gunKah(t)
     end)
+    -- Dulu di sini ada jeda 0,1 detik lalu diperiksa apakah tangan benar-benar
+    -- kosong. Itu kalah balapan: pengawas menganggur sempat memasang sniper
+    -- lebih dulu, jadi tangan terlihat terisi dan mode manual tidak pernah
+    -- menyala. Sekarang melepas tool langsung dihitung sebagai aksi pemain.
     bind(c.ChildRemoved, function(t)
         if not t:IsA("Tool") then return end
-        if os.clock() - equipKita < 0.5 then return end
-        task.wait(0.1)
-        local c2 = char()
-        if not c2 then return end
-        if not c2:FindFirstChildOfClass("Tool") then tanganManual = true end
+        if os.clock() - equipKita < 0.3 then return end
+        tanganManual = true
     end)
 end
 pantauTangan(char())
