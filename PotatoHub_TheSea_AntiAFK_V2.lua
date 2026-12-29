@@ -280,7 +280,9 @@ local function espMark(inst, kind, dist)
     if not mark then
         local hl = Instance.new("Highlight")
         hl.FillColor = ESP_COLOR[kind]
-        hl.FillTransparency = 0.65
+        -- aura pemain dan boss dibuat lebih pekat daripada loot, supaya badannya
+        -- benar-benar menyala dan kebaca dari ekor mata
+        hl.FillTransparency = (kind == "player" or kind == "boss") and 0.35 or 0.65
         hl.OutlineColor = ESP_COLOR[kind]
         hl.OutlineTransparency = 0
         hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
@@ -454,7 +456,7 @@ end)
 -- tabel itu tahu posisi makhluk yang belum dirender, dan itu persis yang
 -- dibutuhkan pencari ikan langka. Tidak perlu membeli Rare Fish Finder.
 local IKAN = {
-    board = nil, marks = {}, ping = {}, modul = nil, lbl = nil,
+    board = nil, marks = {}, ping = {}, rare = {}, modul = nil, lbl = nil,
     mode = "langka",     -- langka | boss | semua
     range = 8000,
     pingPasang = false,
@@ -568,12 +570,29 @@ end
 -- Penanda berbayar tetap ditangkap kalau pemain memang membelinya: server
 -- membalas dengan aksi PingTargetInWorld berisi pingType RareFish dan koordinat
 -- ikannya. Argumen masih tersandi, jadi dibaca langsung dari teksnya.
+-- Terukur 29 Desember 13:20: server mengirim aksi SetRareFishBossHealthbar
+-- berisi id makhluk, nama tampilannya, dan HP maksimum, misalnya
+-- ("ePkrDeFUQLCn0u8lLl+54g", "King Crab", 1500). Paket itu datang TANPA
+-- pembelian apa pun, begitu ikan langkanya masuk jangkauan replikasi. Jadi
+-- inilah penanda gratis yang dicari: id-nya tinggal dicocokkan dengan tabel
+-- CreatureClient untuk dapat posisinya, dan namanya dipakai apa adanya. Ini
+-- juga menutup lubang lama, yaitu ikan langka yang di tabel bernama generik
+-- seperti Crab sehingga lolos dari daftar nama.
 function IKAN.pasangPing()
     if IKAN.pingPasang then return end
     local n = network()
     if not (n and typeof(rawget(n, "RE")) == "Instance") then return end
     bind(n.RE.OnClientEvent, function(...)
         local paket = table.pack(...)
+        local aksi = (type(paket[1]) == "string") and paket[1] or ""
+        if aksi == "SetRareFishBossHealthbar" then
+            local id = type(paket[2]) == "string" and (paket[2]:gsub("^~s", "")) or nil
+            local nm = type(paket[3]) == "string" and (paket[3]:gsub("^~s", "")) or nil
+            if id and id ~= "" then
+                IKAN.rare[id] = { nama = (nm and nm ~= "") and nm or "Rare Fish",
+                                  t = os.clock() }
+            end
+        end
         for i = 1, paket.n do
             local v = paket[i]
             if type(v) == "string" and string.find(v, "RareFish", 1, true) then
@@ -598,11 +617,16 @@ function IKAN.bersih()
     for k, mk in pairs(IKAN.marks) do
         pcall(function() if mk.part then mk.part:Destroy() end end)
         pcall(function() if mk.gui then mk.gui:Destroy() end end)
+        pcall(function() if mk.hl then mk.hl:Destroy() end end)
         IKAN.marks[k] = nil
     end
 end
 
-function IKAN.tanda(key, nama, pos, d, peran)
+-- Penanda ikan punya dua lapis: label melayang yang selalu ada walau modelnya
+-- belum dirender, dan aura Highlight di badannya kalau modelnya memang sudah
+-- berdiri di dunia. Jadi dari jauh kelihatan arahnya, dari dekat kelihatan
+-- bentuknya.
+function IKAN.tanda(key, nama, pos, d, peran, inst)
     local mk = IKAN.marks[key]
     if not mk then
         local part = Instance.new("Part")
@@ -633,8 +657,26 @@ function IKAN.tanda(key, nama, pos, d, peran)
         IKAN.marks[key] = mk
     end
     pcall(function() mk.part.Position = pos end)
-    mk.lbl.TextColor3 = (peran == "boss") and ESP_COLOR.boss or ESP_COLOR.ikan
+    local warna = (peran == "boss") and ESP_COLOR.boss or ESP_COLOR.ikan
+    mk.lbl.TextColor3 = warna
     mk.lbl.Text = string.format("%s  %dm", nama, math.floor(d))
+
+    if typeof(inst) == "Instance" and inst.Parent then
+        if not mk.hl or not mk.hl.Parent then
+            local hl = Instance.new("Highlight")
+            hl.FillTransparency = 0.5
+            hl.OutlineTransparency = 0
+            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            hl.Parent = IKAN.board
+            mk.hl = hl
+        end
+        mk.hl.FillColor = warna
+        mk.hl.OutlineColor = warna
+        if mk.hl.Adornee ~= inst then mk.hl.Adornee = inst end
+    elseif mk.hl then
+        pcall(function() mk.hl:Destroy() end)
+        mk.hl = nil
+    end
     mk.seen = true
 end
 
@@ -669,6 +711,14 @@ task.spawn(function()
                             mdl = e.rootAttach.Parent
                         end
                         local peran = IKAN.peran(e.name, mdl)
+                        -- id yang pernah diumumkan server sebagai ikan langka
+                        -- selalu dianggap boss, apa pun nama di tabelnya
+                        local tandaRare = IKAN.rare[id]
+                        if tandaRare and (os.clock() - tandaRare.t) < 120 then
+                            peran = "boss"
+                        else
+                            tandaRare = nil
+                        end
                         local tampil = (IKAN.mode == "semua")
                             or (IKAN.mode == "boss" and peran == "boss")
                             or (IKAN.mode == "langka" and peran ~= "lain")
@@ -686,8 +736,10 @@ task.spawn(function()
                                 local d = (pos - hp.Position).Magnitude
                                 if d <= IKAN.range then
                                     out[#out+1] = { key = id,
-                                                    nama = IKAN.alias[e.name] or e.name,
-                                                    pos = pos, d = d, peran = peran }
+                                                    nama = (tandaRare and tandaRare.nama)
+                                                        or IKAN.alias[e.name] or e.name,
+                                                    pos = pos, d = d, peran = peran,
+                                                    inst = (mdl and mdl.Parent) and mdl or nil }
                                 end
                             end
                         end
@@ -715,7 +767,7 @@ task.spawn(function()
                                 if d2 <= IKAN.range then
                                     out[#out+1] = { key = m,
                                         nama = IKAN.alias[m.Name] or m.Name,
-                                        pos = p2, d = d2, peran = peran2 }
+                                        pos = p2, d = d2, peran = peran2, inst = m }
                                 end
                             end
                         end
@@ -739,13 +791,14 @@ task.spawn(function()
             IKAN.hasil = out
             for i = 1, math.min(#out, 60) do
                 local t = out[i]
-                IKAN.tanda(t.key, t.nama, t.pos, t.d, t.peran)
+                IKAN.tanda(t.key, t.nama, t.pos, t.d, t.peran, t.inst)
             end
 
             for k, mk in pairs(IKAN.marks) do
                 if not mk.seen then
                     pcall(function() if mk.part then mk.part:Destroy() end end)
                     pcall(function() if mk.gui then mk.gui:Destroy() end end)
+                    pcall(function() if mk.hl then mk.hl:Destroy() end end)
                     IKAN.marks[k] = nil
                 end
             end
