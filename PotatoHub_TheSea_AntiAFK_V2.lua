@@ -525,6 +525,11 @@ local AUTO_EQUIP  = false   -- kalau true, senjata di Backpack dipegang otomatis
 local MAX_TARGETS = 1       -- berapa musuh ditembak dalam satu siklus
 local SHOTS_PER   = 1       -- berapa paket dikirim ke tiap musuh per siklus
 local SHOT_MODE   = "serbu" -- serbu | pintar | sapu
+-- Preset rotasi dua senjata. Dua slot bebas diisi senjata apa saja lewat kartu
+-- hasil pindai; senjata pamungkas tetap bekerja di luar preset, khusus untuk
+-- menutup musuh sekarat. Disimpan sebagai nama, bukan acuan objek, supaya tetap
+-- terbaca sesudah respawn atau sesudah senjata keluar masuk Backpack.
+local PRESET = { on = false, slot = {}, jatuh = false }
 local ROTASI_GUN  = true    -- jatah dihitung per senjata, jadi senjata diganti
                             -- begitu penolakan beruntun mencapai ambang
 local LAST_HIT    = true    -- musuh sekarat hanya boleh ditutup senjata pamungkas
@@ -1604,6 +1609,27 @@ task.spawn(function()
                     -- senjata lain, supaya kill-nya tetap jatuh ke sniper.
                     if ROTASI_GUN then
                         local guns = daftarGun()
+                        -- Preset: putaran dipersempit jadi pamungkas plus satu
+                        -- pendamping. Kalau pendampingnya tidak ada di tangan
+                        -- maupun Backpack, rotasi penuh dipakai lagi daripada
+                        -- berhenti menembak, dan itu ditulis di baris mode.
+                        PRESET.jatuh = false
+                        if PRESET.on then
+                            local pakai = {}
+                            for _, nama in ipairs(PRESET.slot) do
+                                for _, g in ipairs(guns) do
+                                    if g.Name == nama then
+                                        pakai[#pakai+1] = g
+                                        break
+                                    end
+                                end
+                            end
+                            if #pakai > 0 then
+                                guns = pakai
+                            else
+                                PRESET.jatuh = true
+                            end
+                        end
                         if #guns > 0 then
                             gunIdx = (gunIdx % #guns) + 1
                             local pilih = guns[gunIdx]
@@ -1635,7 +1661,13 @@ task.spawn(function()
                         task.spawn(kirim, tool, sasaran[idx].inst)
                     end
                     rotasi = (rotasi + ns) % math.max(#sasaran, 1)
-                    mode = "rotasi " .. tostring(tool.Name)
+                    if PRESET.on and not PRESET.jatuh then
+                        mode = "preset " .. tostring(tool.Name)
+                    elseif PRESET.jatuh then
+                        mode = "rotasi penuh, senjata preset tidak ada"
+                    else
+                        mode = "rotasi " .. tostring(tool.Name)
+                    end
                 end
             else
                 -- Mode pintar dan sapu: satu paket banyak titik, damage dibagi
@@ -2613,6 +2645,116 @@ rotBtn.MouseButton1Click:Connect(function()
     ROTASI_GUN = not ROTASI_GUN
     catRot()
 end)
+
+judul(pCombat, "Rotasi Preset")
+
+local presetCard = kartu(pCombat, 58)
+teks(presetCard, "Pakai Preset 2 Senjata", 13, T.text, 14, 10, -140, true)
+teks(presetCard, "rotasi hanya berputar di dua senjata pilihan, sniper tetap penutup", 11, T.dim, 14, 30, -140)
+do
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.fromOffset(120, 26)
+    b.AnchorPoint = Vector2.new(1, 0.5)
+    b.Position = UDim2.new(1, -14, 0.5, 0)
+    b.BackgroundColor3 = T.card2
+    b.BorderSizePixel = 0
+    b.AutoButtonColor = false
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 11
+    b.Parent = presetCard
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+    local function cat()
+        b.Text = PRESET.on and "ON" or "OFF"
+        b.TextColor3 = PRESET.on and T.ok or T.dim
+    end
+    cat()
+    b.MouseButton1Click:Connect(function()
+        PRESET.on = not PRESET.on
+        cat()
+    end)
+    repaints[#repaints+1] = cat
+end
+
+-- Daftar senjata hasil pindai. Tiap baris satu senjata, lengkap dengan angka
+-- Damage-nya, jadi memilih bisa dilakukan sambil melihat damage bukan menebak
+-- dari nama. Klik untuk mengisi slot, klik lagi untuk melepas. Dua slot saja;
+-- memilih yang ketiga akan menggeser pilihan paling lama.
+local gunFrame = Instance.new("Frame")
+gunFrame.Size = UDim2.new(1, 0, 0, 28)
+gunFrame.BackgroundColor3 = T.card
+gunFrame.BorderSizePixel = 0
+gunFrame.LayoutOrder = nextOrd()
+gunFrame.Parent = pCombat
+Instance.new("UICorner", gunFrame).CornerRadius = UDim.new(0, 10)
+do
+    local ly = Instance.new("UIListLayout", gunFrame)
+    ly.Padding = UDim.new(0, 2)
+    local pd = Instance.new("UIPadding", gunFrame)
+    pd.PaddingTop = UDim.new(0, 6)
+    pd.PaddingBottom = UDim.new(0, 6)
+    pd.PaddingLeft = UDim.new(0, 10)
+    pd.PaddingRight = UDim.new(0, 10)
+end
+
+local pindaiGun
+function pindaiGun()
+    for _, c in ipairs(gunFrame:GetChildren()) do
+        if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
+    end
+
+    local guns = daftarGun()
+    local pam = finishGun()
+    if #guns == 0 then
+        local l = teks(gunFrame, "tidak ada senjata terbaca, pastikan ada di tangan atau Backpack",
+            11, T.dim, 0, 0, -20)
+        l.Size = UDim2.new(1, -20, 0, 18)
+        gunFrame.Size = UDim2.new(1, 0, 0, 34)
+        return
+    end
+
+    for _, g in ipairs(guns) do
+        local nama = g.Name
+        local dmg = math.floor(tonumber(g:GetAttribute("Damage")) or 0)
+        local pamungkas = (g == pam)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(1, 0, 0, 20)
+        b.BackgroundTransparency = 1
+        b.AutoButtonColor = false
+        b.Font = Enum.Font.Gotham
+        b.TextSize = 11
+        b.TextXAlignment = Enum.TextXAlignment.Left
+        b.Parent = gunFrame
+        local function cat()
+            local slot = 0
+            for i, n in ipairs(PRESET.slot) do
+                if n == nama then slot = i break end
+            end
+            b.TextColor3 = (slot > 0) and T.acc or T.dim
+            b.Text = string.format("%s %s   dmg %d%s",
+                (slot > 0) and ("[" .. slot .. "]") or "[  ]",
+                nama, dmg,
+                pamungkas and ", penutup" or "")
+        end
+        cat()
+        b.MouseButton1Click:Connect(function()
+            local ada = 0
+            for i, n in ipairs(PRESET.slot) do
+                if n == nama then ada = i break end
+            end
+            if ada > 0 then
+                table.remove(PRESET.slot, ada)
+            else
+                PRESET.slot[#PRESET.slot+1] = nama
+                while #PRESET.slot > 2 do table.remove(PRESET.slot, 1) end
+            end
+            pindaiGun()
+        end)
+    end
+    gunFrame.Size = UDim2.new(1, 0, 0, #guns * 22 + 12)
+end
+
+tombol(pCombat, "Pindai Senjata", "baca ulang senjata di tangan dan Backpack sekarang", pindaiGun)
+pindaiGun()
 
 geser(pCombat, "Serahkan di HP", "persen darah, 0 berarti sniper hanya masuk kalau sekali tembak mati",
     0, 90, 5, function() return SNIPE_HP end, function(v) SNIPE_HP = v end, "%d%%")
