@@ -878,105 +878,204 @@ task.spawn(function()
 end)
 
 -- ================= NO FOG =================
--- Hanya properti Lighting yang disentuh: fog jarak, Atmosphere, dan
--- DepthOfField. Material/texture objek tidak diubah sama sekali, jadi benda
--- jauh tetap tampil utuh dengan tekstur aslinya, cuma kabutnya yang hilang.
+-- Tidak cuma kabut Lighting. Di area badai salju, yang menutup pandangan
+-- justru benda yang menempel di Camera: folder partikel salju dan
+-- ColorCorrectionEffect cuaca. Keduanya baru dibuat saat masuk region, dan
+-- Atmosphere-nya di-tween terus oleh game, jadi daftar sasaran disisir ulang
+-- berkala dan nilainya dipasang ulang tiap frame.
 local Lighting = game:GetService("Lighting")
+local fogRestore
 
-local FOG_FAR   = 1e6     -- FogEnd sejauh ini artinya praktis tanpa kabut
-local fogSaved  = nil     -- nilai asli Lighting
-local atmoSaved = {}      -- nilai asli tiap Atmosphere
-local dofSaved  = {}      -- nilai asli tiap DepthOfFieldEffect
-local streamTold = false
+do
+    local FOG_FAR = 1e6
+    local SISIR = 2        -- detik antar sisir ulang sasaran
+    local fogSaved = nil
+    local objSaved = {}    -- [instance] = { nama medan = nilai asli }
+    local guiSaved = {}    -- [instance] = Visible asli
+    local dibersih = {}    -- ParticleEmitter yang sudah di-Clear
+    local streamTold = false
+    local nextSisir = 0
 
-local function fogCollect()
-    if not fogSaved then
-        fogSaved = { FogEnd = Lighting.FogEnd, FogStart = Lighting.FogStart }
+    -- nama yang menandai efek cuaca, dipakai untuk partikel dunia dan lapisan layar
+    local KATA = { "snow", "weather", "storm", "blizzard", "mist", "fog",
+                   "rain", "ash", "wraith", "static", "vignette", "whiteout" }
+
+    local function cuacaish(o)
+        local ok, nama = pcall(function() return o:GetFullName() end)
+        if not ok then return false end
+        nama = string.lower(nama)
+        for _, k in ipairs(KATA) do
+            if string.find(nama, k, 1, true) then return true end
+        end
+        return false
     end
-    for _, v in ipairs(Lighting:GetDescendants()) do
-        if v:IsA("Atmosphere") then
-            if atmoSaved[v] == nil then
-                atmoSaved[v] = { Density = v.Density, Haze = v.Haze, Glare = v.Glare }
+
+    local function ingat(o, medan)
+        if objSaved[o] then return false end
+        local s = {}
+        for _, k in ipairs(medan) do
+            local ok, v = pcall(function() return o[k] end)
+            if ok then s[k] = v end
+        end
+        objSaved[o] = s
+        return true
+    end
+
+    local MATI = { Atmosphere = { Density = 0, Haze = 0, Glare = 0 },
+                   Clouds = { Cover = 0, Density = 0, Enabled = false },
+                   Efek = { Enabled = false } }
+
+    local function medanOf(o)
+        if o:IsA("Atmosphere") then return { "Density", "Haze", "Glare" }, MATI.Atmosphere end
+        if o:IsA("Clouds") then return { "Cover", "Density", "Enabled" }, MATI.Clouds end
+        if o:IsA("ColorCorrectionEffect") or o:IsA("BlurEffect") or o:IsA("SunRaysEffect")
+            or o:IsA("DepthOfFieldEffect") or o:IsA("BloomEffect") then
+            return { "Enabled" }, MATI.Efek
+        end
+        if o:IsA("ParticleEmitter") or o:IsA("Smoke") then return { "Enabled" }, MATI.Efek end
+        return nil, nil
+    end
+
+    local function tambah(o)
+        local medan = medanOf(o)
+        if medan then ingat(o, medan) end
+    end
+
+    -- sisir semua tempat yang terbukti jadi sumber: Lighting, Terrain, Camera,
+    -- lalu partikel cuaca di sekitar pemain dan lapisan layar putih
+    local function fogCollect()
+        if not fogSaved then
+            fogSaved = { FogEnd = Lighting.FogEnd, FogStart = Lighting.FogStart }
+        end
+        for _, v in ipairs(Lighting:GetDescendants()) do tambah(v) end
+
+        local tr = Workspace:FindFirstChildOfClass("Terrain")
+        if tr then
+            for _, v in ipairs(tr:GetChildren()) do
+                if v:IsA("Clouds") then tambah(v) end
             end
-        elseif v:IsA("DepthOfFieldEffect") then
-            if dofSaved[v] == nil then dofSaved[v] = v.Enabled end
+        end
+
+        local cam = Workspace.CurrentCamera
+        if cam then
+            for _, v in ipairs(cam:GetDescendants()) do tambah(v) end
+        end
+
+        local hp = hrp()
+        if hp then
+            local p0 = hp.Position
+            for _, v in ipairs(Workspace:GetDescendants()) do
+                if (v:IsA("ParticleEmitter") or v:IsA("Smoke")) and not objSaved[v] then
+                    local par = v.Parent
+                    local pos = (par and par:IsA("BasePart")) and par.Position or nil
+                    if pos and (pos - p0).Magnitude <= 500 and cuacaish(v) then
+                        tambah(v)
+                    end
+                end
+            end
+        end
+
+        local pg = LP:FindFirstChildOfClass("PlayerGui")
+        if pg then
+            for _, v in ipairs(pg:GetDescendants()) do
+                if (v:IsA("ImageLabel") or v:IsA("Frame")) and guiSaved[v] == nil then
+                    local ok, sz = pcall(function() return v.Size end)
+                    if ok and sz.X.Scale >= 0.9 and sz.Y.Scale >= 0.9 and cuacaish(v) then
+                        local vis = true
+                        pcall(function() vis = v.Visible end)
+                        guiSaved[v] = vis
+                    end
+                end
+            end
         end
     end
-end
 
--- Kalau game pakai streaming, kabut bukan satu-satunya yang menyembunyikan
--- objek jauh. Ini cuma dilaporkan, tidak diubah.
-local function streamCheck()
-    if streamTold then return end
-    streamTold = true
-    local ok, on = pcall(function() return Workspace.StreamingEnabled end)
-    if ok and on then
-        local okr, r = pcall(function() return Workspace.StreamingTargetRadius end)
-        say("no fog aktif. game pakai streaming (radius %s), objek sangat jauh bisa tetap belum dimuat",
-            okr and tostring(r) or "?")
-    else
-        say("no fog aktif")
-    end
-end
-
-local function fogApply()
-    fogCollect()
-    if Lighting.FogStart ~= 0 then Lighting.FogStart = 0 end
-    if Lighting.FogEnd < FOG_FAR then Lighting.FogEnd = FOG_FAR end
-    for v in pairs(atmoSaved) do
-        if v.Parent then
-            if v.Density ~= 0 then v.Density = 0 end
-            if v.Haze ~= 0 then v.Haze = 0 end
-            if v.Glare ~= 0 then v.Glare = 0 end
+    -- Streaming adalah batas yang tidak bisa ditembus dari sisi klien, jadi cuma
+    -- dilaporkan supaya jelas kalau pandangan jauh tetap kosong karena ini.
+    local function streamCheck()
+        if streamTold then return end
+        streamTold = true
+        local ok, on = pcall(function() return Workspace.StreamingEnabled end)
+        if ok and on then
+            local okr, r = pcall(function() return Workspace.StreamingTargetRadius end)
+            say("no fog aktif. game pakai streaming (radius %s), benda sangat jauh tetap belum dimuat",
+                okr and tostring(r) or "?")
+        else
+            say("no fog aktif")
         end
     end
-    for v in pairs(dofSaved) do
-        if v.Parent and v.Enabled then v.Enabled = false end
-    end
-end
 
-local function fogRestore()
-    if fogSaved then
-        pcall(function()
-            Lighting.FogEnd = fogSaved.FogEnd
-            Lighting.FogStart = fogSaved.FogStart
-        end)
-        fogSaved = nil
-    end
-    for v, old in pairs(atmoSaved) do
-        pcall(function()
-            if v.Parent then
-                v.Density = old.Density
-                v.Haze = old.Haze
-                v.Glare = old.Glare
+    local function fogApply()
+        if Lighting.FogStart ~= 0 then Lighting.FogStart = 0 end
+        if Lighting.FogEnd < FOG_FAR then Lighting.FogEnd = FOG_FAR end
+        for o in pairs(objSaved) do
+            if o.Parent then
+                local _, mati = medanOf(o)
+                if mati then
+                    for k, v in pairs(mati) do
+                        local ok, now = pcall(function() return o[k] end)
+                        if ok and now ~= v then pcall(function() o[k] = v end) end
+                    end
+                end
+                -- Enabled=false hanya menghentikan partikel baru, yang sudah
+                -- melayang tetap menutup layar sampai umurnya habis
+                if not dibersih[o] and (o:IsA("ParticleEmitter") or o:IsA("Smoke")) then
+                    dibersih[o] = true
+                    pcall(function() o:Clear() end)
+                end
             end
-        end)
-        atmoSaved[v] = nil
+        end
+        for o in pairs(guiSaved) do
+            if o.Parent then
+                local ok, vis = pcall(function() return o.Visible end)
+                if ok and vis then pcall(function() o.Visible = false end) end
+            end
+        end
     end
-    for v, old in pairs(dofSaved) do
-        pcall(function() if v.Parent then v.Enabled = old end end)
-        dofSaved[v] = nil
-    end
-    streamTold = false
-end
 
--- loop ringan: game suka menimpa nilai Lighting lagi, jadi dipasang ulang
-task.spawn(function()
+    fogRestore = function()
+        if fogSaved then
+            pcall(function()
+                Lighting.FogEnd = fogSaved.FogEnd
+                Lighting.FogStart = fogSaved.FogStart
+            end)
+            fogSaved = nil
+        end
+        for o, s in pairs(objSaved) do
+            pcall(function()
+                if o.Parent then
+                    for k, v in pairs(s) do o[k] = v end
+                end
+            end)
+            objSaved[o] = nil
+            dibersih[o] = nil
+        end
+        for o, vis in pairs(guiSaved) do
+            pcall(function() if o.Parent then o.Visible = vis end end)
+            guiSaved[o] = nil
+        end
+        streamTold = false
+        nextSisir = 0
+    end
+
     local wasOn = false
-    while alive do
-        pcall(function()
-            if S.NoFog then
-                if not wasOn then streamCheck() end
-                wasOn = true
-                fogApply()
-            elseif wasOn then
-                wasOn = false
-                fogRestore()
+    bind(RunS.Heartbeat, function()
+        if not alive then return end
+        if S.NoFog then
+            if not wasOn then streamCheck() end
+            wasOn = true
+            local t = os.clock()
+            if t >= nextSisir then
+                nextSisir = t + SISIR
+                pcall(fogCollect)
             end
-        end)
-        task.wait(0.5)
-    end
-end)
+            pcall(fogApply)
+        elseif wasOn then
+            wasOn = false
+            pcall(fogRestore)
+        end
+    end)
+end
 
 -- ================= NO SHADOW =================
 -- Mematikan bayangan dan mengangkat cahaya ambient supaya sudut-sudut gelap
