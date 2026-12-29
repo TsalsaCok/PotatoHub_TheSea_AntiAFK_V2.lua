@@ -159,13 +159,32 @@ local function chestTargets()
     return out
 end
 
+-- Dikoreksi 29 Desember 20:15, lihat catatan 31d. Yang benar-benar membuka
+-- peti adalah picuan ProximityPrompt-nya, bukan paket OpenChest, yang ternyata
+-- cuma pemeriksaan di sisi client. OpenChest dipertahankan sebagai cadangan
+-- untuk peti yang memang tidak punya prompt.
 local function openOne(t)
     warp(CFrame.new(t.pos + Vector3.new(0, 5, 0)))
     task.wait(SETTLE)
-    local ok, res = invoke("OpenChest", t.inst)
-    task.wait(ACT_WAIT)
-    chestDone[t.inst] = true          -- false means already looted; never retry
-    if ok and res then
+
+    local okp, pr = pcall(function()
+        return t.inst:FindFirstChildWhichIsA("ProximityPrompt", true)
+    end)
+    pr = okp and pr or nil
+
+    local berhasil = false
+    if pr and type(fireproximityprompt) == "function" then
+        pcall(fireproximityprompt, pr)
+        task.wait(math.max(ACT_WAIT, 0.45))
+        berhasil = (pr.Parent == nil) or (t.inst.Parent == nil)
+    else
+        local ok, res = invoke("OpenChest", t.inst)
+        task.wait(ACT_WAIT)
+        berhasil = (ok and res) == true
+    end
+
+    chestDone[t.inst] = true
+    if berhasil then
         stats.chests = stats.chests + 1
         say("opened %s", t.inst.Name)
         return true
@@ -2698,11 +2717,30 @@ end
 -- Petinya dipakai bersama dengan Auto Chests lewat chestDone, jadi peti yang
 -- sudah dibuka di sini tidak akan didatangi lagi oleh yang satunya.
 do
+    -- Dikoreksi 29 Desember 20:15. Versi pertama mengirim
+    -- RF:InvokeServer("OpenChest", peti) dan itu tidak membuka apa-apa.
+    -- Yang terbukti membuka peti justru jalur yang satunya: kategori
+    -- "Tombol E di sekitar" milik Auto Collect, yang memicu ProximityPrompt
+    -- peti lewat fireproximityprompt. Artinya yang membuka peti adalah
+    -- picuan prompt di sisi server, sedangkan OpenChest cuma pemeriksaan di
+    -- sisi client, dan itu cocok dengan uji di dump: OpenChest dibalas false
+    -- walaupun yang mengirimnya kode game sendiri.
+    --
+    -- Jadi urutannya dibalik: prompt dulu, OpenChest hanya cadangan kalau
+    -- peti itu memang tidak punya prompt.
+    local chestCoba = {}
+
+    local function promptPeti(c)
+        local ok, d = pcall(function()
+            return c:FindFirstChildWhichIsA("ProximityPrompt", true)
+        end)
+        return ok and d or nil
+    end
+
     task.spawn(function()
         while alive do
             pcall(function()
                 if not S.ChestNear then task.wait(0.5) return end
-                if not network() then task.wait(1) return end
                 local hp = hrp()
                 if not hp then task.wait(0.5) return end
 
@@ -2713,18 +2751,42 @@ do
                     if not (alive and S.ChestNear) then break end
                     if c:IsA("Model") and not chestDone[c] then
                         local pos = pivotOf(c)
-                        if pos and (pos - hp.Position).Magnitude <= HID.chestNear then
-                            local ok, res = invoke("OpenChest", c)
-                            -- Dalam jangkauan sedekat ini, balasan false tidak
-                            -- mungkin berarti kejauhan, jadi artinya peti itu
-                            -- memang sudah pernah dijarah. Ditandai selesai
-                            -- supaya tidak dikirimi paket berulang-ulang.
-                            chestDone[c] = true
-                            if ok and res then
+                        local jr = pos and (pos - hp.Position).Magnitude or 1e9
+                        local pr = promptPeti(c)
+                        -- Jarak yang dipakai yang paling ketat di antara
+                        -- slider dan MaxActivationDistance prompt itu sendiri,
+                        -- karena memicu dari luar jangkauan prompt sia-sia.
+                        local batas = HID.chestNear
+                        if pr then
+                            batas = math.min(batas, pr.MaxActivationDistance)
+                        end
+                        if jr <= batas then
+                            local sukses = false
+                            if pr and type(fireproximityprompt) == "function" then
+                                pcall(fireproximityprompt, pr)
+                                task.wait(0.45)
+                                sukses = (pr.Parent == nil) or (c.Parent == nil)
+                            else
+                                local ok, res = invoke("OpenChest", c)
+                                task.wait(0.2)
+                                sukses = (ok and res) == true
+                            end
+
+                            if sukses then
+                                chestDone[c] = true
+                                chestCoba[c] = nil
                                 stats.chests = stats.chests + 1
                                 say("peti dibuka: %s", c.Name)
+                            else
+                                -- Tidak langsung ditandai selesai. Peti yang
+                                -- gagal sekali bisa saja cuma belum sempat,
+                                -- dan menandainya selesai berarti Auto Chests
+                                -- ikut melewatinya selamanya.
+                                local n = (chestCoba[c] or 0) + 1
+                                chestCoba[c] = n
+                                if n >= 4 then chestDone[c] = true end
+                                task.wait(0.15)
                             end
-                            task.wait(0.15)
                         end
                     end
                 end
