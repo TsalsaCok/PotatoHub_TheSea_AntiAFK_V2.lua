@@ -2087,10 +2087,14 @@ geser(pHidup, "Heal di Bawah", "persen HP yang memicu penyembuhan",
 judul(pHidup, "Auto Eat")
 saklar(pHidup, "AutoEat", "Auto Eat",
     "makan barang di sekitar tanpa memegang apa pun, satu makanan menambah 6 Food")
-(tombol(pHidup, "Mode Makan", "", function(b)
-    EAT_MODE = (EAT_MODE == "ambang") and "brutal" or "ambang"
-    b.Text = (EAT_MODE == "ambang") and "    Mode Makan: AMBANG" or "    Mode Makan: BRUTAL"
-end)).Text = "    Mode Makan: AMBANG"
+do
+    local b = tombol(pHidup, "Mode Makan", "", function(bb)
+        EAT_MODE = (EAT_MODE == "ambang") and "brutal" or "ambang"
+        bb.Text = (EAT_MODE == "ambang") and "    Mode Makan: AMBANG"
+            or "    Mode Makan: BRUTAL"
+    end)
+    b.Text = "    Mode Makan: AMBANG"
+end
 geser(pHidup, "Makan di Bawah", "khusus mode ambang, berhenti begitu Food mencapai angka ini",
     20, 99, 1, function() return EAT_AT end, function(v) EAT_AT = v end, "%d")
 geser(pHidup, "Jangkauan Makan", "studs, barang di luar ini tidak dicoba",
