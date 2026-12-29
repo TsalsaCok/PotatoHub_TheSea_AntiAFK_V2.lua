@@ -2540,11 +2540,34 @@ do
     -- sah di mata server, beda dengan uji peti yang dibalas false dari 277
     -- studs. Pintu gerbang dikecualikan supaya tidak terbuka sendiri.
     local colPromptT = {}
-    local function bukanGerbang(p)
+
+    -- Prompt yang membuka menu, bukan yang memungut sesuatu. Dipicu otomatis,
+    -- yang terjadi bukan keuntungan melainkan menu yang terbuka berulang kali
+    -- tiap kali pemain lewat. Permintaan 30 Desember 01:09: meja kerajinan,
+    -- toko Mukubu, dan toko aquarium dikecualikan. Dua bahasa sekaligus,
+    -- karena nama yang sampai ke pemain diterjemahkan, seperti Kaki Berlian
+    -- di bagian 30j.
+    local PROMPT_TOLAK = {
+        "craft", "kerajinan", "bench", "workbench", "meja",
+        "shop", "toko", "store", "mukubu", "buy", "beli", "sell", "jual",
+        "aquarium", "akuarium", "upgrade", "tingkatkan",
+    }
+
+    local function promptBoleh(p)
         if p.Name == "GatePrompt" then return false end
-        if tostring(p.ActionText) == "Gate" then return false end
+        local aksi = string.lower(tostring(p.ActionText or ""))
+        local obj  = string.lower(tostring(p.ObjectText or ""))
+        if aksi == "gate" then return false end
         local mdl = p:FindFirstAncestorOfClass("Model")
         if mdl and CS:HasTag(mdl, "Gate") then return false end
+        local induk = string.lower(mdl and mdl.Name or "")
+        for _, kata in ipairs(PROMPT_TOLAK) do
+            if string.find(aksi, kata, 1, true)
+                or string.find(obj, kata, 1, true)
+                or string.find(induk, kata, 1, true) then
+                return false
+            end
+        end
         return true
     end
     pcall(function()
@@ -2552,8 +2575,8 @@ do
         bind(PPS.PromptShown, function(p)
             if not (S.AutoCollect and S.ColPrompt) then return end
             if type(fireproximityprompt) ~= "function" then return end
-            local okGer, bukan = pcall(bukanGerbang, p)
-            if not (okGer and bukan) then return end
+            local okGer, boleh = pcall(promptBoleh, p)
+            if not (okGer and boleh) then return end
             local t = os.clock()
             local n = 0
             for _ in pairs(colPromptT) do n = n + 1 end
@@ -2729,6 +2752,47 @@ do
     -- Jadi urutannya dibalik: prompt dulu, OpenChest hanya cadangan kalau
     -- peti itu memang tidak punya prompt.
     local chestCoba = {}
+    local chestPromptT = {}
+
+    -- Dikoreksi 30 Desember 01:13. Pengguna melaporkan jalur "Tombol E di
+    -- sekitar" tetap membuka peti sedangkan loop di bawah tidak. Bedanya satu:
+    -- jalur itu menunggu PromptShown, yaitu saat game sendiri menyatakan
+    -- promptnya sedang bisa ditekan. Loop di bawah menebak dari jarak saja,
+    -- dan tebakan itu melewatkan syarat lain seperti Enabled dan garis
+    -- pandang. Jadi jalur yang terbukti itu dipakai juga di sini, cuma
+    -- disaring khusus peti, dan berdiri sendiri tanpa perlu Auto Collect.
+    local function promptnyaPeti(p)
+        local mdl = p:FindFirstAncestorOfClass("Model")
+        local folder = Workspace:FindFirstChild("Chests")
+        if mdl and folder and mdl:IsDescendantOf(folder) then return mdl end
+        local aksi = string.lower(tostring(p.ActionText or ""))
+        if string.find(aksi, "chest", 1, true)
+            or string.find(aksi, "crate", 1, true)
+            or string.find(aksi, "peti", 1, true) then
+            return mdl
+        end
+        return nil
+    end
+
+    pcall(function()
+        local PPS = game:GetService("ProximityPromptService")
+        bind(PPS.PromptShown, function(p)
+            if not S.ChestNear then return end
+            if type(fireproximityprompt) ~= "function" then return end
+            local okm, mdl = pcall(promptnyaPeti, p)
+            if not (okm and mdl) then return end
+            if chestDone[mdl] then return end
+            local t = os.clock()
+            if (chestPromptT[p] or 0) > t - 1.5 then return end
+            chestPromptT[p] = t
+            if pcall(fireproximityprompt, p) then
+                chestDone[mdl] = true
+                chestCoba[mdl] = nil
+                stats.chests = stats.chests + 1
+                say("peti dibuka: %s", mdl.Name)
+            end
+        end)
+    end)
 
     local function promptPeti(c)
         local ok, d = pcall(function()
