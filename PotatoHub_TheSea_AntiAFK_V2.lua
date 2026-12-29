@@ -951,28 +951,27 @@ end)
 --             Bandage wajib dipegang. Satu paket menyembuhkan 27 sampai 31 HP.
 --   FishPoof: RF:InvokeServer("ToolReplicator", "Fishing Rod", "FishPoof", CFrame)
 --             Ini yang mengeluarkan ikan. Cast cuma lemparan dan animasinya.
---   Harpoon : RF:InvokeServer("ToolReplicator", "Harpoon", "Fire", asal, tujuan)
---             lalu "Retract", lalu "Grab" dengan model barangnya, yang membalas
---             id barang, lalu "LetGo" dengan model, kecepatan, dan CFrame.
---   Drag    : RF:InvokeServer("AttemptDrag", part)  membalas true kalau barang
---             sudah boleh kita seret, dan sejak itu part-nya milik kita.
---   Eat     : RE:FireServer("Eat", "<id>")  tapi hanya sesudah AttemptDrag.
---   Lepas   : RE:FireServer("GiveUpOwnership", part, kecepatan)
+--   Grab    : RF:InvokeServer("ToolReplicator", "Harpoon", "Grab", model, posisi)
+--             membalas id barang kalau diterima. Harpoon wajib dipegang.
+--   Lepas   : RE:FireServer("GiveUpOwnership", part)
+--   Eat     : RE:FireServer("Eat", "<id>")  tanpa syarat memegang apa pun.
 --
--- Memasukkan barang ke bangunan ternyata tidak punya paket sendiri sama sekali.
+-- Memasukkan barang ke bangunan tidak punya paket sendiri sama sekali.
 -- Di rekaman, sebuah Propellor berakhir di Workspace.SpawnIsland.Grinder.
 -- Grinding.1798506101 sebelum GiveUpOwnership, jadi server membaca posisi
 -- barangnya. Artinya pengalihan dilakukan dengan memindahkan part-nya, bukan
 -- dengan mengirim paket khusus.
 local HID = {
     healAt   = 60,      -- persen HP, di bawah ini Bandage dipakai
-    fishGap  = 0.35,    -- jeda antar paket FishPoof
+    fishGap  = 1.2,     -- jeda antar lemparan, DYHUB sekitar 2,2 detik
     fishRange = 40,     -- batas jarak titik kursor dari pemain
+    fishAcak = 6,       -- geseran acak titik umpan, supaya ikannya tidak seragam
     eatMode  = "ambang",-- ambang | brutal
     eatAt    = 70,      -- Food di bawah ini baru makan, untuk mode ambang
     eatRange = 60,
-    lootRange = 80,
+    lootRange = 2000,   -- DYHUB tidak membatasi jarak sama sekali
     antar    = "mati",  -- mati | bonfire | grinder | terdekat
+    airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
 local hidup = { fishCast = false, lootDone = {}, eatBukan = {} }
 local mouse = LP:GetMouse()
@@ -1036,30 +1035,6 @@ local function barangDekat(jarak, saring)
     return out
 end
 
--- Rantai harpoon sampai barang boleh diseret. Balasan Grab adalah id barang,
--- dan balasan AttemptDrag adalah true kalau part-nya sudah jadi milik kita.
-local function tarikBarang(m, part)
-    local hp = hrp(); if not hp then return nil end
-
-    -- Kalau barangnya sudah cukup dekat, AttemptDrag saja sudah cukup dan
-    -- harpoon tidak perlu dipakai. Balasan Grab sendiri sama dengan nama model.
-    local okD, bolehD = invoke("AttemptDrag", part)
-    if okD and bolehD == true then return m.Name end
-    if not heldNamed("Harpoon") then return nil end
-
-    local asal = hp.Position
-    local ok, id = invoke("ToolReplicator", "Harpoon", "Fire", asal, part.Position)
-    task.wait(0.08)
-    invoke("ToolReplicator", "Harpoon", "Retract")
-    ok, id = invoke("ToolReplicator", "Harpoon", "Grab", m, Vector3.new())
-    if not (ok and type(id) == "string") then return nil end
-    local dekat = CFrame.lookAt(asal + hp.CFrame.LookVector * 4, asal)
-    invoke("ToolReplicator", "Harpoon", "LetGo", m, Vector3.new(), dekat, true)
-    local ok2, boleh = invoke("AttemptDrag", part)
-    if not (ok2 and boleh == true) then return nil end
-    return id
-end
-
 -- Bangunan tujuan pengalihan. Bonfire ada di Workspace.SpawnIsland.Bonfire,
 -- dan penggiling di Workspace.SpawnIsland.Grinder.
 local function bangunan(pilih)
@@ -1093,7 +1068,7 @@ local function antarKe(part, tujuan)
         part.AssemblyLinearVelocity = Vector3.new()
     end)
     task.wait(0.15)
-    fire("GiveUpOwnership", part, Vector3.new())
+    fire("GiveUpOwnership", part)
     return true
 end
 
@@ -1140,10 +1115,22 @@ task.spawn(function()
     end
 end)
 
--- Auto Fishing. Yang membuat ikan keluar adalah FishPoof, bukan Cast. Jadi
--- fitur ini hanya jalan saat Fishing Rod sedang dipegang, lalu FishPoof dikirim
--- berulang ke titik kursor, tanpa melempar. Kalau server menolak FishPoof
--- polos, balasannya false, dan sejak itu Cast dikirim di depan tiap paket.
+-- Tinggi permukaan air. Kalau ada part samudra di Workspace, permukaannya
+-- dipakai, kalau tidak ada dipakai angka terukur dari rekaman.
+local function airLevel()
+    for _, n in ipairs({ "Ocean", "Water", "Sea", "WaterPlane" }) do
+        local v = Workspace:FindFirstChild(n, true)
+        if v and v:IsA("BasePart") then
+            return v.Position.Y + v.Size.Y * 0.5
+        end
+    end
+    return HID.airY
+end
+
+-- Auto Fishing. Cast wajib di depan FishPoof, terbukti karena FishPoof polos
+-- ditolak server. Fitur ini hanya jalan saat Fishing Rod sedang dipegang, dan
+-- titik umpannya mengikuti kursor tapi dipaksa ke permukaan air. Jenis ikan
+-- ikut berubah mengikuti titiknya, jadi titiknya digeser acak tiap lemparan.
 task.spawn(function()
     while alive do
         pcall(function()
@@ -1162,12 +1149,27 @@ task.spawn(function()
                 local arah = hp.CFrame.LookVector
                 titik = hp.Position + Vector3.new(arah.X, 0, arah.Z).Unit * 6
             end
+            -- Semua titik yang terekam ada tepat di permukaan air, Y 153,666,
+            -- sementara kursor biasanya mengenai rakit atau daratan. Jadi
+            -- tingginya dipaksa ke permukaan air.
+            titik = Vector3.new(titik.X, airLevel(), titik.Z)
             local beda = titik - hp.Position
             if beda.Magnitude > HID.fishRange then
                 titik = hp.Position + beda.Unit * HID.fishRange
                 beda = titik - hp.Position
             end
             if beda.Magnitude < 0.1 then beda = hp.CFrame.LookVector end
+
+            -- Titik yang sama persis berulang kali tampaknya memberi jenis ikan
+            -- yang itu-itu saja, jadi titiknya digeser acak sedikit tiap paket.
+            -- Besar gesernya bisa diatur, dan nol berarti tepat di kursor.
+            if HID.fishAcak > 0 then
+                local r = HID.fishAcak
+                titik = titik + Vector3.new(
+                    (math.random() * 2 - 1) * r, 0, (math.random() * 2 - 1) * r)
+                beda = titik - hp.Position
+                if beda.Magnitude < 0.1 then beda = hp.CFrame.LookVector end
+            end
 
             if hidup.fishCast then
                 invoke("ToolReplicator", "Fishing Rod", "Cast")
@@ -1189,11 +1191,14 @@ task.spawn(function()
     end
 end)
 
--- Auto Eat. Terukur di rekaman: Eat baru berhasil sesudah barangnya ditarik
--- harpoon lalu AttemptDrag membalas true. Jadi paket Eat polos tidak cukup.
--- Mana barang yang makanan dipelajari sambil jalan: kalau Food tidak naik,
--- id itu dicatat dan tidak dicoba lagi. Pelajaran hanya diambil saat Food
--- masih di bawah 99, karena saat penuh makanan betulan pun tidak menaikkan apa-apa.
+-- Auto Eat, mengikuti DYHUB: cukup satu paket, tanpa memegang apa pun dan
+-- tanpa harpoon. AttemptDrag yang sempat terlihat di rekaman manual ternyata
+-- dikirim oleh kode game sendiri saat pemain menyeret barang, bukan syarat
+-- makan. Id-nya sama dengan nama model barang di Workspace.DebrisField.
+--
+-- Mana barang yang makanan dipelajari sambil jalan: kalau Food tidak naik, id
+-- itu dicatat dan tidak dicoba lagi. Pelajaran hanya diambil saat Food masih di
+-- bawah 99, karena saat penuh makanan betulan pun tidak menaikkan apa-apa.
 task.spawn(function()
     while alive do
         pcall(function()
@@ -1211,22 +1216,18 @@ task.spawn(function()
             for _, b in ipairs(daftar) do
                 if not (alive and S.AutoEat) then break end
                 local sebelum = tonumber(att("Food")) or 0
-                local id = tarikBarang(b.m, b.part)
-                if id then
-                    fire("Eat", id)
-                    task.wait(0.3)
-                    local sesudah = tonumber(att("Food")) or 0
-                    if sesudah > sebelum + 0.5 then
-                        stats.eats = stats.eats + 1
-                        n = n + 1
-                    elseif sebelum < 99 then
-                        hidup.eatBukan[b.m.Name] = true
-                        fire("GiveUpOwnership", b.part, Vector3.new())
-                    end
+                fire("Eat", b.m.Name)
+                task.wait(0.25)
+                local sesudah = tonumber(att("Food")) or 0
+                if sesudah > sebelum + 0.5 then
+                    stats.eats = stats.eats + 1
+                    n = n + 1
+                elseif sebelum < 99 then
+                    hidup.eatBukan[b.m.Name] = true
                 end
                 if HID.eatMode == "ambang"
                     and (tonumber(att("Food")) or 0) >= HID.eatAt then break end
-                if n >= 6 then break end
+                if n >= 8 then break end
             end
             if n > 0 then mode = "makan " .. n end
             task.wait(HID.eatMode == "brutal" and 0.1 or 0.4)
@@ -1235,10 +1236,22 @@ task.spawn(function()
     end
 end)
 
--- Auto Collect. Harpoon yang mengambil material seperti goo, crate, wood, dan
--- metal, jadi fitur ini bisa dikunci supaya hanya jalan saat harpoon dipegang.
--- Kalau pengalihan dinyalakan, barangnya diantar ke bonfire atau penggiling
--- sesudah jadi milik kita, lalu kepemilikannya dilepas di sana.
+-- Auto Collect, disalin dari rekaman Auto Collect DYHUB 29 Desember 08:19.
+-- Alurnya ternyata jauh lebih pendek dari dugaan saya: cuma dua paket per
+-- barang, tanpa Fire, tanpa Retract, tanpa LetGo, dan tanpa AttemptDrag.
+--
+--   InvokeServer("ToolReplicator", "Harpoon", "Grab", <model barang>, <posisi barang>)
+--       balasannya id barang kalau diterima, dan tidak ada balasan kalau ditolak
+--   FireServer("GiveUpOwnership", <part di dalam model>)      -- tanpa argumen lain
+--
+-- Yang terukur dari 205 paket Grab milik DYHUB:
+--   * Harpoon wajib dipegang. Paket yang dikirim dengan tangan kosong atau saat
+--     memegang Fishing Rod tidak pernah dibalas sama sekali.
+--   * Jaraknya tidak dibatasi. Barang terjauh yang diterima ada sekitar 670
+--     studs dari pemain, jadi tidak ada gunanya menyaring jarak.
+--   * DYHUB mengirim sekitar sepuluh Grab per detik dan tidak peduli ditolak.
+--   * Sesudah diproses, modelnya ditandai attribute di client supaya tidak
+--     diproses dua kali. Di ArchHub penanda itu dicatat di tabel sendiri.
 task.spawn(function()
     while alive do
         pcall(function()
@@ -1268,32 +1281,27 @@ task.spawn(function()
             local n = 0
             for _, b in ipairs(daftar) do
                 if not (alive and S.AutoLoot) then break end
-                if HID.antar == "mati" then
-                    -- jalur lama yang sudah terbukti: cukup kirim id barangnya
-                    fire("Collect", b.m.Name)
+                local ok, id = invoke("ToolReplicator", "Harpoon", "Grab",
+                    b.m, b.part.Position)
+                if ok and type(id) == "string" then
+                    if HID.antar ~= "mati" then
+                        local tujuan = bangunan(HID.antar)
+                        if tujuan then antarKe(b.part, tujuan) end
+                    else
+                        fire("GiveUpOwnership", b.part)
+                    end
                     hidup.lootDone[b.m] = true
                     stats.loot = stats.loot + 1
                     n = n + 1
-                    task.wait(0.05)
-                else
-                    local id = tarikBarang(b.m, b.part)
-                    if id then
-                        local tujuan = bangunan(HID.antar)
-                        if tujuan and antarKe(b.part, tujuan) then
-                            stats.loot = stats.loot + 1
-                            n = n + 1
-                        end
-                        hidup.lootDone[b.m] = true
-                    end
-                    task.wait(0.1)
                 end
-                if n >= 10 then break end
+                task.wait(0.1)
+                if n >= 20 then break end
             end
             if n > 0 then
                 mode = (HID.antar == "mati") and ("ambil " .. n .. " barang")
                     or ("antar " .. n .. " ke " .. HID.antar)
             end
-            task.wait(0.3)
+            task.wait(0.2)
         end)
         task.wait(0.1)
     end
@@ -2191,7 +2199,7 @@ geser(pHidup, "Heal di Bawah", "persen HP yang memicu penyembuhan",
 
 judul(pHidup, "Auto Eat")
 saklar(pHidup, "AutoEat", "Auto Eat",
-    "tarik makanan dengan harpoon lalu makan, satu makanan menambah 6 Food")
+    "makan barang di sekitar tanpa memegang apa pun, satu makanan menambah 6 Food")
 do
     local b = tombol(pHidup, "Mode Makan", "", function(bb)
         HID.eatMode = (HID.eatMode == "ambang") and "brutal" or "ambang"
@@ -2208,14 +2216,16 @@ geser(pHidup, "Jangkauan Makan", "studs, barang di luar ini tidak dicoba",
 judul(pHidup, "Auto Fishing")
 saklar(pHidup, "AutoFish", "Auto Fishing",
     "jalan saat Fishing Rod dipegang, ikan keluar di titik kursor tanpa melempar")
-geser(pHidup, "Jeda Poof", "detik antar paket FishPoof",
-    0.1, 2, 0.05, function() return HID.fishGap end, function(v) HID.fishGap = v end, "%.2f s")
+geser(pHidup, "Jeda Lempar", "detik antar lemparan, DYHUB sekitar 2,2 detik",
+    0.2, 3, 0.1, function() return HID.fishGap end, function(v) HID.fishGap = v end, "%.1f s")
 geser(pHidup, "Jangkauan Kursor", "studs, titik kursor yang lebih jauh ditarik ke batas ini",
     10, 150, 5, function() return HID.fishRange end, function(v) HID.fishRange = v end, "%d")
+geser(pHidup, "Sebaran Umpan", "studs, geseran acak titik umpan tiap paket, 0 berarti tepat di kursor",
+    0, 30, 1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end, "%d")
 
 judul(pHidup, "Auto Collect")
 saklar(pHidup, "AutoLoot", "Auto Collect",
-    "ambil barang di DebrisField sekitar, tanpa mendekatinya")
+    "Grab lalu lepas kepemilikan, persis alur DYHUB, harpoon wajib dipegang")
 saklar(pHidup, "HarpoonOnly", "Hanya saat Harpoon",
     "harpoon yang mengambil material, matikan kalau ada barang yang tidak butuh harpoon")
 saklar(pHidup, "LootMaterial", "Hanya Material",
@@ -2231,8 +2241,8 @@ do
         end)
     b.Text = "    Antar Ke: MATI"
 end
-geser(pHidup, "Jangkauan Ambil", "studs, barang di luar ini dilewati",
-    10, 400, 10, function() return HID.lootRange end, function(v) HID.lootRange = v end, "%d")
+geser(pHidup, "Jangkauan Ambil", "studs, DYHUB sendiri tidak membatasi jarak sama sekali",
+    100, 3000, 100, function() return HID.lootRange end, function(v) HID.lootRange = v end, "%d")
 
 -- Chests
 judul(pChest, "Farming")
