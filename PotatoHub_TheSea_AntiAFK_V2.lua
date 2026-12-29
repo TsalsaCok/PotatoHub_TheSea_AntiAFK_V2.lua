@@ -26,7 +26,10 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             -- jenis barang yang dipungut Auto Collect, lewat dropdown Isi Collect
             ColAmmo=true, ColSenjata=true, ColBahan=true, ColArmor=true,
             ColLain=false, ColPrompt=true,
-            ColArmorUp=true, ArenaESP=false }
+            ColArmorUp=true, ArenaESP=false,
+            -- teka-teki dungeon Corrupt
+            AutoCorrupt=false, CorruptESP=false,
+            CorruptRun=false, CorruptDrum=true }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -2945,6 +2948,838 @@ do
 end
 
 
+-- ================= AUTO CORRUPT =================
+-- Terukur dari PotatoSea_dump_corrupt2.txt, 30 Desember 04:24. Isi dungeonnya
+-- ada di Workspace.IslandContainer.CorruptDungeon, dan ketiga teka-tekinya
+-- sudah terbaca seluruhnya dari client:
+--
+--   Teka-teki warna. ConsolePuzzle1..3, masing-masing punya Buttons.1..4 dan
+--   Screen.SurfaceGui.Menu berisi empat Frame bernama 1 sampai 4 dengan warna
+--   tetap: 1 merah, 2 kuning, 3 hijau, 4 biru. Nomor sel sama dengan nomor
+--   tombol. Peragaan urutan dibaca dari BackgroundTransparency, menganggur
+--   0,90 dan menyala 0,00 selama sekitar 0,65 detik. Keempat sel menyala
+--   bersamaan sebagai penanda babak selesai.
+--
+--   Tidak ada paket sama sekali untuk menekan tombolnya. Sepanjang 600 detik
+--   rekaman, paket yang keluar hanya Collect, AttemptDrag, GiveUpOwnership,
+--   Eat, OpenChest, DropItem, StoreItem, dan dua paket toko. Jadi tombolnya
+--   murni ProximityPrompt yang Triggered-nya ditangkap server sendiri, dan
+--   satu-satunya jalan adalah fireproximityprompt.
+--
+--   Teka-teki peti. ChestPuzzle1.Chests berisi 17 CorruptedChest, dan yang
+--   berisi baterai punya attribute ItemDrop = "Battery". Jadi jawabannya sudah
+--   tertulis di client sebelum petinya dibuka.
+--
+--   Teka-teki berat. WeightPuzzle punya Light Crate (Weight = 1, biru), Mid
+--   Crate (Weight = 10, hijau), dan Heavy Crate (Weight = 50, merah), dengan
+--   Display.SurfaceGui.Required dan .Current bertuliskan "N kg".
+--
+-- Yang dikerjakan di sini hanya teka-teki warna, karena hanya itu yang bisa
+-- dijalankan tanpa menyeret benda. Peti dan berat ditandai dan dihitung, lalu
+-- diserahkan ke pemain, sebab menyeret crate harus lewat AttemptDrag dengan
+-- fisika yang dipegang client dan itu mudah sekali gagal di tengah jalan.
+do
+    local KOR_WARNA = {
+        [1] = Color3.fromRGB(255,  70,  70),
+        [2] = Color3.fromRGB(255, 225,  60),
+        [3] = Color3.fromRGB( 90, 255, 120),
+        [4] = Color3.fromRGB( 90, 150, 255),
+    }
+    local KOR_NAMA = { [1] = "merah", [2] = "kuning", [3] = "hijau", [4] = "biru" }
+
+    -- Satu catatan per konsol. nyala menyimpan keadaan tiap sel pada cicipan
+    -- sebelumnya, supaya yang dikenali adalah tepi naiknya saja, bukan selama
+    -- selnya menyala.
+    local korKonsol = {}
+    local korTanda = {}
+    local korPesan = ""
+
+    local function korAkar()
+        local ic = Workspace:FindFirstChild("IslandContainer")
+        local cd = ic and ic:FindFirstChild("CorruptDungeon")
+        return cd
+    end
+
+    local function korMenu(p)
+        local scr = p:FindFirstChild("Screen")
+        local sg  = scr and scr:FindFirstChildWhichIsA("SurfaceGui")
+        return sg and sg:FindFirstChild("Menu")
+    end
+
+    local function korPrompt(p, n)
+        local btns = p:FindFirstChild("Buttons")
+        local b = btns and btns:FindFirstChild(tostring(n))
+        return b and b:FindFirstChildWhichIsA("ProximityPrompt", true)
+    end
+
+    -- Menekan urutan yang sudah dibaca. Jeda antar tekanan 0,55 detik, lebih
+    -- cepat sedikit dari hub lain yang terekam di 0,76, tapi masih jauh dari
+    -- batas peragaannya.
+    local function korTekan(p, urut)
+        for _, n in ipairs(urut) do
+            if not S.AutoCorrupt then return false end
+            local pr = korPrompt(p, n)
+            if not pr then
+                korPesan = "prompt tombol " .. tostring(n) .. " tidak ada, mendekatlah ke konsolnya"
+                return false
+            end
+            if type(fireproximityprompt) ~= "function" then
+                korPesan = "executor ini tidak punya fireproximityprompt"
+                return false
+            end
+            pcall(fireproximityprompt, pr)
+            task.wait(0.55)
+        end
+        return true
+    end
+
+    local function korJaga(p)
+        local k = korKonsol[p]
+        if not k then
+            k = { nyala = {}, urut = {}, akhir = 0, sibuk = false, abai = 0 }
+            korKonsol[p] = k
+        end
+        local menu = korMenu(p)
+        if not menu then return end
+
+        local kini = os.clock()
+        local baru = {}
+        for n = 1, 4 do
+            local sel = menu:FindFirstChild(tostring(n))
+            if sel and sel:IsA("GuiObject") then
+                local hidup = sel.BackgroundTransparency <= 0.2
+                if hidup and not k.nyala[n] then baru[#baru+1] = n end
+                k.nyala[n] = hidup
+            end
+        end
+
+        if k.sibuk or kini < k.abai then return end
+
+        if #baru >= 2 then
+            -- Dua sel atau lebih menyala bersamaan. Itu penanda babak, bukan
+            -- bagian urutan, jadi bacaan dibuang dan dimulai dari bersih.
+            k.urut = {}
+            k.akhir = 0
+            return
+        end
+
+        if #baru == 1 then
+            k.urut[#k.urut+1] = baru[1]
+            k.akhir = kini
+            korPesan = string.format("membaca urutan, %d warna", #k.urut)
+            return
+        end
+
+        -- Peragaan dianggap selesai kalau sudah 1,6 detik tidak ada sel baru
+        -- yang menyala. Jarak antar peragaan yang terekam 0,8 detik, jadi
+        -- angka ini cukup longgar tanpa ikut menunggu giliran berikutnya.
+        if #k.urut > 0 and (kini - k.akhir) > 1.6 then
+            local urut = k.urut
+            k.urut = {}
+            k.sibuk = true
+            local nama = {}
+            for _, n in ipairs(urut) do nama[#nama+1] = KOR_NAMA[n] or n end
+            korPesan = "menekan " .. table.concat(nama, ", ")
+            task.spawn(function()
+                local ok = korTekan(p, urut)
+                -- Tekanan kita sendiri ikut menyalakan selnya. Kalau bacaan
+                -- itu tidak diabaikan, umpan balik tekanan akan terbaca
+                -- sebagai peragaan babak berikutnya dan urutannya jadi kacau.
+                k.abai = os.clock() + 1.6
+                for n = 1, 4 do k.nyala[n] = false end
+                k.urut = {}
+                k.sibuk = false
+                if ok then korPesan = "urutan dikirim, menunggu peragaan berikutnya" end
+            end)
+        end
+    end
+
+    local function korBuang(inst)
+        local m = korTanda[inst]
+        if not m then return end
+        pcall(function() if m.gui then m.gui:Destroy() end end)
+        korTanda[inst] = nil
+    end
+
+    local function korBersih()
+        for inst in pairs(korTanda) do korBuang(inst) end
+    end
+
+    local function korPasang(inst, baris1, baris2, warna)
+        local m = korTanda[inst]
+        if not m then
+            local part = partOf(inst)
+            if not part then return end
+            local gui = Instance.new("BillboardGui")
+            gui.Size = UDim2.fromOffset(240, 36)
+            gui.StudsOffset = Vector3.new(0, 3, 0)
+            gui.AlwaysOnTop = true
+            gui.MaxDistance = math.huge
+            gui.Adornee = part
+            gui.Parent = espBoard
+
+            local a = Instance.new("TextLabel")
+            a.Size = UDim2.new(1, 0, 0, 18)
+            a.BackgroundTransparency = 1
+            a.Font = Enum.Font.GothamBold
+            a.TextSize = 13
+            a.TextXAlignment = Enum.TextXAlignment.Center
+            a.TextStrokeTransparency = 0
+            a.Parent = gui
+
+            local b = Instance.new("TextLabel")
+            b.Size = UDim2.new(1, 0, 0, 14)
+            b.Position = UDim2.fromOffset(0, 18)
+            b.BackgroundTransparency = 1
+            b.Font = Enum.Font.GothamBold
+            b.TextSize = 12
+            b.TextXAlignment = Enum.TextXAlignment.Center
+            b.TextStrokeTransparency = 0
+            b.Parent = gui
+
+            m = { gui = gui, lbl = a, lbl2 = b }
+            korTanda[inst] = m
+        end
+        m.seen = true
+        m.t = os.clock()
+        m.lbl.Text = baris1
+        m.lbl.TextColor3 = warna
+        m.lbl2.Text = baris2
+        m.lbl2.TextColor3 = warna
+    end
+
+    -- Angka dari tulisan "252 kg".
+    local function korKg(lbl)
+        if not lbl then return nil end
+        local s = tostring(lbl.Text or "")
+        return tonumber(string.match(s, "(-?%d+)"))
+    end
+
+    -- Kombinasi crate untuk berat yang diminta. Karena ada crate 1 kg, berapa
+    -- pun angkanya selalu bisa dipenuhi, dan yang paling sedikit cratenya
+    -- selalu didapat dengan mengambil yang terberat dulu.
+    local function korResep(sisa)
+        local berat = math.floor(sisa / 50); sisa = sisa - berat * 50
+        local sedang = math.floor(sisa / 10); sisa = sisa - sedang * 10
+        return berat, sedang, sisa
+    end
+
+    task.spawn(function()
+        while alive do
+            pcall(function()
+                if not (S.AutoCorrupt or S.CorruptESP) then
+                    if next(korTanda) then korBersih() end
+                    if korPesan ~= "" then korPesan = "" end
+                    task.wait(0.6)
+                    return
+                end
+                local hp = hrp()
+                local cd = korAkar()
+                if not (hp and cd) then
+                    if next(korTanda) then korBersih() end
+                    korPesan = cd and "" or "belum di dungeon Corrupt"
+                    task.wait(0.6)
+                    return
+                end
+                local pz = cd:FindFirstChild("Puzzles")
+                if not pz then task.wait(0.6) return end
+
+                for _, m in pairs(korTanda) do m.seen = false end
+
+                -- Teka-teki warna. Hanya konsol yang dekat yang dijaga, sebab
+                -- promptnya memang hanya bisa dipicu dari dekat.
+                if S.AutoCorrupt then
+                    local adaDekat = false
+                    for _, p in ipairs(pz:GetChildren()) do
+                        if string.find(string.lower(p.Name), "console", 1, true) then
+                            local menu = korMenu(p)
+                            -- partOf tidak dipakai di sini: konsolnya sebuah
+                            -- Folder, dan membaca PrimaryPart pada Folder itu
+                            -- kesalahan yang langsung menghentikan putaran.
+                            local part = menu
+                                and p:FindFirstChildWhichIsA("BasePart", true)
+                            if part and (part.Position - hp.Position).Magnitude <= 60 then
+                                adaDekat = true
+                                korJaga(p)
+                            end
+                        end
+                    end
+                    if not adaDekat and korPesan == "" then
+                        korPesan = "mendekatlah ke konsolnya"
+                    end
+                end
+
+                if S.CorruptESP then
+                    -- Peti baterai. Jawabannya ada di attribute ItemDrop.
+                    for _, p in ipairs(pz:GetChildren()) do
+                        if string.find(string.lower(p.Name), "chest", 1, true) then
+                            local ch = p:FindFirstChild("Chests")
+                            for _, c in ipairs(ch and ch:GetChildren() or {}) do
+                                if c:IsA("Model") then
+                                    local pos = pivotOf(c)
+                                    if pos and (pos - hp.Position).Magnitude <= 400 then
+                                        local isi = c:GetAttribute("ItemDrop")
+                                        local d = (pos - hp.Position).Magnitude
+                                        if isi then
+                                            korPasang(c, tostring(isi),
+                                                string.format("[%d studs]", math.floor(d)),
+                                                Color3.fromRGB(120, 230, 140))
+                                        else
+                                            korPasang(c, "kosong",
+                                                string.format("[%d studs]", math.floor(d)),
+                                                Color3.fromRGB(150, 150, 160))
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+
+                    -- Teka-teki berat. Resepnya dihitung dari sisa yang masih
+                    -- kurang, bukan dari angka yang diminta, supaya tetap benar
+                    -- walau sudah ada crate di timbangannya.
+                    local wp = pz:FindFirstChild("WeightPuzzle")
+                    local disp = wp and wp:FindFirstChild("Display")
+                    local sg = disp and disp:FindFirstChildWhichIsA("SurfaceGui")
+                    if sg then
+                        local minta = korKg(sg:FindFirstChild("Required"))
+                        local kini2 = korKg(sg:FindFirstChild("Current")) or 0
+                        if minta and minta > 0 then
+                            local sisa = minta - kini2
+                            local baris2
+                            if sisa == 0 then
+                                baris2 = "pas"
+                            elseif sisa < 0 then
+                                baris2 = string.format("kelebihan %d kg", -sisa)
+                            else
+                                local a, b, c = korResep(sisa)
+                                baris2 = string.format("kurang %d kg = %d merah + %d hijau + %d biru",
+                                    sisa, a, b, c)
+                            end
+                            korPasang(disp, string.format("%d / %d kg", kini2, minta),
+                                baris2,
+                                (sisa == 0) and Color3.fromRGB(120, 230, 140)
+                                    or Color3.fromRGB(255, 170, 70))
+                        end
+                    end
+                end
+
+                local kini3 = os.clock()
+                for inst, m in pairs(korTanda) do
+                    if not m.seen and (kini3 - (m.t or 0)) > 2 then korBuang(inst) end
+                end
+            end)
+            task.wait(S.AutoCorrupt and 0.06 or 0.4)
+        end
+    end)
+
+    UIX.korPesan = function() return korPesan end
+end
+
+-- ================= AUTO CORRUPT, JALUR PENUH =================
+-- Dirangkai dari PotatoSea_dump_corrupt3.txt, 30 Desember 05:05, yang merekam
+-- satu larian penuh dari portal sampai boss. Koordinat tiap tahap diambil dari
+-- 411 lompatan posisi yang tercatat di rekaman itu, jadi angkanya bukan
+-- tebakan melainkan tempat yang benar-benar didatangi.
+--
+-- Urutan tahapnya, sesuai yang terekam:
+--   portal > pintu batu dengan drum > musuh jelly > peragaan warna 1 >
+--   peti baterai > pasang baterai > peragaan warna 2 > musuh minigun >
+--   timbangan crate > peragaan warna 3 > boss > pulang ke api unggun
+--
+-- Drum merah itu OilTank, barang biasa di DebrisField. Alurnya bukan diseret:
+-- StoreItem untuk memasukkannya ke simpanan, DropItem di depan pintu batunya,
+-- lalu ditembak sampai meledak. Ledakannya muncul sebagai SmallExplosion.
+--
+-- Baterai dan crate dipindahkan dengan antarKe, jalur Bring Items yang sudah
+-- terbukti: AttemptDrag, ubah CFrame, GiveUpOwnership, dan jaraknya tidak
+-- dibatasi sampai sekitar 380 studs.
+--
+-- BAGIAN YANG BELUM TERBUKTI, dan ini harus jujur disebut: perpindahan tahap.
+-- Attribute Open pada pintu belum pernah terlihat berubah, karena pendengarnya
+-- gagal di rekaman versi 3. Jadi tiap tahap punya tiga jalan keluar: tandanya
+-- sendiri kalau ada, batas waktu, atau tombol Lanjut Tahap yang Anda tekan.
+do
+    local JA = {
+        -- titik ledakan dan pengambilan drum yang terekam, dipakai sebagai
+        -- tempat menaruh drum berikutnya
+        batu = {
+            Vector3.new(3865, 1681, 1654),
+            Vector3.new(3949, 1681, 1614),
+            Vector3.new(4001, 1707, 1420),
+            Vector3.new(4020, 1733, 1264),
+        },
+        masuk   = Vector3.new(4107, 1682, 1907),
+        jelly   = Vector3.new(3747, 1741, 1397),
+        kon1    = Vector3.new(3577, 1737, 1273),
+        peti    = Vector3.new(3403, 1705, 1492),
+        batre   = Vector3.new(3336, 1712, 1515),
+        kon2    = Vector3.new(3347, 1705, 1591),
+        minigun = Vector3.new(3534, 1682, 1944),
+        berat   = Vector3.new(3827, 1696, 2286),
+        kon3    = Vector3.new(3959, 1686, 1898),
+        boss    = Vector3.new(3536, 1696, 1587),
+        padBerat = Vector3.new(3827, 1698, 2285),
+    }
+
+    local jaTahap, jaPesan, jaLanjut, jaJalan = 0, "mati", false, false
+
+    local function pesan(t)
+        jaPesan = t
+        say("corrupt: %s", t)
+    end
+
+    local function akar()
+        local ic = Workspace:FindFirstChild("IslandContainer")
+        return ic and ic:FindFirstChild("CorruptDungeon")
+    end
+
+    local function keTitik(pos, tinggi)
+        return warp(CFrame.new(pos + Vector3.new(0, tinggi or 4, 0)))
+    end
+
+    -- Menunggu sampai syarat terpenuhi, batas waktu, atau pengguna menekan
+    -- Lanjut Tahap. Mengembalikan alasan berhentinya, supaya catatannya jujur.
+    local function tunggu(batas, syarat)
+        local mulai = os.clock()
+        while S.CorruptRun and (os.clock() - mulai) < batas do
+            if jaLanjut then jaLanjut = false return "ditekan" end
+            local ok, jadi = pcall(syarat)
+            if ok and jadi then return "beres" end
+            task.wait(0.3)
+        end
+        if not S.CorruptRun then return "berhenti" end
+        return "waktu habis"
+    end
+
+    local function promptDi(inst, maks)
+        if not inst then return nil end
+        local ok, pr = pcall(function()
+            return inst:FindFirstChildWhichIsA("ProximityPrompt", true)
+        end)
+        if ok and pr and (not maks or pr.Enabled) then return pr end
+        return nil
+    end
+
+    local function picu(pr)
+        if not (pr and type(fireproximityprompt) == "function") then return false end
+        local ok = pcall(fireproximityprompt, pr)
+        return ok
+    end
+
+    -- Makhluk corrupt yang masih hidup di sekitar titik tertentu.
+    local function musuhSisa(pos, jangkauan)
+        local n = 0
+        local cc = Workspace:FindFirstChild("CreatureContainer")
+        for _, c in ipairs(cc and cc:GetChildren() or {}) do
+            local nm = string.lower(c.Name)
+            if string.find(nm, "corrupt", 1, true)
+                or string.find(nm, "jelly", 1, true) then
+                local p = pivotOf(c)
+                local h = c:FindFirstChildWhichIsA("Humanoid")
+                if p and (p - pos).Magnitude <= jangkauan
+                    and (not h or h.Health > 0) then
+                    n = n + 1
+                end
+            end
+        end
+        return n
+    end
+
+    local function cariOilTank(dari, jangkauan)
+        local df = Workspace:FindFirstChild("DebrisField")
+        local pilih, jd = nil, jangkauan or 400
+        for _, m in ipairs(df and df:GetChildren() or {}) do
+            for _, d in ipairs(m:GetChildren()) do
+                if d:IsA("BasePart") and d.Name == "OilTank" then
+                    local dd = (d.Position - dari).Magnitude
+                    if dd < jd then pilih, jd = d, dd end
+                end
+            end
+        end
+        return pilih
+    end
+
+    local function cariBenda(nama, dari, jangkauan)
+        local df = Workspace:FindFirstChild("DebrisField")
+        local out = {}
+        for _, m in ipairs(df and df:GetChildren() or {}) do
+            for _, d in ipairs(m:GetChildren()) do
+                if d:IsA("BasePart") and d.Name == nama then
+                    if (d.Position - dari).Magnitude <= (jangkauan or 500) then
+                        out[#out+1] = d
+                    end
+                end
+            end
+        end
+        return out
+    end
+
+    ---------------------------------------------------------------
+    -- tahap satu per satu
+    ---------------------------------------------------------------
+    local function tahapPortal()
+        local cd = akar()
+        local hp = hrp()
+        if cd and hp and (hp.Position - JA.masuk).Magnitude < 1500 then
+            pesan("sudah di dalam dungeon")
+            return true
+        end
+        -- Portalnya buatan pemain, namanya memuat id jadi dicari lewat kata.
+        local portal
+        for _, d in ipairs(Workspace:GetDescendants()) do
+            if string.find(d.Name, "CorruptedPortal", 1, true) then
+                portal = d break
+            end
+        end
+        if not portal then
+            pesan("portal corrupt tidak ketemu, pasang dulu portalnya")
+            return false
+        end
+        local akt = portal:FindFirstChild("ACTIVATOR", true)
+        if akt then
+            local pr = promptDi(akt)
+            local pp = partOf(akt) or partOf(portal)
+            if pp then keTitik(pp.Position, 3) end
+            task.wait(SETTLE)
+            picu(pr or promptDi(akt))
+            pesan("portal dinyalakan")
+            task.wait(2)
+        end
+        local pintu = portal:FindFirstChild("Portal", true) or portal
+        local pp2 = partOf(pintu)
+        if pp2 then keTitik(pp2.Position, 3) end
+        task.wait(SETTLE)
+        picu(promptDi(pintu))
+        pesan("masuk portal")
+        local sebab = tunggu(20, function() return akar() ~= nil end)
+        return sebab ~= "waktu habis"
+    end
+
+    local function tahapBatu()
+        if not S.CorruptDrum then
+            pesan("drum dilewati, kerjakan pintu batunya sendiri")
+            return true
+        end
+        local gun = gunOf(char())
+        if not gun then
+            pesan("pegang senjata dulu untuk meledakkan drumnya")
+        end
+        for i, titik in ipairs(JA.batu) do
+            if not S.CorruptRun then return false end
+            local hp = hrp()
+            local tank = cariOilTank(hp and hp.Position or titik, 500)
+            if not tank then
+                pesan(string.format("drum ke-%d tidak ketemu", i))
+            else
+                keTitik(tank.Position, 4)
+                task.wait(SETTLE)
+                fire("StoreItem", tank)
+                pesan(string.format("drum ke-%d diambil", i))
+                task.wait(0.8)
+                keTitik(titik, 4)
+                task.wait(SETTLE)
+                fire("DropItem")
+                task.wait(1)
+                local jatuh = cariOilTank(titik, 30)
+                if jatuh then
+                    pesan(string.format("meledakkan pintu batu ke-%d", i))
+                    for _ = 1, 12 do
+                        if not (S.CorruptRun and jatuh.Parent) then break end
+                        shootAt(gunOf(char()), jatuh)
+                        task.wait(0.35)
+                    end
+                else
+                    pesan(string.format("drum ke-%d tidak terlihat sesudah dijatuhkan", i))
+                end
+            end
+            if jaLanjut then jaLanjut = false break end
+            task.wait(0.5)
+        end
+        return true
+    end
+
+    local function tahapMusuh(nama, pos)
+        keTitik(pos, 6)
+        pesan("menunggu " .. nama .. " habis, auto shot yang mengerjakan")
+        local sebab = tunggu(240, function()
+            return musuhSisa(pos, 220) == 0
+        end)
+        pesan(nama .. ": " .. sebab)
+        return true
+    end
+
+    -- Peragaan warna. Pemecahnya sudah ada di blok Auto Corrupt, jadi di sini
+    -- cukup berdiri di tempat dan menyalakannya. Selesainya ditandai dengan
+    -- layar yang diam: tidak ada sel menyala selama 25 detik, sesudah paling
+    -- tidak satu sel pernah menyala.
+    local function tahapKonsol(nomor, pos)
+        keTitik(pos, 4)
+        S.AutoCorrupt = true
+        pesan("peragaan " .. nomor .. ", menunggu monitornya")
+        local pz = akar() and akar():FindFirstChild("Puzzles")
+        local p = pz and pz:FindFirstChild("ConsolePuzzle" .. nomor)
+        local menu
+        if p then
+            local scr = p:FindFirstChild("Screen")
+            local sg = scr and scr:FindFirstChildWhichIsA("SurfaceGui")
+            menu = sg and sg:FindFirstChild("Menu")
+        end
+        if not menu then
+            pesan("layar konsol " .. nomor .. " tidak ketemu")
+            tunggu(60, function() return false end)
+            return true
+        end
+        local pernah, akhirNyala = false, os.clock()
+        local sebab = tunggu(600, function()
+            local nyala = false
+            for n = 1, 4 do
+                local sel = menu:FindFirstChild(tostring(n))
+                if sel and sel:IsA("GuiObject")
+                    and sel.BackgroundTransparency <= 0.2 then
+                    nyala = true break
+                end
+            end
+            if nyala then
+                pernah = true
+                akhirNyala = os.clock()
+            end
+            return pernah and (os.clock() - akhirNyala) > 25
+        end)
+        pesan("peragaan " .. nomor .. ": " .. sebab)
+        return true
+    end
+
+    -- Peti baterai. Jawabannya ada di attribute ItemDrop, jadi yang dibuka
+    -- hanya peti yang memang berisi, bukan semuanya seperti hub lain.
+    local function tahapPeti()
+        local pz = akar() and akar():FindFirstChild("Puzzles")
+        local daftar = {}
+        for _, f in ipairs(pz and pz:GetChildren() or {}) do
+            if string.find(string.lower(f.Name), "chest", 1, true) then
+                local ch = f:FindFirstChild("Chests")
+                for _, c in ipairs(ch and ch:GetChildren() or {}) do
+                    if c:IsA("Model") and c:GetAttribute("ItemDrop") then
+                        daftar[#daftar+1] = c
+                    end
+                end
+            end
+        end
+        if #daftar == 0 then
+            pesan("tidak ada peti ber-ItemDrop, dibuka manual saja")
+            keTitik(JA.peti, 4)
+            tunggu(120, function() return false end)
+            return true
+        end
+        pesan(string.format("%d peti berisi, membukanya satu per satu", #daftar))
+        for i, c in ipairs(daftar) do
+            if not S.CorruptRun then return false end
+            local p = pivotOf(c)
+            if p then
+                keTitik(p, 4)
+                task.wait(SETTLE)
+                for _ = 1, 6 do
+                    local pr = promptDi(c)
+                    if not pr then task.wait(0.25) else picu(pr) task.wait(0.4) end
+                    if not c.Parent then break end
+                end
+            end
+            pesan(string.format("peti %d dari %d", i, #daftar))
+            if jaLanjut then jaLanjut = false break end
+        end
+        return true
+    end
+
+    -- Pasang baterai. Tiga baterai dipindahkan ke slotnya dengan antarKe.
+    local function tahapBatre()
+        keTitik(JA.batre, 5)
+        task.wait(SETTLE)
+        local cd = akar()
+        local slot = {}
+        local ps = cd and cd:FindFirstChild("PuzzleSlots", true)
+        for _, d in ipairs(ps and ps:GetChildren() or {}) do
+            local p = pivotOf(d)
+            if p then slot[#slot+1] = p end
+        end
+        if #slot == 0 then
+            slot = {
+                Vector3.new(3332, 1712, 1507),
+                Vector3.new(3334, 1712, 1514),
+                Vector3.new(3336, 1712, 1522),
+            }
+        end
+        local batre = cariBenda("Battery", JA.batre, 400)
+        if #batre == 0 then
+            pesan("baterai belum ada, buka petinya dulu")
+            return true
+        end
+        pesan(string.format("memindahkan %d baterai", #batre))
+        for i, b in ipairs(batre) do
+            if not S.CorruptRun then return false end
+            local sasaran = slot[((i - 1) % #slot) + 1]
+            if antarKe(b, sasaran) then
+                pesan(string.format("baterai %d dipasang", i))
+            else
+                pesan(string.format("baterai %d gagal dipindah", i))
+            end
+            task.wait(0.6)
+        end
+        tunggu(30, function() return false end)
+        return true
+    end
+
+    -- Timbangan. Resepnya dihitung dari sisa, lalu crate dipindahkan ke pad
+    -- satu per satu sambil layarnya dibaca ulang.
+    local function tahapBerat()
+        keTitik(JA.berat, 5)
+        task.wait(SETTLE)
+        local pz = akar() and akar():FindFirstChild("Puzzles")
+        local wp = pz and pz:FindFirstChild("WeightPuzzle")
+        local disp = wp and wp:FindFirstChild("Display")
+        local sg = disp and disp:FindFirstChildWhichIsA("SurfaceGui")
+        if not sg then
+            pesan("layar timbangan tidak ketemu")
+            tunggu(120, function() return false end)
+            return true
+        end
+        local function kg(n)
+            local l = sg:FindFirstChild(n)
+            return l and tonumber(string.match(tostring(l.Text or ""), "(-?%d+)")) or 0
+        end
+        for putaran = 1, 24 do
+            if not S.CorruptRun then return false end
+            local sisa = kg("Required") - kg("Current")
+            if kg("Required") <= 0 then
+                pesan("timbangan belum meminta apa-apa")
+                task.wait(1)
+            elseif sisa <= 0 then
+                pesan(sisa == 0 and "timbangan pas" or "timbangan kelebihan")
+                break
+            else
+                -- crate terberat yang tidak melewati sisa
+                local mau = (sisa >= 50) and 50 or ((sisa >= 10) and 10 or 1)
+                local pilih, jd = nil, 600
+                local df = Workspace:FindFirstChild("DebrisField")
+                for _, m in ipairs(df and df:GetChildren() or {}) do
+                    for _, d in ipairs(m:GetChildren()) do
+                        if d:IsA("BasePart") then
+                            local w = m:GetAttribute("Weight") or d:GetAttribute("Weight")
+                            if w == mau then
+                                local dd = (d.Position - JA.padBerat).Magnitude
+                                if dd < jd and dd > 6 then pilih, jd = d, dd end
+                            end
+                        end
+                    end
+                end
+                if not pilih then
+                    pesan(string.format("crate %d kg tidak ketemu, kurang %d kg", mau, sisa))
+                    break
+                end
+                if antarKe(pilih, JA.padBerat) then
+                    pesan(string.format("crate %d kg ditaruh, kurang %d kg", mau, sisa))
+                else
+                    pesan("crate gagal dipindah")
+                end
+                task.wait(0.8)
+            end
+            if jaLanjut then jaLanjut = false break end
+        end
+        return true
+    end
+
+    local function tahapBoss()
+        keTitik(JA.boss, 6)
+        task.wait(SETTLE)
+        local cd = akar()
+        local pintu = cd and cd:FindFirstChild("BossPortalExit")
+        if pintu then
+            local pr = promptDi(pintu)
+            local pp = partOf(pintu)
+            if pp then keTitik(pp.Position, 4) end
+            task.wait(SETTLE)
+            picu(pr or promptDi(pintu))
+            pesan("pintu boss dibuka")
+        end
+        pesan("menunggu boss mati, auto shot yang mengerjakan")
+        local sebab = tunggu(900, function()
+            local cc = Workspace:FindFirstChild("CreatureContainer")
+            for _, c in ipairs(cc and cc:GetChildren() or {}) do
+                if string.find(string.lower(c.Name), "boss", 1, true) then
+                    local h = c:FindFirstChildWhichIsA("Humanoid")
+                    if not h or h.Health > 0 then return false end
+                end
+            end
+            return true
+        end)
+        pesan("boss: " .. sebab)
+        local api = titikAntar("bonfire")
+        if api then
+            keTitik(api, 2)
+            pesan("pulang ke api unggun")
+        end
+        return true
+    end
+
+    ---------------------------------------------------------------
+    -- rangkaian
+    ---------------------------------------------------------------
+    local URUT = {
+        { "Portal",       function() return tahapPortal() end },
+        { "Pintu batu",   function() return tahapBatu() end },
+        { "Musuh jelly",  function() return tahapMusuh("jelly", JA.jelly) end },
+        { "Peragaan 1",   function() return tahapKonsol(1, JA.kon1) end },
+        { "Peti baterai", function() return tahapPeti() end },
+        { "Pasang baterai", function() return tahapBatre() end },
+        { "Peragaan 2",   function() return tahapKonsol(2, JA.kon2) end },
+        { "Musuh minigun", function() return tahapMusuh("minigunner", JA.minigun) end },
+        { "Timbangan",    function() return tahapBerat() end },
+        { "Peragaan 3",   function() return tahapKonsol(3, JA.kon3) end },
+        { "Boss",         function() return tahapBoss() end },
+    }
+
+    UIX.jaKeadaan = function()
+        if not S.CorruptRun then return "mati" end
+        local nm = URUT[jaTahap] and URUT[jaTahap][1] or "-"
+        return string.format("%d/%d %s . %s", jaTahap, #URUT, nm, jaPesan)
+    end
+    UIX.jaLanjut = function() jaLanjut = true end
+    UIX.jaUlang = function() jaTahap = 0 end
+
+    task.spawn(function()
+        while alive do
+            if S.CorruptRun and not jaJalan then
+                jaJalan = true
+                jaTahap = math.max(jaTahap, 1)
+                pesan("mulai dari tahap " .. jaTahap)
+                while S.CorruptRun and jaTahap <= #URUT do
+                    local t = URUT[jaTahap]
+                    pesan(t[1])
+                    local jalanOk, hasil = pcall(t[2])
+                    if not S.CorruptRun then break end
+                    if not jalanOk then
+                        pesan(t[1] .. " error: " .. tostring(hasil))
+                        S.CorruptRun = false
+                        break
+                    end
+                    if hasil == false then
+                        pesan(t[1] .. " gagal, berhenti di sini")
+                        S.CorruptRun = false
+                        break
+                    end
+                    jaTahap = jaTahap + 1
+                    task.wait(0.5)
+                end
+                if S.CorruptRun and jaTahap > #URUT then
+                    pesan("larian selesai")
+                    S.CorruptRun = false
+                end
+                jaJalan = false
+            end
+            task.wait(0.4)
+        end
+    end)
+end
+
 -- Pengukur damage. Paket sekarang dikirim tanpa menunggu, jadi penurunan HP
 -- musuh tidak bisa lagi diukur tepat sesudah tiap paket. Pengukurannya
 -- dipindah ke sini: HP semua musuh dibandingkan tiap 0,12 detik, lalu
@@ -3503,6 +4338,8 @@ UIX.nama = {
     AutoShot = "Auto Shot", Chest = "Auto Chests", AutoHeal = "Auto Heal",
     AutoEat = "Auto Eat", AutoFish = "Auto Fishing", Fly = "Fly",
     AutoCollect = "Auto Collect", ArenaESP = "ESP Arena Natal",
+    AutoCorrupt = "Auto Corrupt", CorruptESP = "Petunjuk Corrupt",
+    CorruptRun = "Corrupt Jalur Penuh",
     Speed = "Speed", ESP = "Item ESP", PlayerESP = "Player ESP",
     FishESP = "Fish Finder", ReefESP = "ESP Terumbu", NoFog = "No Fog",
     NoShadow = "No Shadow", ExploitWeapon = "Exploit Weapon",
@@ -4843,6 +5680,55 @@ geser(pChest, "Jangkauan Collect", "server menyambut sekitar 10 studs saja, lebi
     5, 200, 5, function() return HID.colRange end,
     function(v) HID.colRange = v end, "%d st")
 
+judul(pChest, "Dungeon Corrupt")
+saklar(pChest, "AutoCorrupt", "Auto Corrupt",
+    "baca urutan warna di monitor konsol lalu tekan tombolnya sendiri, berdirilah di depan konsolnya")
+saklar(pChest, "CorruptESP", "Petunjuk Corrupt",
+    "tandai peti yang berisi baterai dan hitung kombinasi crate untuk timbangannya")
+
+saklar(pChest, "CorruptRun", "Corrupt Jalur Penuh",
+    "jalankan seluruh larian dari portal sampai boss, lalu pulang ke api unggun")
+saklar(pChest, "CorruptDrum", "Ikut Kerjakan Drum",
+    "taruh drum di pintu batu lalu ledakkan, matikan kalau mau mengerjakan sendiri")
+tombol(pChest, "Lanjut Tahap", "paksa pindah ke tahap berikutnya kalau macet", function()
+    if UIX.jaLanjut then UIX.jaLanjut() end
+end)
+tombol(pChest, "Ulangi dari Tahap Satu", "mulai larian dari portal lagi", function()
+    if UIX.jaUlang then UIX.jaUlang() end
+end)
+
+-- Kartu tahap. Larian panjang ini bekerja jauh dari pandangan pemain, jadi
+-- tahap keberapa dan apa yang sedang ditunggu harus kelihatan.
+do
+    local f = kartu(pChest, 46)
+    teks(f, "Tahap Larian", 12, T.dim, 14, 8, -20)
+    local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
+    repaints[#repaints+1] = function()
+        local t = UIX.jaKeadaan and UIX.jaKeadaan() or "mati"
+        lbl.Text = t
+        lbl.TextColor3 = (t == "mati") and T.dim or T.acc
+    end
+end
+
+-- Kartu keadaan. Pemecah urutan bekerja di luar pandangan pemain, jadi apa
+-- yang sedang dibacanya harus kelihatan, termasuk saat ia menolak bekerja
+-- karena konsolnya terlalu jauh.
+do
+    local f = kartu(pChest, 46)
+    teks(f, "Keadaan Corrupt", 12, T.dim, 14, 8, -20)
+    local lbl = teks(f, "mati", 13, T.acc, 14, 24, -20, true)
+    repaints[#repaints+1] = function()
+        if not (S.AutoCorrupt or S.CorruptESP) then
+            lbl.Text = "mati"
+            lbl.TextColor3 = T.dim
+            return
+        end
+        local pesan = UIX.korPesan and UIX.korPesan() or ""
+        lbl.Text = (pesan ~= "") and pesan or "menunggu peragaan"
+        lbl.TextColor3 = T.acc
+    end
+end
+
 -- Movement
 judul(pMove, "Terbang")
 saklar(pMove, "Fly", "Fly  [C]", "WASD, Space naik, Ctrl turun, Shift dua kali lipat")
@@ -5447,6 +6333,8 @@ dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di kisi halaman Ma
       { "AutoHeal", "Auto Heal" }, { "AutoEat", "Auto Eat" },
       { "AutoFish", "Auto Fishing" }, { "AutoCollect", "Auto Collect" },
       { "ArenaESP", "ESP Arena Natal" },
+      { "AutoCorrupt", "Auto Corrupt" }, { "CorruptESP", "Petunjuk Corrupt" },
+      { "CorruptRun", "Corrupt Jalur Penuh" },
       { "Fly", "Fly" }, { "Speed", "Speed" },
       { "ESP", "Item ESP" }, { "PlayerESP", "Player ESP" },
       { "FishESP", "Fish Finder" }, { "ReefESP", "ESP Terumbu" },
