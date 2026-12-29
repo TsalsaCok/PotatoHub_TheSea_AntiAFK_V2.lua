@@ -17,9 +17,11 @@ local conns = {}
 local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; return c end
 
 local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false,
-            ExploitWeapon=false, AutoHeal=false, AutoFish=false, AutoLoot=false,
-            AutoEat=false, HarpoonOnly=true, AutoSack=false, Speed=false,
-            PlayerESP=false, FishESP=false, ReefESP=false }
+            ExploitWeapon=false, AutoHeal=false, AutoFish=false,
+            AutoEat=false, Speed=false,
+            PlayerESP=false, FishESP=false, ReefESP=false,
+            -- pilihan target ESP, diatur lewat dropdown Target ESP
+            EspLoot=true, EspPeti=true, EspMakhluk=true, EspBoss=true }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -101,9 +103,12 @@ end
 -- ================= STATE =================
 local stats = { chests=0, shots=0, kills=0, heals=0, casts=0, loot=0, eats=0 }
 local mode, logLine = "idle", ""
+-- Pesan dicatat beserta waktunya, supaya tampilannya bisa memudar sendiri.
+-- Dulu baris ini tidak pernah kosong, jadi layar terasa terus mengoceh.
 local function say(fmt, ...)
     local ok, s = pcall(string.format, fmt, ...)
     logLine = ok and s or tostring(fmt)
+    stats.logT = os.clock()
 end
 
 -- Where you were standing the moment the script loaded. Never overwritten, so
@@ -253,8 +258,8 @@ bind(LP.CharacterAdded, function(c)
 end)
 
 -- ================= ESP =================
-local ESP_MAX  = 130
-local ESP_TICK = 1.0
+local ESP_MAX  = 300     -- dinaikkan, pemain dan boss tetap didahulukan
+local ESP_TICK = 0.25    -- pemindaian target baru, bukan pembaruan posisi
 local espBoard = nil
 local espMarks = {}
 
@@ -283,7 +288,7 @@ local function espMark(inst, kind, dist)
         hl.FillColor = ESP_COLOR[kind]
         -- aura pemain dan boss dibuat lebih pekat daripada loot, supaya badannya
         -- benar-benar menyala dan kebaca dari ekor mata
-        hl.FillTransparency = (kind == "player" or kind == "boss") and 0.35 or 0.65
+        hl.FillTransparency = 0.25
         hl.OutlineColor = ESP_COLOR[kind]
         hl.OutlineTransparency = 0
         hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
@@ -291,23 +296,27 @@ local function espMark(inst, kind, dist)
         hl.Parent = espBoard
 
         local gui = Instance.new("BillboardGui")
-        gui.Size = UDim2.fromOffset(150, 16)
-        gui.StudsOffset = Vector3.new(0, 2.2, 0)
+        gui.Size = UDim2.fromOffset(190, 20)
+        gui.StudsOffset = Vector3.new(0, 2.4, 0)
         gui.AlwaysOnTop = true
-        -- Label loot dibatasi RANGE supaya layar tidak penuh, tapi pemain dan
-        -- makhluk istimewa harus terbaca sejauh apa pun.
-        gui.MaxDistance = (kind == "loot" or kind == "chest") and RANGE or math.huge
+        -- Tidak ada lagi batas jarak label. Permintaan 29 Desember: ESP harus
+        -- tampil setiap saat, sejauh apa pun targetnya.
+        gui.MaxDistance = math.huge
         gui.Adornee = partOf(inst)
         gui.Parent = espBoard
 
+        -- Chip gelap di belakang teks, supaya tetap terbaca di atas laut yang
+        -- terang maupun langit putih.
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.fromScale(1, 1)
-        lbl.BackgroundTransparency = 1
+        lbl.BackgroundColor3 = Color3.fromRGB(12, 12, 18)
+        lbl.BackgroundTransparency = 0.35
         lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 11
+        lbl.TextSize = 14
         lbl.TextColor3 = ESP_COLOR[kind]
-        lbl.TextStrokeTransparency = 0.4
+        lbl.TextStrokeTransparency = 0
         lbl.Parent = gui
+        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 6)
 
         mark = { hl = hl, gui = gui, lbl = lbl, kind = kind }
         espMarks[inst] = mark
@@ -356,7 +365,7 @@ task.spawn(function()
             for _, mark in pairs(espMarks) do mark.seen = false end
 
             local pool = {}
-            if S.ESP then
+            if S.ESP and S.EspLoot then
             for _, v in ipairs(CS:GetTagged("Interactable")) do
                 if v.Parent then
                     local p = pivotOf(v)
@@ -366,7 +375,8 @@ task.spawn(function()
                     end
                 end
             end
-            local chests = Workspace:FindFirstChild("Chests")
+            end
+            local chests = (S.ESP and S.EspPeti) and Workspace:FindFirstChild("Chests") or nil
             if chests then
                 for _, c in ipairs(chests:GetChildren()) do
                     if c:IsA("Model") and not chestDone[c] then
@@ -378,7 +388,7 @@ task.spawn(function()
                     end
                 end
             end
-            local cc = Workspace:FindFirstChild("CreatureContainer")
+            local cc = S.ESP and Workspace:FindFirstChild("CreatureContainer") or nil
             if cc then
                 for _, m in ipairs(cc:GetChildren()) do
                     if m:IsA("Model") and not string.match(m.Name, "_CLIENT$") then
@@ -398,13 +408,14 @@ task.spawn(function()
                                     or m.Name == "Juggernaut" then
                                     jenis = "boss"
                                 end
-                                if d <= RANGE then pool[#pool+1] = { inst=m, kind=jenis, d=d } end
+                                -- Makhluk dan boss tidak lagi dibatasi RANGE:
+                                -- replikasi server sudah jadi batas alaminya.
+                                local mau = (jenis == "boss") and S.EspBoss or S.EspMakhluk
+                                if mau then pool[#pool+1] = { inst=m, kind=jenis, d=d } end
                             end
                         end
                     end
                 end
-            end
-
             end
 
             -- Pemain lain. Karakternya Model di tingkat atas Workspace bertag
@@ -652,18 +663,21 @@ function IKAN.tanda(key, nama, pos, d, peran, inst)
         part.Parent = IKAN.board
 
         local gui = Instance.new("BillboardGui")
-        gui.Size = UDim2.fromOffset(210, 16)
+        gui.Size = UDim2.fromOffset(230, 20)
         gui.AlwaysOnTop = true
+        gui.MaxDistance = math.huge
         gui.Adornee = part
         gui.Parent = IKAN.board
 
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.fromScale(1, 1)
-        lbl.BackgroundTransparency = 1
+        lbl.BackgroundColor3 = Color3.fromRGB(12, 12, 18)
+        lbl.BackgroundTransparency = 0.35
         lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 11
-        lbl.TextStrokeTransparency = 0.4
+        lbl.TextSize = 14
+        lbl.TextStrokeTransparency = 0
         lbl.Parent = gui
+        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 6)
 
         mk = { part = part, gui = gui, lbl = lbl }
         IKAN.marks[key] = mk
@@ -675,10 +689,18 @@ function IKAN.tanda(key, nama, pos, d, peran, inst)
     mk.lbl.TextColor3 = warna
     mk.lbl.Text = string.format("%s  %dm", nama, math.floor(d))
 
+    -- Kalau modelnya benar-benar ada di dunia, label ditempelkan ke part-nya
+    -- supaya posisinya ikut bergerak tiap frame, bukan menunggu detak loop.
     if typeof(inst) == "Instance" and inst.Parent then
+        local liveP = partOf(inst)
+        if liveP then
+            if mk.gui.Adornee ~= liveP then mk.gui.Adornee = liveP end
+        elseif mk.gui.Adornee ~= mk.part then
+            mk.gui.Adornee = mk.part
+        end
         if not mk.hl or not mk.hl.Parent then
             local hl = Instance.new("Highlight")
-            hl.FillTransparency = 0.5
+            hl.FillTransparency = 0.25
             hl.OutlineTransparency = 0
             hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
             hl.Parent = IKAN.board
@@ -687,9 +709,12 @@ function IKAN.tanda(key, nama, pos, d, peran, inst)
         mk.hl.FillColor = warna
         mk.hl.OutlineColor = warna
         if mk.hl.Adornee ~= inst then mk.hl.Adornee = inst end
-    elseif mk.hl then
-        pcall(function() mk.hl:Destroy() end)
-        mk.hl = nil
+    else
+        if mk.gui.Adornee ~= mk.part then mk.gui.Adornee = mk.part end
+        if mk.hl then
+            pcall(function() mk.hl:Destroy() end)
+            mk.hl = nil
+        end
     end
     mk.seen = true
 end
@@ -887,7 +912,7 @@ task.spawn(function()
                     table.concat(bits, "\n"))
             end
         end)
-        task.wait(1)
+        task.wait(0.3)
     end
 end)
 
@@ -987,7 +1012,7 @@ task.spawn(function()
                     table.concat(bits, "\n"))
             end
         end)
-        task.wait(2)
+        task.wait(0.5)
     end
 end)
 
@@ -1730,7 +1755,52 @@ task.spawn(function()
     end
 end)
 
--- ================= AUTO HEAL, EAT, FISHING, COLLECT =================
+-- ================= TEMBAK SAAT PEGANG =================
+-- Permintaan 29 Desember: Auto Shot terasa pasif karena temponya milik pewaktu,
+-- bukan milik tangan. Sekarang tiap kali senjata masuk ke tangan, sepersekian
+-- detik kemudian satu paket langsung berangkat ke musuh terdekat. Lepas pegang
+-- pegang lagi secara manual jadi terasa seperti memompa peluru satu per satu.
+-- Pengaman: paling cepat sekali per 0,15 detik, supaya lajunya tetap mungkin
+-- dilakukan manusia.
+do
+    local EQ_JEDA = 0.1     -- tunggu sebentar supaya server melihat tool terpasang
+    local EQ_MIN  = 0.15    -- jarak minimum antar tembakan pegangan
+    local terakhir = 0
+
+    local function picu(t)
+        if not (alive and S.AutoShot) then return end
+        if typeof(t) ~= "Instance" or not t:IsA("Tool") then return end
+        if t:GetAttribute("IsGun") ~= true then return end
+        local now = os.clock()
+        if now - terakhir < EQ_MIN then return end
+        terakhir = now
+        task.delay(EQ_JEDA, function()
+            if not (alive and S.AutoShot) then return end
+            if t.Parent ~= char() then return end
+            if not network() then return end
+            local list = enemyList()
+            if #list == 0 then return end
+            local inst = list[1].inst
+            if not hidupkah(inst) then return end
+            local ok2 = shootMany(t, { inst })
+            if ok2 then
+                stats.shots = stats.shots + 1
+                say("tembak saat pegang %s", t.Name)
+            end
+        end)
+    end
+
+    local function pasang(c)
+        if typeof(c) == "Instance" then bind(c.ChildAdded, picu) end
+    end
+    pasang(char())
+    bind(LP.CharacterAdded, function(c)
+        task.wait(0.3)
+        pasang(c)
+    end)
+end
+
+-- ================= AUTO HEAL, EAT, FISHING =================
 -- Semuanya terukur dari rekaman, rinciannya di ALUR_HIDUP.md. Bentuk paketnya:
 --
 --   Heal    : RF:InvokeServer("ToolReplicator", "Bandage", "Heal")
@@ -1747,21 +1817,19 @@ end)
 -- Grinding.1798506101 sebelum GiveUpOwnership, jadi server membaca posisi
 -- barangnya. Artinya pengalihan dilakukan dengan memindahkan part-nya, bukan
 -- dengan mengirim paket khusus.
+-- Angka di sini dipatok, bukan lagi slider. Permintaan 29 Desember: panelnya
+-- terlalu banyak setelan, jadi yang tersisa hanya yang benar-benar selera.
 local HID = {
-    healAt   = 60,      -- persen HP, di bawah ini Bandage dipakai
-    fishGap  = 2,       -- jeda antar lemparan, DYHUB sekitar 2,2 detik
-    fishRange = 40,     -- batas jarak titik kursor dari pemain
-    fishAcak = 8,       -- geseran acak titik umpan, supaya ikannya tidak seragam
+    healAt   = 90,      -- persen HP, di bawah ini Bandage dipakai
+    fishGap  = 0.7,     -- jeda antar lemparan
+    fishRange = 40,     -- batas jarak titik kursor, terukur masih diterima server
+    fishAcak = 0.2,     -- sebaran umpan, 0 sampai 1, dikali fishRange
     eatMode  = "ambang",-- ambang | brutal
-    eatAt    = 70,      -- Food di bawah ini baru makan, untuk mode ambang
-    eatRange = 60,
-    lootRange = 2000,   -- DYHUB tidak membatasi jarak sama sekali
-    antar    = "mati",  -- mati | bonfire | grinder | terdekat
+    eatAt    = 80,      -- Food di bawah ini baru makan, untuk mode ambang
+    eatRange = 300,     -- permintaan pengguna, batas terukur sebelumnya 60
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
-    pilih    = {},      -- nama Item yang dipilih, kosong berarti semua diambil
-    sackGap  = 0.5,     -- jeda satu putaran karung, Dimz sekitar 0,5 detik
 }
-local hidup = { lootDone = {}, eatBukan = {} }
+local hidup = { lootDone = {}, eatBukan = {} }  -- lootDone dipakai barangDekat
 local mouse = LP:GetMouse()
 
 local function heldNamed(nama)
@@ -1968,7 +2036,7 @@ task.spawn(function()
             -- yang itu-itu saja, jadi titiknya digeser acak sedikit tiap paket.
             -- Besar gesernya bisa diatur, dan nol berarti tepat di kursor.
             if HID.fishAcak > 0 then
-                local r = HID.fishAcak
+                local r = HID.fishAcak * HID.fishRange
                 titik = titik + Vector3.new(
                     (math.random() * 2 - 1) * r, 0, (math.random() * 2 - 1) * r)
             end
@@ -2039,131 +2107,6 @@ task.spawn(function()
     end
 end)
 
--- Auto Collect, disalin dari rekaman Auto Collect DYHUB 29 Desember 08:19.
--- Alurnya ternyata jauh lebih pendek dari dugaan saya: cuma dua paket per
--- barang, tanpa Fire, tanpa Retract, tanpa LetGo, dan tanpa AttemptDrag.
---
---   InvokeServer("ToolReplicator", "Harpoon", "Grab", <model barang>, <posisi barang>)
---       balasannya id barang kalau diterima, dan tidak ada balasan kalau ditolak
---   FireServer("GiveUpOwnership", <part di dalam model>)      -- tanpa argumen lain
---
--- Yang terukur dari 205 paket Grab milik DYHUB:
---   * Harpoon wajib dipegang. Paket yang dikirim dengan tangan kosong atau saat
---     memegang Fishing Rod tidak pernah dibalas sama sekali.
---   * Jaraknya tidak dibatasi. Barang terjauh yang diterima ada sekitar 670
---     studs dari pemain, jadi tidak ada gunanya menyaring jarak.
---   * DYHUB mengirim sekitar sepuluh Grab per detik dan tidak peduli ditolak.
---   * Sesudah diproses, modelnya ditandai attribute di client supaya tidak
---     diproses dua kali. Di ArchHub penanda itu dicatat di tabel sendiri.
-task.spawn(function()
-    while alive do
-        pcall(function()
-            if not S.AutoLoot then task.wait(0.5) return end
-            if not network() then task.wait(1) return end
-            if not hrp() then task.wait(0.5) return end
-
-            -- Jalur Grab butuh harpoon, jalur antar tidak butuh apa pun.
-            if HID.antar == "mati" and S.HarpoonOnly and not heldNamed("Harpoon") then
-                mode = "pegang Harpoon dulu"
-                task.wait(0.5)
-                return
-            end
-
-            -- Barang membawa attribute Item berisi namanya, dan Grabbed kalau
-            -- sedang dipegang orang. Pilihan kosong berarti semua diambil.
-            local daftar = barangDekat(HID.lootRange, function(m)
-                if m:GetAttribute("Grabbed") == true then return false end
-                if next(HID.pilih) == nil then return true end
-                local it = m:GetAttribute("Item")
-                return type(it) == "string" and HID.pilih[it] == true
-            end)
-
-            local sasaran = (HID.antar ~= "mati") and titikAntar(HID.antar) or nil
-            local n = 0
-            for _, b in ipairs(daftar) do
-                if not (alive and S.AutoLoot) then break end
-                if HID.antar == "mati" then
-                    -- jalur DYHUB
-                    local ok, id = invoke("ToolReplicator", "Harpoon", "Grab",
-                        b.m, b.part.Position)
-                    if ok and type(id) == "string" then
-                        fire("GiveUpOwnership", b.part)
-                        hidup.lootDone[b.m] = true
-                        stats.loot = stats.loot + 1
-                        n = n + 1
-                    end
-                elseif sasaran and antarKe(b.part, sasaran) then
-                    -- jalur Dimz
-                    hidup.lootDone[b.m] = true
-                    stats.loot = stats.loot + 1
-                    n = n + 1
-                end
-                task.wait(0.1)
-                if n >= 20 then break end
-            end
-            if n > 0 then
-                mode = (HID.antar == "mati") and ("ambil " .. n .. " barang")
-                    or ("antar " .. n .. " ke " .. HID.antar)
-            end
-            task.wait(0.2)
-        end)
-        task.wait(0.1)
-    end
-end)
-
--- Auto Scrap borongan lewat karung, disalin dari fitur Ghost Sack script Dimz,
--- rekaman 29 Desember 09:04. Satu putaran per barang, sekitar 0,5 detik:
---
---   InvokeServer("AttemptDrag", <part>)   dicoba, boleh gagal, tetap dilanjut
---   FireServer("StoreItem", <Model barang>)
---   FireServer("DropItem")                tanpa argumen apa pun
---
--- Old Sack wajib dipegang, dan attribute Max-nya 5, jadi karung menampung lima
--- barang. Yang terukur: barang masuk karung tanpa batas jarak, sedangkan
--- DropItem menjatuhkannya di tempat pemain berdiri. Jadi berdirilah di
--- penggiling, lalu barang dari seluruh peta mengalir ke situ.
---
--- Catatan: pada rekaman, AttemptDrag sempat dibalas false tapi StoreItem tetap
--- dikirim dan tetap berhasil, jadi balasannya memang tidak perlu ditunggu.
-task.spawn(function()
-    while alive do
-        pcall(function()
-            if not S.AutoSack then task.wait(0.4) return end
-            if not network() then task.wait(1) return end
-            if not hrp() then task.wait(0.5) return end
-
-            if not heldNamed("Sack") then
-                mode = "pegang Old Sack dulu"
-                task.wait(0.6)
-                return
-            end
-
-            local daftar = barangDekat(HID.lootRange, function(m)
-                if m:GetAttribute("Grabbed") == true then return false end
-                if next(HID.pilih) == nil then return true end
-                local it = m:GetAttribute("Item")
-                return type(it) == "string" and HID.pilih[it] == true
-            end)
-
-            local n = 0
-            for _, b in ipairs(daftar) do
-                if not (alive and S.AutoSack) then break end
-                invoke("AttemptDrag", b.part)
-                fire("StoreItem", b.m)
-                task.wait(HID.sackGap * 0.5)
-                fire("DropItem")
-                hidup.lootDone[b.m] = true
-                stats.loot = stats.loot + 1
-                n = n + 1
-                task.wait(HID.sackGap * 0.5)
-                if n >= 20 then break end
-            end
-            if n > 0 then mode = "karung " .. n .. " barang" end
-            task.wait(0.2)
-        end)
-        task.wait(0.1)
-    end
-end)
 
 -- Pengukur damage. Paket sekarang dikirim tanpa menunggu, jadi penurunan HP
 -- musuh tidak bisa lagi diukur tepat sesudah tiap paket. Pengukurannya
@@ -2524,6 +2467,40 @@ local mstroke = Instance.new("UIStroke", m)
 mstroke.Color = T.line
 mstroke.Thickness = 1
 
+-- Ukuran panel mengikuti layar, bukan angka tetap. Di layar sentuh panel dibuat
+-- hampir selebar layar dan kontrolnya diperbesar, karena jari butuh sasaran yang
+-- lebih besar daripada kursor. Flag sentuh disimpan sebagai attribute supaya
+-- komponen di bawah bisa membacanya tanpa variabel baru.
+sg:SetAttribute("Sentuh", UIS.TouchEnabled and not UIS.KeyboardEnabled)
+m.BackgroundTransparency = 0.18
+
+local function ukurPanel()
+    local cam = Workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(1366, 768)
+    local sentuh = sg:GetAttribute("Sentuh") == true
+    local w = math.clamp(math.floor(vp.X * (sentuh and 0.94 or 0.46)), 300, 700)
+    local h = math.clamp(math.floor(vp.Y * (sentuh and 0.74 or 0.72)), 280, 580)
+    if m:GetAttribute("Lipat") == true then return end
+    m.Size = UDim2.fromOffset(w, h)
+    local px = math.floor((vp.X - w) / 2)
+    local py = math.floor((vp.Y - h) / 2)
+    if m:GetAttribute("Digeser") ~= true then
+        m.Position = UDim2.fromOffset(math.max(8, px), math.max(8, py))
+    end
+end
+ukurPanel()
+do
+    local cam = Workspace.CurrentCamera
+    if cam then
+        bind(cam:GetPropertyChangedSignal("ViewportSize"), ukurPanel)
+    end
+    bind(Workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+        local c = Workspace.CurrentCamera
+        if c then bind(c:GetPropertyChangedSignal("ViewportSize"), ukurPanel) end
+        ukurPanel()
+    end)
+end
+
 -- ---------- HUD kecil ----------
 -- Panel tempel yang ringan: jumlah musuh di dalam jangkauan auto shot, bukti
 -- tumpukan pasif senjata pamungkas, dan laju paket yang lolos server. Sengaja
@@ -2652,7 +2629,103 @@ ver.Text = "100 Days at Sea"
 ver.Parent = bar
 
 -- Satu tabel untuk keadaan tampilan, supaya tidak menambah banyak local.
-local UIX = { kecil = false, penuh = m.Size }
+local UIX = { kecil = false, penuh = m.Size, tembus = 0.25, kaca = {}, seksi = {} }
+
+-- Keadaan yang artinya "tidak sedang mengerjakan apa pun". Dulu kata-kata ini
+-- ikut dicetak dan berganti berkali-kali tiap detik, itulah sumber rasa pusing.
+UIX.diam = {
+    ["idle"] = true, ["no network"] = true, ["tidak ada musuh"] = true,
+    ["tidak ada senjata"] = true, ["senjata sibuk"] = true,
+    ["tangan manual"] = true, ["pegang Old Sack dulu"] = true,
+}
+-- fitur yang dipin ke Akses Cepat di halaman Main
+UIX.pin = {
+    AutoShot = true, Chest = true, AutoHeal = true, AutoEat = true,
+    AutoFish = true, ESP = true, PlayerESP = true, FishESP = true,
+    ReefESP = true, NoFog = true,
+}
+UIX.nama = {
+    AutoShot = "Auto Shot", Chest = "Auto Chests", AutoHeal = "Auto Heal",
+    AutoEat = "Auto Eat", AutoFish = "Auto Fishing", Fly = "Fly",
+    Speed = "Speed", ESP = "Item ESP", PlayerESP = "Player ESP",
+    FishESP = "Fish Finder", ReefESP = "ESP Terumbu", NoFog = "No Fog",
+    NoShadow = "No Shadow", ExploitWeapon = "Exploit Weapon",
+}
+UIX.modeTampil = function()
+    if UIX.diam[mode] then return "siap" end
+    return mode
+end
+UIX.pesanTampil = function()
+    if (os.clock() - (stats.logT or 0)) > 5 then return "" end
+    return logLine
+end
+
+-- Chip fitur aktif di HUD. Bukan sekadar penanda: ditekan, fiturnya mati, jadi
+-- tidak perlu membuka panel dan mencari tabnya hanya untuk mematikan sesuatu.
+do
+    hud.Size = UDim2.fromOffset(212, 112)
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.new(1, -16, 0, 42)
+    bar.Position = UDim2.fromOffset(8, 66)
+    bar.BackgroundTransparency = 1
+    bar.Parent = hud
+    local gr = Instance.new("UIGridLayout", bar)
+    gr.CellSize = UDim2.new(0.5, -3, 0, 18)
+    gr.CellPadding = UDim2.fromOffset(6, 4)
+    gr.SortOrder = Enum.SortOrder.LayoutOrder
+
+    local kolam = {}
+    UIX.segarChip = function()
+        local hidupKey = {}
+        for k, v in pairs(S) do
+            if v == true and UIX.nama[k] then hidupKey[#hidupKey+1] = k end
+        end
+        table.sort(hidupKey)
+        for i = 1, math.max(#hidupKey, #kolam) do
+            local c = kolam[i]
+            if not c and hidupKey[i] then
+                c = Instance.new("TextButton")
+                c.BackgroundColor3 = T.card2
+                c.BorderSizePixel = 0
+                c.AutoButtonColor = false
+                c.Font = Enum.Font.GothamBold
+                c.TextSize = 10
+                c.TextColor3 = T.acc
+                c.TextTruncate = Enum.TextTruncate.AtEnd
+                c.LayoutOrder = i
+                c.Parent = bar
+                Instance.new("UICorner", c).CornerRadius = UDim.new(1, 0)
+                c.MouseButton1Click:Connect(function()
+                    local key = c:GetAttribute("Kunci")
+                    if key and S[key] ~= nil then
+                        S[key] = false
+                        say("%s dimatikan lewat chip", UIX.nama[key] or key)
+                        if UIX.repaintAll then UIX.repaintAll() end
+                        UIX.segarChip()
+                    end
+                end)
+                kolam[i] = c
+            end
+            if c then
+                local key = hidupKey[i]
+                if key then
+                    c:SetAttribute("Kunci", key)
+                    c.Text = UIX.nama[key]
+                    c.Visible = true
+                else
+                    c.Visible = false
+                end
+            end
+        end
+    end
+
+    task.spawn(function()
+        while alive do
+            pcall(UIX.segarChip)
+            task.wait(0.4)
+        end
+    end)
+end
 
 -- Kotak cari. Dengan tujuh halaman dan puluhan pengaturan, mencari lebih cepat
 -- daripada mengingat sebuah fitur ada di halaman mana.
@@ -2718,6 +2791,7 @@ do
     local tutup = tombolBar("x", -14)
     kecil.MouseButton1Click:Connect(function()
         UIX.kecil = not UIX.kecil
+        m:SetAttribute("Lipat", UIX.kecil)
         if UIX.kecil then
             UIX.penuh = m.Size
             m.Size = UDim2.fromOffset(UIX.penuh.X.Offset, 52)
@@ -2733,7 +2807,7 @@ end
 
 -- ---------- sidebar ----------
 local side = Instance.new("Frame")
-side.Size = UDim2.new(0, 150, 1, -110)
+side.Size = UDim2.new(0, (sg:GetAttribute("Sentuh") == true) and 108 or 150, 1, -110)
 side.Position = UDim2.fromOffset(10, 60)
 side.BackgroundColor3 = T.side
 side.BorderSizePixel = 0
@@ -2747,8 +2821,8 @@ sidePad.PaddingLeft = UDim.new(0, 8)
 sidePad.PaddingRight = UDim.new(0, 8)
 
 local body = Instance.new("Frame")
-body.Size = UDim2.new(1, -178, 1, -110)
-body.Position = UDim2.fromOffset(168, 60)
+body.Size = UDim2.new(1, (sg:GetAttribute("Sentuh") == true) and -136 or -178, 1, -110)
+body.Position = UDim2.fromOffset((sg:GetAttribute("Sentuh") == true) and 126 or 168, 60)
 body.BackgroundTransparency = 1
 body.Parent = m
 
@@ -2863,6 +2937,9 @@ end
 
 -- ---------- widget ----------
 local repaints = {}
+UIX.repaintAll = function()
+    for _, f in ipairs(repaints) do pcall(f) end
+end
 local ord = 0
 local function nextOrd() ord = ord + 1; return ord end
 
@@ -2883,6 +2960,20 @@ local function judul(page, txt)
     l:SetAttribute("Hdr", true)
     l:SetAttribute("Tutup", false)
 
+    -- Hitungan fitur aktif di dalam seksi, supaya melipat tidak berarti
+    -- kehilangan informasi.
+    local hitung = Instance.new("TextLabel")
+    hitung.Size = UDim2.fromOffset(90, 20)
+    hitung.AnchorPoint = Vector2.new(1, 0.5)
+    hitung.Position = UDim2.new(1, -26, 0.5, 0)
+    hitung.BackgroundTransparency = 1
+    hitung.Font = Enum.Font.Gotham
+    hitung.TextSize = 11
+    hitung.TextColor3 = T.ok
+    hitung.TextXAlignment = Enum.TextXAlignment.Right
+    hitung.Text = ""
+    hitung.Parent = l
+
     local tanda = Instance.new("TextLabel")
     tanda.Size = UDim2.fromOffset(20, 20)
     tanda.AnchorPoint = Vector2.new(1, 0.5)
@@ -2894,6 +2985,9 @@ local function judul(page, txt)
     tanda.Text = "-"
     tanda.Parent = l
 
+    l:SetAttribute("Kunci", "")
+    UIX.seksi[#UIX.seksi+1] = { hdr = l, lbl = hitung, kunci = {} }
+
     l.MouseButton1Click:Connect(function()
         local tutup = not l:GetAttribute("Tutup")
         l:SetAttribute("Tutup", tutup)
@@ -2903,14 +2997,23 @@ local function judul(page, txt)
     return l
 end
 
+-- Tiap kartu ikut daftar kaca, supaya slider transparansi di Config bisa
+-- mengubah semuanya sekaligus tanpa menyisir pohon GUI.
 local function kartu(page, tinggi)
     local f = Instance.new("Frame")
+    if sg:GetAttribute("Sentuh") == true then tinggi = tinggi + 10 end
     f.Size = UDim2.new(1, 0, 0, tinggi)
     f.BackgroundColor3 = T.card
+    f.BackgroundTransparency = UIX.tembus or 0.25
     f.BorderSizePixel = 0
     f.LayoutOrder = nextOrd()
     f.Parent = page
     Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
+    local st = Instance.new("UIStroke", f)
+    st.Color = T.line
+    st.Thickness = 1
+    st.Transparency = 0.35
+    UIX.kaca[#UIX.kaca+1] = f
     return f
 end
 
@@ -2970,9 +3073,157 @@ local function saklar(page, key, nama, ket)
     hit.MouseButton1Click:Connect(function()
         S[key] = not S[key]
         cat()
+        if UIX.hitungSeksi then UIX.hitungSeksi() end
     end)
     repaints[#repaints+1] = cat
+
+    -- didaftarkan ke seksi terakhir, supaya judul seksi bisa menampilkan
+    -- berapa fitur di dalamnya yang sedang hidup
+    local sk = UIX.seksi[#UIX.seksi]
+    if sk then sk.kunci[#sk.kunci+1] = key end
     return cat
+end
+
+-- Saklar untuk boolean yang tidak tinggal di tabel S, misalnya LAST_HIT.
+-- Bentuknya sengaja sama persis dengan saklar biasa: dulu hal yang sama
+-- ditampilkan sebagai tombol ON/OFF, dan dua bentuk untuk satu arti itulah
+-- yang bikin panel terasa membingungkan.
+local function saklarVar(page, nama, ket, ambil, pasang)
+    local f = kartu(page, ket and 58 or 44)
+    local judulTxt = teks(f, nama, 13, T.text, 14, ket and 10 or 14, -80, true)
+    if ket then teks(f, ket, 11, T.dim, 14, 30, -80) end
+
+    local track = Instance.new("Frame")
+    track.Size = UDim2.fromOffset(42, 22)
+    track.AnchorPoint = Vector2.new(1, 0.5)
+    track.Position = UDim2.new(1, -14, 0.5, 0)
+    track.BackgroundColor3 = T.off
+    track.BorderSizePixel = 0
+    track.Parent = f
+    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.fromOffset(16, 16)
+    knob.Position = UDim2.fromOffset(3, 3)
+    knob.BackgroundColor3 = Color3.fromRGB(245, 245, 245)
+    knob.BorderSizePixel = 0
+    knob.Parent = track
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+    local function cat()
+        local on = ambil() == true
+        track.BackgroundColor3 = on and T.acc or T.off
+        knob.Position = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
+        judulTxt.TextColor3 = on and T.acc or T.text
+    end
+    cat()
+
+    local hit = Instance.new("TextButton")
+    hit.Size = UDim2.fromScale(1, 1)
+    hit.BackgroundTransparency = 1
+    hit.Text = ""
+    hit.Parent = f
+    hit.MouseButton1Click:Connect(function()
+        pasang(not (ambil() == true))
+        cat()
+        if UIX.hitungSeksi then UIX.hitungSeksi() end
+    end)
+    repaints[#repaints+1] = cat
+
+    local sk = UIX.seksi[#UIX.seksi]
+    if sk then sk.kunci[#sk.kunci+1] = ambil end
+    return cat
+end
+
+-- Dropdown. Satu komponen untuk semua pilihan, menggantikan tombol yang dulu
+-- harus ditekan berulang kali untuk berganti nilai. Mode banyak dipakai untuk
+-- memilih target ESP, di situ tiap baris berlaku seperti centang.
+local function dropdown(page, nama, ket, opsi, ambil, pasang, banyak)
+    local tinggiTutup = 58
+    local barisT = (sg:GetAttribute("Sentuh") == true) and 34 or 28
+    local f = kartu(page, tinggiTutup)
+    local dasar = f.Size.Y.Offset
+    teks(f, nama, 13, T.text, 14, 10, -150, true)
+    if ket then teks(f, ket, 11, T.dim, 14, 30, -150) end
+
+    local tombolPilih = Instance.new("TextButton")
+    tombolPilih.Size = UDim2.fromOffset(132, 28)
+    tombolPilih.AnchorPoint = Vector2.new(1, 0)
+    tombolPilih.Position = UDim2.new(1, -14, 0, 14)
+    tombolPilih.BackgroundColor3 = T.card2
+    tombolPilih.BorderSizePixel = 0
+    tombolPilih.AutoButtonColor = false
+    tombolPilih.Font = Enum.Font.GothamBold
+    tombolPilih.TextSize = 11
+    tombolPilih.TextColor3 = T.acc
+    tombolPilih.Parent = f
+    Instance.new("UICorner", tombolPilih).CornerRadius = UDim.new(0, 8)
+
+    local kotak = Instance.new("Frame")
+    kotak.Size = UDim2.new(1, -28, 0, barisT * #opsi)
+    kotak.Position = UDim2.fromOffset(14, dasar)
+    kotak.BackgroundTransparency = 1
+    kotak.Visible = false
+    kotak.Parent = f
+    local kotakList = Instance.new("UIListLayout", kotak)
+    kotakList.Padding = UDim.new(0, 2)
+
+    local baris = {}
+    local function catJudul()
+        if banyak then
+            local n = 0
+            for _, o in ipairs(opsi) do
+                if ambil(o[1]) then n = n + 1 end
+            end
+            tombolPilih.Text = string.format("%d dari %d", n, #opsi)
+        else
+            local v = ambil()
+            local nm = tostring(v)
+            for _, o in ipairs(opsi) do
+                if o[1] == v then nm = o[2] end
+            end
+            tombolPilih.Text = string.upper(nm)
+        end
+        for _, b in ipairs(baris) do
+            local hidup = banyak and ambil(b.nilai) or (ambil() == b.nilai)
+            b.btn.TextColor3 = hidup and T.acc or T.dim
+            b.btn.BackgroundColor3 = hidup and T.card2 or T.card
+            b.btn.BackgroundTransparency = hidup and 0.1 or 0.5
+        end
+    end
+
+    for _, o in ipairs(opsi) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(1, 0, 0, barisT - 2)
+        b.BackgroundColor3 = T.card
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.Font = Enum.Font.Gotham
+        b.TextSize = 11
+        b.TextXAlignment = Enum.TextXAlignment.Left
+        b.Text = "   " .. o[2]
+        b.Parent = kotak
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        baris[#baris+1] = { btn = b, nilai = o[1] }
+        b.MouseButton1Click:Connect(function()
+            if banyak then
+                pasang(o[1], not ambil(o[1]))
+            else
+                pasang(o[1])
+            end
+            catJudul()
+        end)
+    end
+
+    tombolPilih.MouseButton1Click:Connect(function()
+        local buka = not kotak.Visible
+        kotak.Visible = buka
+        f.Size = UDim2.new(1, 0, 0, buka and (dasar + barisT * #opsi + 10) or dasar)
+    end)
+
+    catJudul()
+    repaints[#repaints+1] = catJudul
+    return catJudul
 end
 
 -- geser nilai angka
@@ -3121,18 +3372,40 @@ local function tombol(page, nama, ket, fn)
 end
 
 -- ---------- halaman ----------
+-- Lima tab saja. Chests dan Movement dulu hampir kosong, jadi keduanya ikut
+-- masuk ke tab Dunia bersama ESP dan pencahayaan.
 local pMain   = tab("main",   "Main")
 local pCombat = tab("combat", "Combat")
-local pChest  = tab("chest",  "Chests")
 local pHidup  = tab("hidup",  "Survival")
-local pMove   = tab("move",   "Movement")
-local pVisual = tab("visual", "Visual")
+local pVisual = tab("dunia",  "Dunia")
 local pConfig = tab("config", "Config")
+local pChest  = pVisual
+local pMove   = pVisual
 
 -- Penyaring. Satu fungsi yang menentukan kartu mana yang terlihat, dengan dua
 -- aturan sekaligus: kata yang sedang dicari, dan seksi yang sedang dilipat.
 -- Saat kotak cari terisi, seksi yang terlipat ikut dibuka supaya hasil yang
 -- cocok tidak tersembunyi, dan tiap tab memperlihatkan jumlah kecocokannya.
+-- Judul seksi menampilkan berapa saklar di dalamnya yang hidup, jadi seksi
+-- yang terlipat tetap memberi tahu keadaannya.
+UIX.hitungSeksi = function()
+    for _, sk in ipairs(UIX.seksi) do
+        local n = 0
+        for _, k in ipairs(sk.kunci) do
+            if type(k) == "function" then
+                local ok2, v = pcall(k)
+                if ok2 and v == true then n = n + 1 end
+            elseif S[k] == true then
+                n = n + 1
+            end
+        end
+        if sk.lbl then
+            sk.lbl.Text = (n > 0) and (tostring(n) .. " aktif") or ""
+        end
+    end
+end
+repaints[#repaints+1] = function() UIX.hitungSeksi() end
+
 UIX.terapkan = function()
     local kata = string.lower(UIX.cari and UIX.cari.Text or "")
     for id, page in pairs(pages) do
@@ -3182,8 +3455,10 @@ end
 -- kepingan membaca S yang sama dengan saklar panjangnya, jadi keduanya selalu
 -- menunjukkan keadaan yang sama.
 judul(pMain, "Akses Cepat")
+-- Isinya tidak lagi tetap. Pemain memilih sendiri fitur mana yang dipin lewat
+-- dropdown Isi Akses Cepat di tab Config, jadi panel ikut kebiasaan pemakainya.
 do
-    local f = kartu(pMain, 274)
+    local f = kartu(pMain, 280)
     local pad = Instance.new("UIPadding", f)
     pad.PaddingTop = UDim.new(0, 12)
     pad.PaddingLeft = UDim.new(0, 12)
@@ -3193,59 +3468,82 @@ do
     gr.CellPadding = UDim2.fromOffset(10, 10)
     gr.SortOrder = Enum.SortOrder.LayoutOrder
 
-    local daftar = {
-        { "AutoShot", "Auto Shot" },
-        { "Chest", "Auto Chests" },
-        { "AutoHeal", "Auto Heal" },
-        { "AutoEat", "Auto Eat" },
-        { "AutoFish", "Auto Fishing" },
-        { "AutoLoot", "Auto Collect" },
-        { "Fly", "Fly" },
-        { "ESP", "Item ESP" },
-        { "PlayerESP", "Player ESP" },
-        { "FishESP", "Fish Finder" },
-    }
-    for i, d in ipairs(daftar) do
-        local key, label = d[1], d[2]
-        local b = Instance.new("TextButton")
-        b.BackgroundColor3 = T.card2
-        b.BorderSizePixel = 0
-        b.AutoButtonColor = false
-        b.Font = Enum.Font.GothamBold
-        b.TextSize = 12
-        b.TextColor3 = T.dim
-        b.TextXAlignment = Enum.TextXAlignment.Left
-        b.Text = "        " .. label
-        b.LayoutOrder = i
-        b.Parent = f
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 9)
+    local kolam = {}
 
-        local lampu = Instance.new("Frame")
-        lampu.Size = UDim2.fromOffset(8, 8)
-        lampu.Position = UDim2.new(0, 14, 0.5, -4)
-        lampu.BackgroundColor3 = T.off
-        lampu.BorderSizePixel = 0
-        lampu.Parent = b
-        Instance.new("UICorner", lampu).CornerRadius = UDim.new(1, 0)
-
-        local function cat()
-            local on = S[key] == true
-            b.TextColor3 = on and T.acc or T.dim
-            lampu.BackgroundColor3 = on and T.acc or T.off
+    UIX.segarPin = function()
+        local urut = {}
+        for k in pairs(UIX.nama) do
+            if UIX.pin[k] then urut[#urut+1] = k end
         end
-        cat()
-        b.MouseButton1Click:Connect(function()
-            S[key] = not S[key]
-            for _, g in ipairs(repaints) do pcall(g) end
-        end)
-        repaints[#repaints+1] = cat
+        table.sort(urut, function(x, y) return UIX.nama[x] < UIX.nama[y] end)
+
+        for i = 1, math.max(#urut, #kolam) do
+            local b = kolam[i]
+            if not b and urut[i] then
+                b = Instance.new("TextButton")
+                b.BackgroundColor3 = T.card2
+                b.BorderSizePixel = 0
+                b.AutoButtonColor = false
+                b.Font = Enum.Font.GothamBold
+                b.TextSize = 12
+                b.TextColor3 = T.dim
+                b.TextXAlignment = Enum.TextXAlignment.Left
+                b.LayoutOrder = i
+                b.Parent = f
+                Instance.new("UICorner", b).CornerRadius = UDim.new(0, 9)
+
+                local lampu = Instance.new("Frame")
+                lampu.Name = "Lampu"
+                lampu.Size = UDim2.fromOffset(8, 8)
+                lampu.Position = UDim2.new(0, 14, 0.5, -4)
+                lampu.BackgroundColor3 = T.off
+                lampu.BorderSizePixel = 0
+                lampu.Parent = b
+                Instance.new("UICorner", lampu).CornerRadius = UDim.new(1, 0)
+
+                b.MouseButton1Click:Connect(function()
+                    local key = b:GetAttribute("Kunci")
+                    if key and S[key] ~= nil then
+                        S[key] = not S[key]
+                        if UIX.repaintAll then UIX.repaintAll() end
+                    end
+                end)
+                kolam[i] = b
+            end
+            if b then
+                local key = urut[i]
+                if key then
+                    b:SetAttribute("Kunci", key)
+                    b.Text = "        " .. UIX.nama[key]
+                    b.Visible = true
+                else
+                    b.Visible = false
+                end
+            end
+        end
+
+        local baris = math.ceil(math.max(#urut, 1) / 2)
+        f.Size = UDim2.new(1, 0, 0, baris * 52 + 16)
     end
+
+    -- warna lampu mengikuti keadaan saklar
+    repaints[#repaints+1] = function()
+        for _, b in ipairs(kolam) do
+            if b and b.Parent and b.Visible then
+                local key = b:GetAttribute("Kunci")
+                local on = key and S[key] == true
+                b.TextColor3 = on and T.acc or T.dim
+                local lampu = b:FindFirstChild("Lampu")
+                if lampu then lampu.BackgroundColor3 = on and T.acc or T.off end
+            end
+        end
+    end
+
+    UIX.segarPin()
 end
 
+
 judul(pMain, "Gerak")
-saklar(pMain, "Fly", "Fly  [C]", "WASD, Space naik, Ctrl turun, Shift dua kali lipat")
-geser(pMain, "Kecepatan Terbang", "studs per detik, Shift menggandakannya", 20, 400, 10,
-    function() return FLY_SPEED end, function(v) FLY_SPEED = v end, "%d")
 saklar(pMain, "Speed", "Movement Speed", "WalkSpeed dipatok terus, kebal reset dari game")
 geser(pMain, "Kecepatan Jalan", "WalkSpeed, bawaan game 16", 16, 200, 2,
     function() return WALK_SPEED end, function(v) WALK_SPEED = v end, "%d")
@@ -3307,94 +3605,18 @@ geser(pCombat, "Max Targets", "batas musuh per putaran di mode Serbu, batas titi
 saklar(pCombat, "ExploitWeapon", "Exploit Weapon",
     "patok Reloading, CanFire, Energy, dan stok peluru, jadi client tidak pernah menghalangi")
 
-local modeCard = kartu(pCombat, 58)
-teks(modeCard, "Mode Tembak", 13, T.text, 14, 10, -140, true)
-local modeKet = teks(modeCard, "", 11, T.dim, 14, 30, -140)
-local modeBtn = Instance.new("TextButton")
-modeBtn.Size = UDim2.fromOffset(120, 26)
-modeBtn.AnchorPoint = Vector2.new(1, 0.5)
-modeBtn.Position = UDim2.new(1, -14, 0.5, 0)
-modeBtn.BackgroundColor3 = T.card2
-modeBtn.BorderSizePixel = 0
-modeBtn.AutoButtonColor = false
-modeBtn.Font = Enum.Font.GothamBold
-modeBtn.TextSize = 11
-modeBtn.TextColor3 = T.acc
-modeBtn.Parent = modeCard
-Instance.new("UICorner", modeBtn).CornerRadius = UDim.new(0, 8)
-local function catMode()
-    if SHOT_MODE == "serbu" then
-        modeBtn.Text = "SERBU"
-        modeKet.Text = "damage penuh ke tiap musuh, bergantian secepat server mengizinkan"
-    elseif SHOT_MODE == "sapu" then
-        modeBtn.Text = "SAPU"
-        modeKet.Text = "satu paket banyak titik, damage dibagi, semua turun bareng"
-    else
-        modeBtn.Text = "PINTAR"
-        modeKet.Text = "kombo: titik dihitung lintas paket agar sebanyak mungkin mati"
-    end
-end
-catMode()
-modeBtn.MouseButton1Click:Connect(function()
-    SHOT_MODE = (SHOT_MODE == "serbu") and "pintar"
-        or (SHOT_MODE == "pintar") and "sapu"
-        or "serbu"
-    catMode()
-end)
+dropdown(pCombat, "Mode Tembak",
+    "serbu paling cepat, sapu serentak banyak titik, pintar menghitung titik",
+    { { "serbu", "Serbu" }, { "pintar", "Pintar" }, { "sapu", "Sapu" } },
+    function() return SHOT_MODE end, function(v) SHOT_MODE = v end)
+dropdown(pCombat, "Mode Bidik",
+    "titik kena bisa mengenai dari jauh, moncong hanya yang dekat",
+    { { "target", "Titik Kena" }, { "moncong", "Moncong" } },
+    function() return AIM_MODE end, function(v) AIM_MODE = v end)
+saklarVar(pCombat, "Rotasi Senjata",
+    "senjata baru jatahnya langsung utuh, celah sniper tertambal",
+    function() return ROTASI_GUN end, function(v) ROTASI_GUN = v end)
 
-local catAim, catEquip
-local aimCard = kartu(pCombat, 58)
-teks(aimCard, "Mode Bidik", 13, T.text, 14, 10, -140, true)
-local aimKet = teks(aimCard, "", 11, T.dim, 14, 30, -140)
-local aimBtn = Instance.new("TextButton")
-aimBtn.Size = UDim2.fromOffset(120, 26)
-aimBtn.AnchorPoint = Vector2.new(1, 0.5)
-aimBtn.Position = UDim2.new(1, -14, 0.5, 0)
-aimBtn.BackgroundColor3 = T.card2
-aimBtn.BorderSizePixel = 0
-aimBtn.AutoButtonColor = false
-aimBtn.Font = Enum.Font.GothamBold
-aimBtn.TextSize = 11
-aimBtn.TextColor3 = T.acc
-aimBtn.Parent = aimCard
-Instance.new("UICorner", aimBtn).CornerRadius = UDim.new(0, 8)
-catAim = function()
-    local t = (AIM_MODE == "target")
-    aimBtn.Text = t and "TITIK KENA" or "MONCONG"
-    aimKet.Text = t and "CFrame ditaruh di Hitbox musuh, bisa kena dari jauh"
-                    or "CFrame ditaruh di moncong, hanya kena musuh yang dekat"
-end
-catAim()
-aimBtn.MouseButton1Click:Connect(function()
-    AIM_MODE = (AIM_MODE == "target") and "moncong" or "target"
-    catAim()
-end)
-
-local rotCard = kartu(pCombat, 58)
-teks(rotCard, "Rotasi Senjata", 13, T.text, 14, 10, -140, true)
-teks(rotCard, "senjata baru jatahnya langsung utuh, celah sniper tertambal", 11, T.dim, 14, 30, -140)
-local rotBtn = Instance.new("TextButton")
-rotBtn.Size = UDim2.fromOffset(120, 26)
-rotBtn.AnchorPoint = Vector2.new(1, 0.5)
-rotBtn.Position = UDim2.new(1, -14, 0.5, 0)
-rotBtn.BackgroundColor3 = T.card2
-rotBtn.BorderSizePixel = 0
-rotBtn.AutoButtonColor = false
-rotBtn.Font = Enum.Font.GothamBold
-rotBtn.TextSize = 11
-rotBtn.Parent = rotCard
-Instance.new("UICorner", rotBtn).CornerRadius = UDim.new(0, 8)
-local function catRot()
-    rotBtn.Text = ROTASI_GUN and "ON" or "OFF"
-    rotBtn.TextColor3 = ROTASI_GUN and T.ok or T.dim
-end
-catRot()
-rotBtn.MouseButton1Click:Connect(function()
-    ROTASI_GUN = not ROTASI_GUN
-    catRot()
-end)
--- ikut disegarkan sesudah preset dimuat, supaya teksnya tidak berbohong
-repaints[#repaints+1] = catRot
 
 judul(pCombat, "Rotasi Preset")
 
@@ -3511,224 +3733,33 @@ geser(pCombat, "Serahkan di HP", "persen darah, 0 berarti sniper hanya masuk kal
 geser(pCombat, "Ambang Rotasi", "penolakan beruntun sebelum ganti senjata, 1 paling mulus",
     1, 12, 1, function() return ROT_AMBANG end, function(v) ROT_AMBANG = v end, "%d")
 
-local lhCard = kartu(pCombat, 58)
-teks(lhCard, "Last Hit Sniper", 13, T.text, 14, 10, -140, true)
-teks(lhCard, "musuh sekarat ditutup sniper, biar pasif damage-nya menumpuk", 11, T.dim, 14, 30, -140)
-local lhBtn = Instance.new("TextButton")
-lhBtn.Size = UDim2.fromOffset(120, 26)
-lhBtn.AnchorPoint = Vector2.new(1, 0.5)
-lhBtn.Position = UDim2.new(1, -14, 0.5, 0)
-lhBtn.BackgroundColor3 = T.card2
-lhBtn.BorderSizePixel = 0
-lhBtn.AutoButtonColor = false
-lhBtn.Font = Enum.Font.GothamBold
-lhBtn.TextSize = 11
-lhBtn.Parent = lhCard
-Instance.new("UICorner", lhBtn).CornerRadius = UDim.new(0, 8)
-local function catLh()
-    lhBtn.Text = LAST_HIT and "ON" or "OFF"
-    lhBtn.TextColor3 = LAST_HIT and T.ok or T.dim
-end
-catLh()
-lhBtn.MouseButton1Click:Connect(function()
-    LAST_HIT = not LAST_HIT
-    catLh()
-end)
-repaints[#repaints+1] = catLh
-
-local equipCard = kartu(pCombat, 58)
-teks(equipCard, "Auto Equip Senjata", 13, T.text, 14, 10, -140, true)
-teks(equipCard, "ambil senjata dari Backpack kalau tangan kosong", 11, T.dim, 14, 30, -140)
-local equipBtn = Instance.new("TextButton")
-equipBtn.Size = UDim2.fromOffset(120, 26)
-equipBtn.AnchorPoint = Vector2.new(1, 0.5)
-equipBtn.Position = UDim2.new(1, -14, 0.5, 0)
-equipBtn.BackgroundColor3 = T.card2
-equipBtn.BorderSizePixel = 0
-equipBtn.AutoButtonColor = false
-equipBtn.Font = Enum.Font.GothamBold
-equipBtn.TextSize = 11
-equipBtn.Parent = equipCard
-Instance.new("UICorner", equipBtn).CornerRadius = UDim.new(0, 8)
-catEquip = function()
-    equipBtn.Text = AUTO_EQUIP and "ON" or "OFF"
-    equipBtn.TextColor3 = AUTO_EQUIP and T.ok or T.dim
-end
-catEquip()
-equipBtn.MouseButton1Click:Connect(function()
-    AUTO_EQUIP = not AUTO_EQUIP
-    catEquip()
-end)
-repaints[#repaints+1] = catEquip
+saklarVar(pCombat, "Last Hit Sniper",
+    "musuh sekarat ditutup sniper, biar pasif damage-nya menumpuk",
+    function() return LAST_HIT end, function(v) LAST_HIT = v end)
+saklarVar(pCombat, "Auto Equip Senjata",
+    "ambil senjata dari Backpack kalau tangan kosong",
+    function() return AUTO_EQUIP end, function(v) AUTO_EQUIP = v end)
 
 -- Survival
 judul(pHidup, "Auto Heal")
 saklar(pHidup, "AutoHeal", "Auto Heal",
-    "pegang Bandage lalu kirim dua paket Heal, satu Bandage sembuh 27 sampai 31 HP")
-geser(pHidup, "Heal di Bawah", "persen HP yang memicu penyembuhan",
-    10, 95, 5, function() return HID.healAt end, function(v) HID.healAt = v end, "%d%%")
+    "pegang Bandage lalu kirim dua paket Heal, dipicu saat HP di bawah 90 persen")
 
 judul(pHidup, "Auto Eat")
 saklar(pHidup, "AutoEat", "Auto Eat",
-    "makan barang di sekitar tanpa memegang apa pun, satu makanan menambah 6 Food")
-do
-    local b = tombol(pHidup, "Mode Makan", "", function(bb)
-        HID.eatMode = (HID.eatMode == "ambang") and "brutal" or "ambang"
-        bb.Text = (HID.eatMode == "ambang") and "    Mode Makan: AMBANG"
-            or "    Mode Makan: BRUTAL"
-    end)
-    b.Text = "    Mode Makan: AMBANG"
-end
-geser(pHidup, "Makan di Bawah", "khusus mode ambang, berhenti begitu Food mencapai angka ini",
-    20, 99, 1, function() return HID.eatAt end, function(v) HID.eatAt = v end, "%d")
-geser(pHidup, "Jangkauan Makan", "studs, barang di luar ini tidak dicoba",
-    10, 300, 10, function() return HID.eatRange end, function(v) HID.eatRange = v end, "%d")
+    "makan barang di sekitar tanpa memegang apa pun, dipicu saat Food di bawah 80")
+dropdown(pHidup, "Mode Makan", "ambang berhenti di angka 80, brutal makan terus",
+    { { "ambang", "Ambang 80" }, { "brutal", "Brutal" } },
+    function() return HID.eatMode end,
+    function(v) HID.eatMode = v end)
 
 judul(pHidup, "Auto Fishing")
 saklar(pHidup, "AutoFish", "Auto Fishing",
-    "cukup pegang Fishing Rod, lemparannya dikirim sendiri tiap putaran")
-geser(pHidup, "Jeda Lempar", "detik antar lemparan, DYHUB sekitar 2,2 detik",
-    0.2, 4, 0.1, function() return HID.fishGap end, function(v) HID.fishGap = v end, "%.1f s")
-geser(pHidup, "Jangkauan Kursor", "studs, titik kursor yang lebih jauh ditarik ke batas ini",
-    10, 150, 5, function() return HID.fishRange end, function(v) HID.fishRange = v end, "%d")
-geser(pHidup, "Sebaran Umpan", "studs, geseran acak titik umpan tiap paket, 0 berarti tepat di kursor",
-    0, 30, 1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end, "%d")
+    "cukup pegang Fishing Rod, lemparan dikirim tiap 0,7 detik ke titik kursor")
+geser(pHidup, "Sebaran Umpan",
+    "0 berarti tepat di kursor, 1 berarti sebaran selebar jangkauan lemparan",
+    0, 1, 0.1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end, "%.1f")
 
-judul(pHidup, "Auto Collect")
-saklar(pHidup, "AutoLoot", "Auto Collect",
-    "Grab lalu lepas kepemilikan, persis alur DYHUB, harpoon wajib dipegang")
-saklar(pHidup, "HarpoonOnly", "Hanya saat Harpoon",
-    "harpoon yang mengambil material, matikan kalau ada barang yang tidak butuh harpoon")
-do
-    local b = tombol(pHidup, "Antar Ke",
-        "barang dipindahkan ke tujuan, alur Bring Items, tanpa harpoon",
-        function(bb)
-            HID.antar = (HID.antar == "mati") and "pemain"
-                or (HID.antar == "pemain") and "bonfire"
-                or (HID.antar == "bonfire") and "grinder"
-                or (HID.antar == "grinder") and "terdekat"
-                or "mati"
-            bb.Text = "    Antar Ke: " .. string.upper(HID.antar)
-        end)
-    b.Text = "    Antar Ke: MATI"
-end
-geser(pHidup, "Jangkauan Ambil", "studs, DYHUB sendiri tidak membatasi jarak sama sekali",
-    100, 3000, 100, function() return HID.lootRange end, function(v) HID.lootRange = v end, "%d")
-
-judul(pHidup, "Auto Scrap Karung")
-saklar(pHidup, "AutoSack", "Auto Scrap Karung",
-    "pegang Old Sack lalu berdiri di penggiling, barang dari jauh mengalir ke situ")
-geser(pHidup, "Jeda Karung", "detik per barang, Dimz sekitar 0,5 detik",
-    0.2, 2, 0.1, function() return HID.sackGap end, function(v) HID.sackGap = v end, "%.1f s")
-
-judul(pHidup, "Pilih Material")
--- Tiap barang di dunia membawa attribute Item berisi namanya, misalnya
--- "Wood Plank", "Small Broken Crate", atau "Metal Scrap", dan sebagian membawa
--- Resource berisi "Wood" atau "Metal". Daftar di bawah dibangun dari barang
--- yang benar-benar ada di dunia saat ini, bukan dari daftar tebakan.
--- Kalau tidak ada satu pun yang dicentang, semua barang diambil.
-local pilihFrame = Instance.new("Frame")
-pilihFrame.Size = UDim2.new(1, 0, 0, 28)
-pilihFrame.BackgroundColor3 = T.card
-pilihFrame.BorderSizePixel = 0
-pilihFrame.LayoutOrder = nextOrd()
-pilihFrame.Parent = pHidup
-Instance.new("UICorner", pilihFrame).CornerRadius = UDim.new(0, 10)
-do
-    local ly = Instance.new("UIListLayout", pilihFrame)
-    ly.Padding = UDim.new(0, 2)
-    local pd = Instance.new("UIPadding", pilihFrame)
-    pd.PaddingTop = UDim.new(0, 6)
-    pd.PaddingBottom = UDim.new(0, 6)
-    pd.PaddingLeft = UDim.new(0, 10)
-    pd.PaddingRight = UDim.new(0, 10)
-end
-
-local function segarkanPilih()
-    for _, c in ipairs(pilihFrame:GetChildren()) do
-        if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
-    end
-
-    local jenis, urut = {}, {}
-    local df = Workspace:FindFirstChild("DebrisField")
-    if df then
-        for _, m in ipairs(df:GetChildren()) do
-            local it = m:GetAttribute("Item")
-            if type(it) == "string" then
-                if not jenis[it] then
-                    jenis[it] = { n = 0, res = m:GetAttribute("Resource") }
-                    urut[#urut+1] = it
-                end
-                jenis[it].n = jenis[it].n + 1
-            end
-        end
-    end
-    table.sort(urut)
-
-    if #urut == 0 then
-        local l = teks(pilihFrame, "tidak ada barang terbaca, tekan Segarkan lagi",
-            11, T.dim, 0, 0, -20)
-        l.Size = UDim2.new(1, -20, 0, 18)
-        pilihFrame.Size = UDim2.new(1, 0, 0, 34)
-        return
-    end
-
-    for _, nama in ipairs(urut) do
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.new(1, 0, 0, 20)
-        b.BackgroundTransparency = 1
-        b.AutoButtonColor = false
-        b.Font = Enum.Font.Gotham
-        b.TextSize = 11
-        b.TextXAlignment = Enum.TextXAlignment.Left
-        b.Parent = pilihFrame
-        local function cat()
-            local on = HID.pilih[nama] == true
-            b.TextColor3 = on and T.acc or T.dim
-            b.Text = string.format("%s  %s   %s%d di dunia",
-                on and "[x]" or "[  ]", nama,
-                jenis[nama].res and (tostring(jenis[nama].res) .. ", ") or "",
-                jenis[nama].n)
-        end
-        cat()
-        b.MouseButton1Click:Connect(function()
-            HID.pilih[nama] = not (HID.pilih[nama] == true) or nil
-            cat()
-        end)
-    end
-    pilihFrame.Size = UDim2.new(1, 0, 0, #urut * 22 + 12)
-end
-
-tombol(pHidup, "Segarkan Daftar", "baca ulang barang yang ada di dunia sekarang",
-    segarkanPilih)
-tombol(pHidup, "Centang Semua Kayu", "pilih semua barang yang Resource-nya Wood",
-    function()
-        local df = Workspace:FindFirstChild("DebrisField")
-        if df then
-            for _, m in ipairs(df:GetChildren()) do
-                local it, res = m:GetAttribute("Item"), m:GetAttribute("Resource")
-                if type(it) == "string" and res == "Wood" then HID.pilih[it] = true end
-            end
-        end
-        segarkanPilih()
-    end)
-tombol(pHidup, "Centang Semua Logam", "pilih semua barang yang Resource-nya Metal",
-    function()
-        local df = Workspace:FindFirstChild("DebrisField")
-        if df then
-            for _, m in ipairs(df:GetChildren()) do
-                local it, res = m:GetAttribute("Item"), m:GetAttribute("Resource")
-                if type(it) == "string" and res == "Metal" then HID.pilih[it] = true end
-            end
-        end
-        segarkanPilih()
-    end)
-tombol(pHidup, "Kosongkan Pilihan", "kosong berarti semua barang diambil",
-    function()
-        for k in pairs(HID.pilih) do HID.pilih[k] = nil end
-        segarkanPilih()
-    end)
-task.spawn(function() task.wait(2) pcall(segarkanPilih) end)
 
 -- Chests
 judul(pChest, "Farming")
@@ -3745,7 +3776,6 @@ judul(pMove, "Terbang")
 saklar(pMove, "Fly", "Fly  [C]", "WASD, Space naik, Ctrl turun, Shift dua kali lipat")
 geser(pMove, "Kecepatan Terbang", nil, 20, 400, 10,
     function() return FLY_SPEED end, function(v) FLY_SPEED = v end, "%d")
-saklar(pMove, "Speed", "Movement Speed", "WalkSpeed dipatok terus, kebal reset dari game")
 geser(pMove, "Kecepatan Jalan", nil, 16, 200, 2,
     function() return WALK_SPEED end, function(v) WALK_SPEED = v end, "%d")
 
@@ -3782,47 +3812,21 @@ hudBtn.MouseButton1Click:Connect(function()
 end)
 
 judul(pVisual, "ESP")
-saklar(pVisual, "ESP", "Item ESP", "loot biru, peti emas, makhluk merah, boss oranye, lengkap dengan jarak")
+saklar(pVisual, "ESP", "Item ESP", "penanda untuk benda dan makhluk di dunia")
+dropdown(pVisual, "Target ESP", "pilih apa saja yang ditandai saat Item ESP hidup",
+    { { "EspLoot", "Loot, biru" }, { "EspPeti", "Peti, emas" },
+      { "EspMakhluk", "Makhluk, merah" }, { "EspBoss", "Boss, oranye" } },
+    function(k) return S[k] == true end,
+    function(k, v) S[k] = v end, true)
 saklar(pVisual, "PlayerESP", "Player ESP", "pemain lain disorot ungu beserta jarak dan HP-nya")
 
 judul(pVisual, "Pencari Ikan Langka")
 saklar(pVisual, "FishESP", "Fish Finder", "membaca tabel makhluk milik client, tanpa membeli penanda")
-do
-    local c = kartu(pVisual, 58)
-    teks(c, "Mode Finder", 13, T.text, 14, 10, -140, true)
-    local ket = teks(c, "", 11, T.dim, 14, 30, -140)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.fromOffset(120, 26)
-    b.AnchorPoint = Vector2.new(1, 0.5)
-    b.Position = UDim2.new(1, -14, 0.5, 0)
-    b.BackgroundColor3 = T.card2
-    b.BorderSizePixel = 0
-    b.AutoButtonColor = false
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 11
-    b.TextColor3 = T.acc
-    b.Parent = c
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
-    local function cat()
-        if IKAN.mode == "boss" then
-            b.Text = "BOSS SAJA"
-            ket.Text = "hanya King dan boss lain, yang paling sepi di layar"
-        elseif IKAN.mode == "semua" then
-            b.Text = "SEMUA"
-            ket.Text = "semua makhluk di tabel, termasuk burung dan kepiting biasa"
-        else
-            b.Text = "LANGKA"
-            ket.Text = "boss dan ikan langka saja, hiu dan kepiting disembunyikan"
-        end
-    end
-    cat()
-    b.MouseButton1Click:Connect(function()
-        IKAN.mode = (IKAN.mode == "langka") and "boss"
-            or (IKAN.mode == "boss") and "semua" or "langka"
-        cat()
-    end)
-    repaints[#repaints+1] = cat
-end
+dropdown(pVisual, "Mode Finder",
+    "langka menyembunyikan hiu dan kepiting, boss paling sepi, semua paling ramai",
+    { { "langka", "Langka" }, { "boss", "Boss Saja" }, { "semua", "Semua" } },
+    function() return IKAN.mode end, function(v) IKAN.mode = v end)
+
 geser(pVisual, "Jangkauan Finder", "makhluk tetap terbaca client walau ribuan studs jauhnya",
     500, 20000, 500, function() return IKAN.range end, function(v) IKAN.range = v end, "%d")
 do
@@ -3971,14 +3975,28 @@ KON.angka = {
     { "WALK_SPEED", 16, 200, function() return WALK_SPEED end, function(v) WALK_SPEED = v end },
     { "RANGE", 100, 5000, function() return RANGE end, function(v) RANGE = v end },
     { "IKAN_RANGE", 500, 20000, function() return IKAN.range end, function(v) IKAN.range = v end },
-    { "healAt", 0, 100, function() return HID.healAt end, function(v) HID.healAt = v end },
-    { "fishGap", 0.2, 10, function() return HID.fishGap end, function(v) HID.fishGap = v end },
-    { "fishRange", 5, 200, function() return HID.fishRange end, function(v) HID.fishRange = v end },
-    { "fishAcak", 0, 40, function() return HID.fishAcak end, function(v) HID.fishAcak = v end },
-    { "eatAt", 0, 100, function() return HID.eatAt end, function(v) HID.eatAt = v end },
-    { "eatRange", 5, 300, function() return HID.eatRange end, function(v) HID.eatRange = v end },
-    { "lootRange", 50, 5000, function() return HID.lootRange end, function(v) HID.lootRange = v end },
-    { "sackGap", 0.1, 5, function() return HID.sackGap end, function(v) HID.sackGap = v end },
+    { "fishAcak", 0, 1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end },
+    { "tembus", 0, 0.9, function() return UIX.tembus end,
+        function(v)
+            UIX.tembus = v
+            m.BackgroundTransparency = math.min(0.6, v)
+            for _, f in ipairs(UIX.kaca) do
+                if f and f.Parent then f.BackgroundTransparency = v end
+            end
+        end },
+    { "skala", 0.7, 1.4, function() return UIX.skala or 1 end,
+        function(v)
+            UIX.skala = v
+            if not UIX.scaleObj then UIX.scaleObj = Instance.new("UIScale", m) end
+            UIX.scaleObj.Scale = v
+        end },
+    { "posX", -4000, 4000, function() return m.Position.X.Offset end,
+        function(v)
+            m:SetAttribute("Digeser", true)
+            m.Position = UDim2.fromOffset(v, m.Position.Y.Offset)
+        end },
+    { "posY", -4000, 4000, function() return m.Position.Y.Offset end,
+        function(v) m.Position = UDim2.fromOffset(m.Position.X.Offset, v) end },
 }
 
 KON.boolean = {
@@ -3995,20 +4013,19 @@ KON.pilihan = {
         function() return AIM_MODE end, function(v) AIM_MODE = v end },
     { "eatMode", { ambang = true, brutal = true },
         function() return HID.eatMode end, function(v) HID.eatMode = v end },
-    { "antar", { mati = true, pemain = true, bonfire = true, grinder = true, terdekat = true },
-        function() return HID.antar end, function(v) HID.antar = v end },
     { "fishMode", { langka = true, boss = true, semua = true },
         function() return IKAN.mode end, function(v) IKAN.mode = v end },
 }
 
 function KON.kumpul()
-    local d = { versi = 1, S = {}, N = {}, B = {}, P = {}, senjata = {}, bahan = {} }
+    local d = { versi = 2, S = {}, N = {}, B = {}, P = {}, senjata = {} }
     for k, v in pairs(S) do d.S[k] = (v == true) end
     for _, f in ipairs(KON.angka) do d.N[f[1]] = f[4]() end
     for _, f in ipairs(KON.boolean) do d.B[f[1]] = (f[2]() == true) end
     for _, f in ipairs(KON.pilihan) do d.P[f[1]] = f[3]() end
     for i, n in ipairs(PRESET.slot) do d.senjata[i] = n end
-    for n, v in pairs(HID.pilih) do if v then d.bahan[#d.bahan+1] = n end end
+    d.pin = {}
+    for k, v in pairs(UIX.pin) do if v then d.pin[#d.pin+1] = k end end
     d.finish = FINISH_NAMA
     return d
 end
@@ -4045,11 +4062,12 @@ function KON.terap(d)
             end
         end
     end
-    if type(d.bahan) == "table" then
-        HID.pilih = {}
-        for _, n in ipairs(d.bahan) do
-            if type(n) == "string" and #n > 0 and #n <= 40 then HID.pilih[n] = true end
+    if type(d.pin) == "table" then
+        UIX.pin = {}
+        for _, k in ipairs(d.pin) do
+            if type(k) == "string" and UIX.nama[k] then UIX.pin[k] = true end
         end
+        if UIX.segarPin then pcall(UIX.segarPin) end
     end
     if type(d.finish) == "string" and #d.finish > 0 and #d.finish <= 24 then
         FINISH_NAMA = d.finish
@@ -4335,7 +4353,54 @@ tombol(pConfig, "Segarkan Daftar Preset", "baca ulang folder ArchHub", function(
 end)
 KON.segar()
 
+judul(pConfig, "Akses Cepat")
+dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di kisi halaman Main",
+    { { "AutoShot", "Auto Shot" }, { "Chest", "Auto Chests" },
+      { "AutoHeal", "Auto Heal" }, { "AutoEat", "Auto Eat" },
+      { "AutoFish", "Auto Fishing" }, { "Fly", "Fly" }, { "Speed", "Speed" },
+      { "ESP", "Item ESP" }, { "PlayerESP", "Player ESP" },
+      { "FishESP", "Fish Finder" }, { "ReefESP", "ESP Terumbu" },
+      { "NoFog", "No Fog" }, { "NoShadow", "No Shadow" },
+      { "ExploitWeapon", "Exploit Weapon" } },
+    function(k) return UIX.pin[k] == true end,
+    function(k, v)
+        UIX.pin[k] = v or nil
+        if UIX.segarPin then pcall(UIX.segarPin) end
+    end, true)
+
 judul(pConfig, "Panel")
+geser(pConfig, "Transparansi Panel", "0 pekat, 0,9 nyaris tembus pandang",
+    0, 0.9, 0.05, function() return UIX.tembus end,
+    function(v)
+        UIX.tembus = v
+        m.BackgroundTransparency = math.min(0.6, v)
+        for _, f in ipairs(UIX.kaca) do
+            if f and f.Parent then f.BackgroundTransparency = v end
+        end
+    end, "%.2f")
+geser(pConfig, "Skala Panel", "perbesar atau perkecil seluruh isi panel",
+    0.7, 1.4, 0.05, function() return UIX.skala or 1 end,
+    function(v)
+        UIX.skala = v
+        if not UIX.scaleObj then
+            UIX.scaleObj = Instance.new("UIScale", m)
+        end
+        UIX.scaleObj.Scale = v
+    end, "%.2f")
+tombol(pConfig, "Matikan Semua Fitur  [Delete]", "semua saklar dikembalikan ke mati sekaligus",
+    function(b)
+        local n = 0
+        for k, v in pairs(S) do
+            if v == true and UIX.nama[k] then S[k] = false n = n + 1 end
+        end
+        if UIX.repaintAll then UIX.repaintAll() end
+        if UIX.segarChip then pcall(UIX.segarChip) end
+        say("%d fitur dimatikan", n)
+        b.Text = string.format("    %d fitur dimatikan", n)
+        task.delay(2.5, function()
+            if b and b.Parent then b.Text = "    Matikan Semua Fitur  [Delete]" end
+        end)
+    end)
 tombol(pConfig, "Sembunyikan Panel  [B]", "panel disembunyikan, script tetap jalan", function()
     m.Visible = false
 end)
@@ -4388,6 +4453,7 @@ do
     bind(bar.InputBegan, function(i)
         if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then
             dragging=true; dragStart=i.Position; startPos=m.Position
+            m:SetAttribute("Digeser", true)
             i.Changed:Connect(function() if i.UserInputState==Enum.UserInputState.End then dragging=false end end)
         end
     end)
@@ -4399,46 +4465,49 @@ do
     end)
 end
 
--- ---------- tombol terbang melayang, untuk layar sentuh ----------
+-- ---------- tombol melayang, untuk layar sentuh ----------
+-- Dulu ini tombol toggle Fly. Permintaan 29 Desember: ganti jadi TP Base, karena
+-- Fly sudah ada di tab Dunia dan tombol C, sementara pulang ke base adalah hal
+-- yang paling sering ditekan di tengah permainan.
 do
     local fg = Instance.new("Frame")
     fg.Size = UDim2.fromOffset(88, 88)
     fg.Position = UDim2.new(1, -110, 1, -180)
     fg.BackgroundTransparency = 1
+    fg.Active = true
+    fg.Draggable = true
     fg.Parent = sg
 
-    local flyBtn = Instance.new("TextButton")
-    flyBtn.Size = UDim2.fromScale(1, 1)
-    flyBtn.BackgroundColor3 = T.card
-    flyBtn.BackgroundTransparency = 0.15
-    flyBtn.BorderSizePixel = 0
-    flyBtn.AutoButtonColor = false
-    flyBtn.Font = Enum.Font.GothamBold
-    flyBtn.TextSize = 15
-    flyBtn.TextColor3 = T.text
-    flyBtn.Text = "FLY\nOFF"
-    flyBtn.Parent = fg
-    Instance.new("UICorner", flyBtn).CornerRadius = UDim.new(1, 0)
-    local st = Instance.new("UIStroke", flyBtn); st.Color = T.off; st.Thickness = 2
+    local baseBtn = Instance.new("TextButton")
+    baseBtn.Size = UDim2.fromScale(1, 1)
+    baseBtn.BackgroundColor3 = T.card
+    baseBtn.BackgroundTransparency = 0.15
+    baseBtn.BorderSizePixel = 0
+    baseBtn.AutoButtonColor = false
+    baseBtn.Font = Enum.Font.GothamBold
+    baseBtn.TextSize = 15
+    baseBtn.TextColor3 = T.text
+    baseBtn.Text = "TP\nBASE"
+    baseBtn.Parent = fg
+    Instance.new("UICorner", baseBtn).CornerRadius = UDim.new(1, 0)
+    local st = Instance.new("UIStroke", baseBtn)
+    st.Color = T.acc
+    st.Thickness = 2
 
-    local function paintFly()
-        flyBtn.Text = S.Fly and "FLY\nON" or "FLY\nOFF"
-        st.Color = S.Fly and T.acc or T.off
-    end
-    paintFly()
-
-    local function toggleFly() S.Fly = not S.Fly; paintFly() end
-
-    flyBtn.MouseButton1Click:Connect(toggleFly)
-    bind(UIS.InputBegan, function(i, gp)
-        if not gp and i.KeyCode == Enum.KeyCode.C then toggleFly() end
+    baseBtn.MouseButton1Click:Connect(function()
+        local ok = returnToBase()
+        baseBtn.Text = ok and "PULANG" or "BELUM\nTERCATAT"
+        task.delay(2, function()
+            if baseBtn and baseBtn.Parent then baseBtn.Text = "TP\nBASE" end
+        end)
     end)
-    bind(RunS.Heartbeat, function()
-        if not alive then return end
-        local want = S.Fly and "FLY\nON" or "FLY\nOFF"
-        if flyBtn.Text ~= want then paintFly() end
+
+    -- Fly tetap bisa lewat tombol C seperti biasa.
+    bind(UIS.InputBegan, function(i, gp)
+        if not gp and i.KeyCode == Enum.KeyCode.C then S.Fly = not S.Fly end
     end)
 end
+
 
 -- lencana di kanan atas ikut keadaan fitur yang menyala, dan saklar ikut
 -- disegarkan supaya tetap cocok kalau fitur diubah lewat tombol lain
@@ -4472,7 +4541,7 @@ bind(RunS.Heartbeat, function()
         .. '<font color="#828E9C">HEAL</font> %d   <font color="#828E9C">POOF</font> %d'
         .. '   <font color="#828E9C">BARANG</font> %d   <font color="#828E9C">MAKAN</font> %d\n'
         .. '<font color="#828E9C">%s</font>',
-        mode,
+        UIX.modeTampil(),
         math.floor(tonumber(att("Food")) or 0),
         math.floor(tonumber(att("O2")) or 0),
         h and tostring(math.floor(h.Health)) or "-",
@@ -4484,7 +4553,7 @@ bind(RunS.Heartbeat, function()
         stats.casts,
         stats.loot,
         stats.eats,
-        logLine)
+        UIX.pesanTampil())
 
     -- baris kaki: ringkasan satu baris, selalu terlihat di halaman mana pun
     if UIX.kakiTxt then
@@ -4493,7 +4562,7 @@ bind(RunS.Heartbeat, function()
         UIX.kakiTxt.Text = string.format(
             '%s   <font color="#828E9C">HP</font> %s   <font color="#828E9C">FOOD</font> %d'
             .. '   <font color="#828E9C">FITUR AKTIF</font> %d',
-            mode,
+            UIX.modeTampil(),
             h and tostring(math.floor(h.Health)) or "-",
             math.floor(tonumber(att("Food")) or 0),
             nyala)
@@ -4567,6 +4636,14 @@ do
 end
 
 bind(UIS.InputBegan, function(i, gp)
+    if not gp and i.KeyCode == Enum.KeyCode.Delete then
+        local n = 0
+        for k, v in pairs(S) do
+            if v == true and UIX.nama[k] then S[k] = false n = n + 1 end
+        end
+        if UIX.repaintAll then UIX.repaintAll() end
+        say("%d fitur dimatikan", n)
+    end
     if not gp and i.KeyCode == Enum.KeyCode.B then m.Visible = not m.Visible end
     if not gp and i.KeyCode == Enum.KeyCode.H then hud.Visible = not hud.Visible end
     if not gp and i.KeyCode == Enum.KeyCode.End then u() end
