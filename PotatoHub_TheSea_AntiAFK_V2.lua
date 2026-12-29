@@ -2888,6 +2888,35 @@ do
         bahan   = Color3.fromRGB(150, 210, 255),
     }
     local arTanda = {}
+    -- Dikoreksi 30 Desember 02:19. Attribute Solved ternyata tidak diperbarui
+    -- ke client: pengguna sudah menyelesaikan teka-tekinya dan mengalahkan
+    -- bossnya, labelnya tetap "belum". Jadi Solved hanya dipercaya kalau
+    -- bernilai true, dan false tidak lagi diartikan apa-apa.
+    --
+    -- Gantinya dihitung apa yang masih tersisa, dan itu memang terlihat dari
+    -- client: prompt teka-teki yang masih berdiri di dalam arena, dan bahan
+    -- ber-ChristmasArenaItem yang masih tergeletak di dekatnya. Nol berarti
+    -- tidak ada lagi yang harus dikerjakan.
+    --
+    -- Menyisir isi bangunan sebesar arena itu mahal, jadi hitungannya
+    -- disegarkan paling cepat tiap 2 detik dan disimpan di sini.
+    local arHitung = {}
+
+    -- Prompt yang bukan bagian teka-teki, melainkan pintu masuknya.
+    local AR_BUKAN_TUGAS = { ["enter"] = true, ["exit"] = true, ["leave"] = true }
+
+    local function arPromptSisa(a)
+        local n = 0
+        local ok, ds = pcall(function() return a:GetDescendants() end)
+        if not ok then return 0 end
+        for _, d in ipairs(ds) do
+            if d:IsA("ProximityPrompt") and d.Enabled then
+                local aksi = string.lower(tostring(d.ActionText or ""))
+                if not AR_BUKAN_TUGAS[aksi] then n = n + 1 end
+            end
+        end
+        return n
+    end
 
     local function arBuang(inst)
         local m = arTanda[inst]
@@ -2957,25 +2986,22 @@ do
 
                 for _, m in pairs(arTanda) do m.seen = false end
 
+                local kiniJam = os.clock()
+                local arena = {}
                 local folder = Workspace:FindFirstChild("ChristmasArenas")
                 if folder then
                     for _, a in ipairs(folder:GetChildren()) do
                         if a:IsA("Model") then
                             local pos = pivotOf(a)
-                            if pos then
-                                local d = (pos - hp.Position).Magnitude
-                                local nama = tostring(a:GetAttribute("WinterRoom")
-                                    or a.Name)
-                                local sel = (a:GetAttribute("Solved") == true)
-                                arPasang(a, nama, string.format("[%d studs]  %s",
-                                    math.floor(d), sel and "selesai" or "belum"),
-                                    sel and AR_WARNA.selesai or AR_WARNA.belum)
-                            end
+                            if pos then arena[#arena+1] = { a = a, pos = pos } end
                         end
                     end
                 end
 
                 -- Bahan teka-teki yang masih tergeletak, misalnya Star Bundle.
+                -- Sekalian dihitung milik arena mana, supaya labelnya bisa
+                -- menyebut berapa yang tersisa.
+                local bahanArena = {}
                 for _, v in ipairs(CS:GetTagged("Interactable")) do
                     if v:IsDescendantOf(Workspace)
                         and v:GetAttribute("ChristmasArenaItem") == true then
@@ -2988,8 +3014,34 @@ do
                                     string.format("[%d studs]", math.floor(d)),
                                     AR_WARNA.bahan)
                             end
+                            -- dimiliki arena terdekat dalam 500 studs
+                            local dekat, jd = nil, 500
+                            for _, e in ipairs(arena) do
+                                local dd = (pos - e.pos).Magnitude
+                                if dd < jd then dekat, jd = e.a, dd end
+                            end
+                            if dekat then
+                                bahanArena[dekat] = (bahanArena[dekat] or 0) + 1
+                            end
                         end
                     end
+                end
+
+                for _, e in ipairs(arena) do
+                    local a = e.a
+                    local h = arHitung[a]
+                    if not h or (kiniJam - h.t) > 2 then
+                        h = { t = kiniJam, prompt = arPromptSisa(a) }
+                        arHitung[a] = h
+                    end
+                    local sisa = h.prompt + (bahanArena[a] or 0)
+                    local beres = (a:GetAttribute("Solved") == true) or (sisa == 0)
+                    local d = (e.pos - hp.Position).Magnitude
+                    arPasang(a,
+                        tostring(a:GetAttribute("WinterRoom") or a.Name),
+                        string.format("[%d studs]  %s", math.floor(d),
+                            beres and "beres" or string.format("sisa %d", sisa)),
+                        beres and AR_WARNA.selesai or AR_WARNA.belum)
                 end
 
                 -- Masa tenggang 2 detik, supaya satu pindaian yang meleset
