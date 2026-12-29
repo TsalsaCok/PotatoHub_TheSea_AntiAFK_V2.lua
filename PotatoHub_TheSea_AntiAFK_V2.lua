@@ -19,7 +19,7 @@ local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; ret
 local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false,
             ExploitWeapon=false, AutoHeal=false, AutoFish=false, AutoLoot=false,
             AutoEat=false, HarpoonOnly=true, AutoSack=false, Speed=false,
-            PlayerESP=false, FishESP=false }
+            PlayerESP=false, FishESP=false, ReefESP=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -265,6 +265,7 @@ local ESP_COLOR = {
     player   = Color3.fromRGB(170, 160, 255),
     boss     = Color3.fromRGB(255, 160, 60),
     ikan     = Color3.fromRGB(110, 240, 190),
+    terumbu  = Color3.fromRGB(255, 215, 120),
 }
 
 local function espClear()
@@ -613,12 +614,23 @@ function IKAN.pasangPing()
     IKAN.pingPasang = true
 end
 
-function IKAN.bersih()
+-- Tanpa argumen: bersihkan penanda ikan saja, penanda terumbu dibiarkan karena
+-- dikendalikan toggle-nya sendiri. Dengan awalan: hanya yang berawalan itu.
+function IKAN.bersih(pre)
     for k, mk in pairs(IKAN.marks) do
-        pcall(function() if mk.part then mk.part:Destroy() end end)
-        pcall(function() if mk.gui then mk.gui:Destroy() end end)
-        pcall(function() if mk.hl then mk.hl:Destroy() end end)
-        IKAN.marks[k] = nil
+        local nk = tostring(k)
+        local kena
+        if pre then
+            kena = string.sub(nk, 1, #pre) == pre
+        else
+            kena = string.sub(nk, 1, 5) ~= "reef:"
+        end
+        if kena then
+            pcall(function() if mk.part then mk.part:Destroy() end end)
+            pcall(function() if mk.gui then mk.gui:Destroy() end end)
+            pcall(function() if mk.hl then mk.hl:Destroy() end end)
+            IKAN.marks[k] = nil
+        end
     end
 end
 
@@ -657,7 +669,9 @@ function IKAN.tanda(key, nama, pos, d, peran, inst)
         IKAN.marks[key] = mk
     end
     pcall(function() mk.part.Position = pos end)
-    local warna = (peran == "boss") and ESP_COLOR.boss or ESP_COLOR.ikan
+    local warna = ESP_COLOR.ikan
+    if peran == "boss" then warna = ESP_COLOR.boss
+    elseif peran == "terumbu" then warna = ESP_COLOR.terumbu end
     mk.lbl.TextColor3 = warna
     mk.lbl.Text = string.format("%s  %dm", nama, math.floor(d))
 
@@ -874,6 +888,106 @@ task.spawn(function()
             end
         end)
         task.wait(1)
+    end
+end)
+
+-- ================= ESP TERUMBU BAWAH AIR =================
+-- Terukur dari rekaman zona: pusaran yang terlihat di permukaan itu penanda
+-- terumbu bawah air. Game menandainya sendiri dengan tag SwimHalo, tepat tujuh
+-- buah, dan ketujuhnya model di IslandContainer yang punya attribute
+-- IslandType = Underwater. Pantauan 60 detik membuktikan model itu tidak pernah
+-- dibuang streaming, jadi penandanya tetap akurat dari jarak berapa pun. Tidak
+-- ada satu pun koordinat yang ditulis tangan di sini.
+IKAN.reefRingkas = "esp terumbu mati"
+IKAN.reefHasil = {}
+
+task.spawn(function()
+    while alive do
+        pcall(function()
+            if not S.ReefESP then
+                if next(IKAN.marks) then IKAN.bersih("reef:") end
+                IKAN.reefRingkas = "esp terumbu mati"
+                IKAN.reefHasil = {}
+                return
+            end
+            if not IKAN.board or not IKAN.board.Parent then
+                IKAN.board = Instance.new("Folder")
+                IKAN.board.Name = "PotatoIkan"
+                IKAN.board.Parent = (typeof(gethui) == "function") and gethui()
+                    or game:GetService("CoreGui")
+            end
+            local hp = hrp()
+            if not hp then return end
+
+            -- tag dulu, attribute sebagai cadangan kalau tagnya diganti nama
+            local temu, ada = {}, {}
+            local okt, tagged = pcall(function() return CS:GetTagged("SwimHalo") end)
+            if okt and type(tagged) == "table" then
+                for _, m in ipairs(tagged) do
+                    if m.Parent and not ada[m] then
+                        ada[m] = true
+                        temu[#temu+1] = m
+                    end
+                end
+            end
+            local ic = Workspace:FindFirstChild("IslandContainer")
+            if ic then
+                for _, m in ipairs(ic:GetChildren()) do
+                    if not ada[m] and m:IsA("Model") then
+                        local oka, tipe = pcall(function() return m:GetAttribute("IslandType") end)
+                        if oka and tipe == "Underwater" then
+                            ada[m] = true
+                            temu[#temu+1] = m
+                        end
+                    end
+                end
+            end
+
+            local p0 = hp.Position
+            local out = {}
+            for _, m in ipairs(temu) do
+                local okp, cf = pcall(function() return m:GetPivot() end)
+                if okp and cf then
+                    local pos = cf.Position
+                    local nama = m:GetAttribute("Template")
+                    if type(nama) ~= "string" or #nama == 0 then nama = m.Name end
+                    out[#out+1] = { nama = nama, pos = pos,
+                        d = (pos - p0).Magnitude, inst = m }
+                end
+            end
+            table.sort(out, function(a, b) return a.d < b.d end)
+
+            local pakai = {}
+            for i, t in ipairs(out) do
+                local key = "reef:" .. i
+                pakai[key] = true
+                IKAN.tanda(key, "Terumbu " .. t.nama, t.pos, t.d, "terumbu", t.inst)
+            end
+            for k in pairs(IKAN.marks) do
+                local nk = tostring(k)
+                if string.sub(nk, 1, 5) == "reef:" and not pakai[nk] then
+                    local mk = IKAN.marks[k]
+                    pcall(function() if mk.part then mk.part:Destroy() end end)
+                    pcall(function() if mk.gui then mk.gui:Destroy() end end)
+                    pcall(function() if mk.hl then mk.hl:Destroy() end end)
+                    IKAN.marks[k] = nil
+                end
+            end
+
+            IKAN.reefHasil = out
+            if #out == 0 then
+                IKAN.reefRingkas = "tidak ada terumbu yang terbaca"
+            else
+                local bits = {}
+                for i = 1, math.min(#out, 5) do
+                    bits[#bits+1] = string.format("  %s  %dm",
+                        out[i].nama, math.floor(out[i].d))
+                end
+                IKAN.reefRingkas = string.format("%d terumbu\n%s", #out,
+                    table.concat(bits, "\n"))
+            end
+        end)
+        task.wait(2)
     end
 end)
 
@@ -3797,6 +3911,43 @@ tombol(pVisual, "Hapus Penanda Berbayar", "buang penanda PingTargetInWorld yang 
         end)
     end)
 
+judul(pVisual, "Terumbu Bawah Air")
+saklar(pVisual, "ReefESP", "ESP Terumbu Pusaran",
+    "tujuh terumbu bertag SwimHalo, selalu terbaca walau ribuan studs jauhnya")
+do
+    local c = kartu(pVisual, 100)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -28, 1, -20)
+    l.Position = UDim2.fromOffset(14, 10)
+    l.BackgroundTransparency = 1
+    l.Font = Enum.Font.Gotham
+    l.TextSize = 11
+    l.TextColor3 = T.dim
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.TextYAlignment = Enum.TextYAlignment.Top
+    l.Text = "esp terumbu mati"
+    l.Parent = c
+    IKAN.reefLbl = l
+    repaints[#repaints+1] = function()
+        if IKAN.reefLbl then IKAN.reefLbl.Text = IKAN.reefRingkas end
+    end
+end
+tombol(pVisual, "Teleport ke Terumbu Terdekat", "pindah ke permukaan tepat di atas terumbu",
+    function(b)
+        local t = IKAN.reefHasil and IKAN.reefHasil[1]
+        if not t then
+            b.Text = "    nyalakan ESP terumbu dulu"
+        elseif warp(CFrame.new(t.pos + Vector3.new(0, 160, 0))) then
+            say("teleport ke terumbu %s", t.nama)
+            b.Text = string.format("    menuju %s", t.nama)
+        else
+            b.Text = "    karakter belum siap"
+        end
+        task.delay(2.5, function()
+            if b and b.Parent then b.Text = "    Teleport ke Terumbu Terdekat" end
+        end)
+    end)
+
 judul(pVisual, "Lighting")
 saklar(pVisual, "NoFog", "No Fog", "kabut hilang, texture tetap utuh, jarak pandang terbuka")
 saklar(pVisual, "NoShadow", "No Shadow", "bayangan mati dan ambient naik, area gelap jadi terlihat")
@@ -4360,6 +4511,7 @@ local function u()
     pcall(espClear)
     pcall(function() if espBoard then espBoard:Destroy() end end)
     pcall(IKAN.bersih)
+    pcall(function() IKAN.bersih("reef:") end)
     pcall(function() if IKAN.board then IKAN.board:Destroy() end end)
     pcall(function()
         local h = hum()
