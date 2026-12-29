@@ -2451,6 +2451,12 @@ do
     -- dibaca dari attribute mana pun. Sekali memungut, nilainya pasti tahu.
     local colArmorPakai = nil
     local colArmorPesan = false
+    -- Berapa armor tiap tingkat yang sudah dipungut dalam nyawa ini. Slotnya
+    -- dua, Armor_Chest dan Armor_Legs, jadi dua pungutan bertingkat sama masih
+    -- masuk akal. Yang ketiga tidak: itu tanda armor yang baru saja terlepas
+    -- sedang dipungut ulang, dan itulah putaran lepas pakai lepas pakai yang
+    -- dilaporkan pengguna pada 29 Desember 19:35.
+    local colArmorJml = {}
 
     local function jenisBarang(m)
         local ok, a = pcall(function() return m:GetAttributes() end)
@@ -2458,17 +2464,25 @@ do
         -- makanan selalu dilewati: itu wilayah Auto Eat, dan kalau dipungut
         -- malah hilang dari jangkauan makan.
         if a.Food ~= nil then return nil end
-        -- Resource dibaca paling dulu: batu masuk lewat sini sebagai
-        -- Resource=Stone, sama seperti Pallet yang Resource=Wood.
-        if a.Resource ~= nil then return "material" end
         local it = tostring(a.Item or "")
         local itl = string.lower(it)
+        -- Armor dibaca PALING DULU, mendahului Resource. Terukur 29 Desember
+        -- 19:35: armor ternyata juga membawa Resource, jadi dengan urutan lama
+        -- armor terbaca sebagai material, lolos dari seluruh saringan tingkat,
+        -- dan ikut terpungut begitu Material dinyalakan. Akibatnya armor yang
+        -- lama terlepas, jatuh, lalu dipungut lagi, berputar tanpa henti.
+        --
+        -- Urutan ini aman sejak kata "plate" dibuang dari daftar, jadi Metal
+        -- Plate yang memang material tidak ikut terbaca sebagai armor.
         if a.Armor ~= nil or a.Defense ~= nil or a.ArmorType ~= nil then
             return "armor"
         end
         for _, kata in ipairs(KATA_ARMOR) do
             if string.find(itl, kata, 1, true) then return "armor" end
         end
+        -- Batu masuk lewat sini sebagai Resource=Stone, sama seperti Pallet
+        -- yang Resource=Wood.
+        if a.Resource ~= nil then return "material" end
         if a.AmmoType ~= nil then return "senjata" end
         if a.Fuel ~= nil or a.BonfireFuel ~= nil then return "bahan" end
         if a.Consumable ~= nil and string.find(it, "Ammo", 1, true) then
@@ -2518,6 +2532,7 @@ do
     bind(LP.CharacterAdded, function()
         colArmorPakai = nil
         colArmorPesan = false
+        colArmorJml = {}
     end)
 
     task.spawn(function()
@@ -2571,6 +2586,7 @@ do
                             end
                             return false
                         end
+                        if (colArmorJml[baru] or 0) >= 2 then return false end
                         if minTetap then
                             -- sama atau lebih tinggi
                             if baru < minTetap then return false end
@@ -2628,6 +2644,10 @@ do
                                 colArmorPakai = nilaiBaru
                                 say("armor terpakai: %s",
                                     URUT_TINGKAT[nilaiBaru] or tostring(nilaiBaru))
+                            end
+                            if nilaiBaru then
+                                colArmorJml[nilaiBaru] =
+                                    (colArmorJml[nilaiBaru] or 0) + 1
                             end
                         end
                     end)
