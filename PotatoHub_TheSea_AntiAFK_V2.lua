@@ -291,7 +291,9 @@ local function espMark(inst, kind, dist)
         gui.Size = UDim2.fromOffset(150, 16)
         gui.StudsOffset = Vector3.new(0, 2.2, 0)
         gui.AlwaysOnTop = true
-        gui.MaxDistance = RANGE
+        -- Label loot dibatasi RANGE supaya layar tidak penuh, tapi pemain dan
+        -- makhluk istimewa harus terbaca sejauh apa pun.
+        gui.MaxDistance = (kind == "loot" or kind == "chest") and RANGE or math.huge
         gui.Adornee = partOf(inst)
         gui.Parent = espBoard
 
@@ -335,7 +337,9 @@ end
 task.spawn(function()
     while alive do
         pcall(function()
-            if not S.ESP then
+            -- Player ESP punya saklar sendiri, jadi loop tetap jalan walau Item
+            -- ESP mati. Kalau keduanya mati barulah penanda dibersihkan.
+            if not (S.ESP or S.PlayerESP) then
                 if next(espMarks) then espClear() end
                 return
             end
@@ -349,6 +353,7 @@ task.spawn(function()
             for _, mark in pairs(espMarks) do mark.seen = false end
 
             local pool = {}
+            if S.ESP then
             for _, v in ipairs(CS:GetTagged("Interactable")) do
                 if v.Parent then
                     local p = pivotOf(v)
@@ -384,8 +389,10 @@ task.spawn(function()
                                 local jenis = "creature"
                                 if string.sub(m.Name, 1, 4) == "King"
                                     or string.match(m.Name, "Boss$")
+                                    or string.find(m.Name, "Rare", 1, true)
+                                    or m:FindFirstChild("CrownUI", true)
                                     or m.Name == "Krampus" or m.Name == "Kraken"
-                                    or m.Name == "Juggernaut" or m.Name == "Meglabone" then
+                                    or m.Name == "Juggernaut" then
                                     jenis = "boss"
                                 end
                                 if d <= RANGE then pool[#pool+1] = { inst=m, kind=jenis, d=d } end
@@ -393,6 +400,8 @@ task.spawn(function()
                         end
                     end
                 end
+            end
+
             end
 
             -- Pemain lain. Karakternya Model di tingkat atas Workspace bertag
@@ -410,7 +419,16 @@ task.spawn(function()
                 end
             end
 
-            table.sort(pool, function(a,b) return a.d < b.d end)
+            -- Pemain dan boss selalu didahulukan, supaya tidak terbuang oleh
+            -- batas ESP_MAX waktu loot di sekitar sedang banyak.
+            local function pri(k)
+                return (k == "player" or k == "boss") and 0 or 1
+            end
+            table.sort(pool, function(a, b)
+                local pa, pb = pri(a.kind), pri(b.kind)
+                if pa ~= pb then return pa < pb end
+                return a.d < b.d
+            end)
             for i = 1, math.min(#pool, ESP_MAX) do
                 espMark(pool[i].inst, pool[i].kind, pool[i].d)
             end
@@ -443,28 +461,74 @@ local IKAN = {
     ringkas = "finder mati",
 }
 
--- Jenis yang dihitung sebagai ikan, diambil dari
--- ReplicatedStorage.Modules.Data.FishFacts dan attribute BestiarySeen.
+-- Koreksi 29 Desember: daftar pertama memasukkan Shark dan Crab sebagai ikan,
+-- padahal keduanya makhluk biasa yang berkeliaran di mana-mana, jadi mode
+-- LANGKA jadi penuh hiu dan ikan langkanya tenggelam. Sekarang makhluk umum
+-- dibuang lebih dulu, apa pun nama lainnya.
+IKAN.umum = {
+    Shark = true, Crab = true, Seagull = true, Snorfler = true, Sniffler = true,
+    Macawbre = true, Crow = true, Snail = true, Penguin = true, IceCrab = true,
+    TreasureCrab = true, KillerWhale = true, Salamander = true, Meglabone = true,
+    Jellyfish = true, GhostPirate = true, GhostPirateGunner = true,
+    GhostBombardier = true, RivalSurvivor = true, CorruptCrewman = true,
+    CorruptOfficer = true, CorruptScientist = true, CorruptMinigunner = true,
+    CorruptJellyfish = true, SmallAlien = true, MeleeAlien = true,
+    IceWolf = true, PolarBear = true, Mimic = true,
+    ["Buku Buku"] = true, ["Buku Boku"] = true, ["Buku Poku"] = true,
+    ["Buku Toku"] = true, ["Arctic Tern"] = true,
+}
+
+-- Ikan langka yang bisa ditarik rod. Diambil dari FishFacts dan BestiarySeen,
+-- dikurangi yang ternyata makhluk umum.
 IKAN.ikan = {
-    Crab = true, Eel = true, Jellyfish = true, Koi = true, Lobster = true,
-    Redfish = true, ["Sea Bass"] = true, Shark = true, Squid = true,
-    Swordfish = true, Tilapia = true, Tuna = true, Snail = true,
-    TreasureCrab = true, IceCrab = true, KillerWhale = true,
-    Salamander = true, Penguin = true,
+    Eel = true, Koi = true, Lobster = true, Redfish = true, ["Sea Bass"] = true,
+    Squid = true, Swordfish = true, Tilapia = true, Tuna = true,
+}
+
+-- Nama di tabel tidak selalu sama dengan nama yang dipakai game di layar.
+-- Terukur: penanda berbayar menyebut "King Orca", sedangkan model dan tabelnya
+-- bernama KingKillerWhale.
+IKAN.alias = {
+    KingKillerWhale = "King Orca",
+    KingTreasureCrab = "King Treasure Crab",
+    KingSalamander = "King Salamander",
+    KingShark = "King Shark",
+    KingCrab = "King Crab",
 }
 
 -- Boss yang namanya tidak berawalan King dan tidak berakhiran Boss.
 IKAN.bossEkstra = {
     Krampus = true, Kraken = true, Juggernaut = true, Greenbeard = true,
-    Meglabone = true, Mimic = true, GhostPirateCaptain = true,
+    GhostPirateCaptain = true, SquidBoss = true,
 }
 
-function IKAN.peran(nama)
+-- Terlihat di layar 29 Desember: ikan langka muncul bernama "Rare Redfish"
+-- dengan mahkota di atasnya dan prompt Tangkap. Jadi ada dua penanda yang jauh
+-- lebih bisa dipercaya daripada daftar nama: kata Rare di namanya, dan anak
+-- CrownUI di modelnya. Model KingKillerWhale juga punya CrownUI, jadi mahkota
+-- itu memang penanda resmi game untuk makhluk istimewa.
+function IKAN.mahkota(inst)
+    if typeof(inst) ~= "Instance" then return false end
+    local ok, hasil = pcall(function()
+        return inst:FindFirstChild("CrownUI", true) ~= nil
+    end)
+    return ok and hasil == true
+end
+
+function IKAN.peran(nama, inst)
+    -- boss diperiksa lebih dulu, karena KingShark berawalan King sekaligus
+    -- memuat kata Shark yang ada di daftar makhluk umum
     if string.sub(nama, 1, 4) == "King" or string.match(nama, "Boss$")
         or IKAN.bossEkstra[nama] then
         return "boss"
     end
-    if IKAN.ikan[nama] then return "ikan" end
+    -- apa pun yang namanya memuat Rare langsung dihitung langka, tanpa melihat
+    -- daftar, karena nama dasarnya bisa saja belum pernah saya rekam
+    if string.find(nama, "Rare", 1, true) then return "ikan" end
+    if IKAN.mahkota(inst) then return "ikan" end
+    local dasar = (nama:gsub("^Rare%s*", ""))
+    if IKAN.umum[dasar] then return "lain" end
+    if IKAN.ikan[dasar] then return "ikan" end
     return "lain"
 end
 
@@ -600,7 +664,11 @@ task.spawn(function()
             if mod then
                 for id, e in pairs(mod.ById) do
                     if type(e) == "table" and type(e.name) == "string" then
-                        local peran = IKAN.peran(e.name)
+                        local mdl = (typeof(e.model) == "Instance") and e.model or nil
+                        if not mdl and typeof(e.rootAttach) == "Instance" then
+                            mdl = e.rootAttach.Parent
+                        end
+                        local peran = IKAN.peran(e.name, mdl)
                         local tampil = (IKAN.mode == "semua")
                             or (IKAN.mode == "boss" and peran == "boss")
                             or (IKAN.mode == "langka" and peran ~= "lain")
@@ -617,8 +685,37 @@ task.spawn(function()
                             if pos then
                                 local d = (pos - hp.Position).Magnitude
                                 if d <= IKAN.range then
-                                    out[#out+1] = { key = id, nama = e.name, pos = pos,
-                                                    d = d, peran = peran }
+                                    out[#out+1] = { key = id,
+                                                    nama = IKAN.alias[e.name] or e.name,
+                                                    pos = pos, d = d, peran = peran }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+
+            -- Sapuan cadangan. Kalau ikan langka ternyata tidak ada di tabel
+            -- CreatureClient, dia tetap ketemu lewat CreatureContainer, karena
+            -- di sanalah modelnya berdiri saat sudah dirender.
+            local cc2 = Workspace:FindFirstChild("CreatureContainer")
+            if cc2 then
+                local sudah = {}
+                for _, t in ipairs(out) do sudah[t.nama] = true end
+                for _, m in ipairs(cc2:GetChildren()) do
+                    if m:IsA("Model") and not string.match(m.Name, "_CLIENT$") then
+                        local peran2 = IKAN.peran(m.Name, m)
+                        local tampil2 = (IKAN.mode == "semua")
+                            or (IKAN.mode == "boss" and peran2 == "boss")
+                            or (IKAN.mode == "langka" and peran2 ~= "lain")
+                        if tampil2 and not sudah[m.Name] then
+                            local p2 = pivotOf(m)
+                            if p2 then
+                                local d2 = (p2 - hp.Position).Magnitude
+                                if d2 <= IKAN.range then
+                                    out[#out+1] = { key = m,
+                                        nama = IKAN.alias[m.Name] or m.Name,
+                                        pos = p2, d = d2, peran = peran2 }
                                 end
                             end
                         end
@@ -3388,7 +3485,7 @@ do
             ket.Text = "semua makhluk di tabel, termasuk burung dan kepiting biasa"
         else
             b.Text = "LANGKA"
-            ket.Text = "boss dan semua jenis ikan, menyembunyikan makhluk biasa"
+            ket.Text = "boss dan ikan langka saja, hiu dan kepiting disembunyikan"
         end
     end
     cat()
