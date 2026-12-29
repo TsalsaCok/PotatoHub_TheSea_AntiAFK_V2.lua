@@ -25,7 +25,8 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             EspLoot=true, EspPeti=true, EspMakhluk=true, EspBoss=true,
             -- jenis barang yang dipungut Auto Collect, lewat dropdown Isi Collect
             ColAmmo=true, ColSenjata=true, ColBahan=true, ColArmor=true,
-            ColMaterial=true, ColLain=false, ColPrompt=true }
+            ColMaterial=true, ColLain=false, ColPrompt=true,
+            ColArmorUp=true }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -2306,10 +2307,82 @@ do
     -- kalau barangnya tidak punya Resource, supaya Metal Plate yang memang
     -- material tidak ikut terbaca sebagai armor.
     local KATA_ARMOR = { "armor", "vest", "helmet", "kevlar", "shield", "plate" }
+
+    -- Nama attribute yang mungkin memuat angka "-n% Kerusakan" milik armor.
+    -- Nama pastinya belum pernah terekam, jadi dicoba berurutan dari yang
+    -- paling masuk akal, lalu ada cadangan yang menebak dari nama kuncinya.
+    local KUNCI_ARMOR = {
+        "DamageReduction", "DamageReduce", "DamageResist", "DamageResistance",
+        "Protection", "Resistance", "Reduction", "Defense", "Armor",
+        "ArmorValue", "ArmorRating",
+    }
+
+    -- Mengembalikan angka persen. Kalau nilainya pecahan 0 sampai 1, itu
+    -- ditafsirkan sebagai 0,15 berarti 15 persen, bukan 0,15 persen.
+    local function angkaArmor(a)
+        if type(a) ~= "table" then return nil end
+        for _, k in ipairs(KUNCI_ARMOR) do
+            local v = tonumber(a[k])
+            if v and v > 0 then
+                return (v <= 1) and (v * 100) or v
+            end
+        end
+        for k, vv in pairs(a) do
+            local kl = string.lower(tostring(k))
+            local v = tonumber(vv)
+            if v and v > 0 and (string.find(kl, "armor", 1, true)
+                or string.find(kl, "protect", 1, true)
+                or string.find(kl, "resist", 1, true)
+                or (string.find(kl, "damage", 1, true)
+                    and string.find(kl, "reduc", 1, true))) then
+                return (v <= 1) and (v * 100) or v
+            end
+        end
+        return nil
+    end
+
+    local function atribOf(inst)
+        local ok, a = pcall(function() return inst:GetAttributes() end)
+        return ok and a or nil
+    end
+
+    -- Armor yang sedang dipakai. Belum ketahuan di mana game menyimpannya,
+    -- jadi dibaca dari tiga tempat sekaligus dan diambil yang terbesar:
+    -- attribute pemain seperti Food dan O2, attribute karakternya, lalu
+    -- barang yang menempel di karakter.
+    local function armorDipakai()
+        local best = nil
+        local function pakai(a)
+            local v = angkaArmor(a)
+            if v and (not best or v > best) then best = v end
+        end
+        pakai(atribOf(LP))
+        local c = char()
+        if c then
+            pakai(atribOf(c))
+            for _, d in ipairs(c:GetChildren()) do
+                if d:IsA("Accessory") or d:IsA("Tool") or d:IsA("Folder")
+                    or d:IsA("Configuration") then
+                    pakai(atribOf(d))
+                end
+            end
+        end
+        return best
+    end
     -- barang yang sudah dicoba tapi tidak hilang juga, biar tidak dikirimi
     -- paket terus-menerus. Dibersihkan tiap kali fiturnya dinyalakan ulang.
     local colGagal = {}
     local colNyala = false
+    -- Armor itu langsung terpakai saat dipungut, tidak masuk simpanan, dan
+    -- hanya satu yang bisa menempel. Jadi memungut armor yang lebih jelek
+    -- sama saja dengan menurunkan pertahanan sendiri, dan itu tidak bisa
+    -- dibatalkan. Dua pengaman di bawah ini lahir dari situ.
+    --
+    -- colArmorPakai: nilai armor terakhir yang dipungut sendiri. Dipakai
+    -- sebagai pembanding kalau angka armor yang sedang menempel tidak bisa
+    -- dibaca dari attribute mana pun. Sekali memungut, nilainya pasti tahu.
+    local colArmorPakai = nil
+    local colArmorPesan = false
 
     local function jenisBarang(m)
         local ok, a = pcall(function() return m:GetAttributes() end)
@@ -2372,6 +2445,13 @@ do
         end)
     end)
 
+    -- Mati berarti armornya lepas, jadi pembanding hasil pungutan sendiri
+    -- tidak berlaku lagi dan harus dibaca ulang dari karakter yang baru.
+    bind(LP.CharacterAdded, function()
+        colArmorPakai = nil
+        colArmorPesan = false
+    end)
+
     task.spawn(function()
         while alive do
             pcall(function()
@@ -2383,20 +2463,62 @@ do
                 if not colNyala then
                     colNyala = true
                     colGagal = {}
+                    colArmorPesan = false
                 end
                 if not network() then task.wait(1) return end
                 if not hrp() then task.wait(0.5) return end
 
+                -- dihitung sekali per putaran, bukan per barang
+                local pakaiKini = nil
+                if S.ColArmorUp then
+                    pakaiKini = armorDipakai()
+                    if colArmorPakai and (not pakaiKini or colArmorPakai > pakaiKini) then
+                        pakaiKini = colArmorPakai
+                    end
+                end
+
                 local daftar = barangDekat(HID.colRange, function(m)
                     if colGagal[m.Name] == true then return false end
                     local j = jenisBarang(m)
-                    return j ~= nil and S[KOL[j]] == true
+                    if j == nil or S[KOL[j]] ~= true then return false end
+                    if j == "armor" and S.ColArmorUp then
+                        local baru = angkaArmor(atribOf(m))
+                        -- Stat armornya tidak terbaca: dilewati, bukan diambil.
+                        -- Mengambilnya berarti menukar armor yang menempel
+                        -- dengan sesuatu yang tidak diketahui nilainya, dan itu
+                        -- tidak bisa dibatalkan.
+                        if not baru then
+                            if not colArmorPesan then
+                                colArmorPesan = true
+                                say("armor dilewati, stat tidak terbaca")
+                            end
+                            return false
+                        end
+                        if pakaiKini and baru <= pakaiKini then return false end
+                    end
+                    return true
                 end)
 
                 local n = 0
+                local armorAmbil = false
                 for _, b in ipairs(daftar) do
                     if not (alive and S.AutoCollect) then break end
                     local nama = b.m.Name
+                    -- Nilai armornya dihitung sebelum paket dikirim, karena
+                    -- sesudah terpungut modelnya hilang dari Workspace dan
+                    -- attribute-nya ikut hilang.
+                    local nilaiBaru = nil
+                    if jenisBarang(b.m) == "armor" then
+                        if armorAmbil then
+                            -- cukup satu armor per putaran. Yang kedua ditimbang
+                            -- ulang di putaran berikutnya, sesudah yang pertama
+                            -- menempel dan jadi pembanding baru. Barang lain di
+                            -- belakangnya tetap jalan, jadi continue bukan break.
+                            continue
+                        end
+                        armorAmbil = true
+                        nilaiBaru = angkaArmor(atribOf(b.m))
+                    end
                     fire("Collect", nama)
                     n = n + 1
                     -- barang yang berhasil dipungut hilang dari Workspace, jadi
@@ -2409,6 +2531,11 @@ do
                         else
                             stats.loot = stats.loot + 1
                             colGagal[nama] = nil
+                            if nilaiBaru and (not colArmorPakai
+                                or nilaiBaru > colArmorPakai) then
+                                colArmorPakai = nilaiBaru
+                                say("armor terpakai %d persen", math.floor(nilaiBaru))
+                            end
                         end
                     end)
                     if n >= 12 then break end
@@ -4237,6 +4364,8 @@ dropdown(pChest, "Isi Collect", "pilih jenis barang yang dipungut, makanan tetap
       { "ColPrompt", "Tombol E di sekitar" } },
     function(k) return S[k] == true end,
     function(k, v) S[k] = v end, true)
+saklar(pChest, "ColArmorUp", "Armor Lebih Baik Saja",
+    "armor langsung terpakai saat dipungut, jadi yang sama atau lebih rendah dilewati")
 geser(pChest, "Jangkauan Collect", "jarak pungut dalam studs, Auto Eat terbukti jalan sampai 300",
     25, 400, 25, function() return HID.colRange end,
     function(v) HID.colRange = v end, "%d st")
