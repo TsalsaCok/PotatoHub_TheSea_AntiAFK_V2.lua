@@ -259,6 +259,9 @@ end)
 
 -- ================= ESP =================
 local ESP_MAX  = 300     -- dinaikkan, pemain dan boss tetap didahulukan
+-- Gaya penanda badan: aura memakai Highlight, kotak memakai SelectionBox di
+-- hitbox. Disimpan di tabel supaya bisa diubah dari panel yang dibuat belakangan.
+local ESP_OPSI = { gaya = "aura" }
 local ESP_TICK = 0.25    -- pemindaian target baru, bukan pembaruan posisi
 local espBoard = nil
 local espMarks = {}
@@ -277,6 +280,7 @@ local function espClear()
     for inst, mark in pairs(espMarks) do
         pcall(function() if mark.hl then mark.hl:Destroy() end end)
         pcall(function() if mark.gui then mark.gui:Destroy() end end)
+        pcall(function() if mark.box then mark.box:Destroy() end end)
         espMarks[inst] = nil
     end
 end
@@ -296,7 +300,7 @@ local function espMark(inst, kind, dist)
         hl.Parent = espBoard
 
         local gui = Instance.new("BillboardGui")
-        gui.Size = UDim2.fromOffset(190, 20)
+        gui.Size = UDim2.fromOffset(160, 16)
         gui.StudsOffset = Vector3.new(0, 2.4, 0)
         gui.AlwaysOnTop = true
         -- Tidak ada lagi batas jarak label. Permintaan 29 Desember: ESP harus
@@ -307,16 +311,16 @@ local function espMark(inst, kind, dist)
 
         -- Chip gelap di belakang teks, supaya tetap terbaca di atas laut yang
         -- terang maupun langit putih.
+        -- Label sengaja tipis. Yang ingin dilihat pemain adalah badan targetnya,
+        -- bukan tulisan tebal yang menutupi layar.
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.fromScale(1, 1)
-        lbl.BackgroundColor3 = Color3.fromRGB(12, 12, 18)
-        lbl.BackgroundTransparency = 0.35
-        lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 14
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.Gotham
+        lbl.TextSize = 12
         lbl.TextColor3 = ESP_COLOR[kind]
-        lbl.TextStrokeTransparency = 0
+        lbl.TextStrokeTransparency = 0.2
         lbl.Parent = gui
-        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 6)
 
         mark = { hl = hl, gui = gui, lbl = lbl, kind = kind }
         espMarks[inst] = mark
@@ -329,6 +333,28 @@ local function espMark(inst, kind, dist)
             mark.lbl.TextColor3 = ESP_COLOR[kind]
         end)
     end
+    -- Gaya badan: aura menyala, atau kotak hitbox yang lebih bersih dipandang.
+    do
+        local kotak = (ESP_OPSI.gaya == "kotak")
+        if mark.hl then mark.hl.Enabled = not kotak end
+        if kotak then
+            if not mark.box or not mark.box.Parent then
+                local bx = Instance.new("SelectionBox")
+                bx.LineThickness = 0.06
+                bx.SurfaceTransparency = 0.85
+                bx.Parent = espBoard
+                mark.box = bx
+            end
+            local sasaran = partOf(inst) or inst
+            if mark.box.Adornee ~= sasaran then mark.box.Adornee = sasaran end
+            mark.box.Color3 = ESP_COLOR[kind]
+            mark.box.SurfaceColor3 = ESP_COLOR[kind]
+        elseif mark.box then
+            pcall(function() mark.box:Destroy() end)
+            mark.box = nil
+        end
+    end
+
     if mark.lbl then
         local ekor = ""
         if kind == "player" or kind == "boss" or kind == "creature" then
@@ -447,10 +473,15 @@ task.spawn(function()
                 espMark(pool[i].inst, pool[i].kind, pool[i].d)
             end
 
+            -- Masa tenggang. Dulu penanda langsung dibuang begitu satu pindaian
+            -- tidak melihatnya, lalu dibuat lagi di pindaian berikutnya, dan itu
+            -- yang terlihat sebagai kedipan nyala mati nyala mati.
             for inst, mark in pairs(espMarks) do
-                if not mark.seen or not inst.Parent then
+                if mark.seen then mark.t = os.clock() end
+                if (not inst.Parent) or (os.clock() - (mark.t or 0)) > 2 then
                     pcall(function() if mark.hl then mark.hl:Destroy() end end)
                     pcall(function() if mark.gui then mark.gui:Destroy() end end)
+                    pcall(function() if mark.box then mark.box:Destroy() end end)
                     espMarks[inst] = nil
                 end
             end
@@ -663,7 +694,7 @@ function IKAN.tanda(key, nama, pos, d, peran, inst)
         part.Parent = IKAN.board
 
         local gui = Instance.new("BillboardGui")
-        gui.Size = UDim2.fromOffset(230, 20)
+        gui.Size = UDim2.fromOffset(200, 16)
         gui.AlwaysOnTop = true
         gui.MaxDistance = math.huge
         gui.Adornee = part
@@ -671,13 +702,11 @@ function IKAN.tanda(key, nama, pos, d, peran, inst)
 
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.fromScale(1, 1)
-        lbl.BackgroundColor3 = Color3.fromRGB(12, 12, 18)
-        lbl.BackgroundTransparency = 0.35
-        lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 14
-        lbl.TextStrokeTransparency = 0
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.Gotham
+        lbl.TextSize = 12
+        lbl.TextStrokeTransparency = 0.2
         lbl.Parent = gui
-        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 6)
 
         mk = { part = part, gui = gui, lbl = lbl }
         IKAN.marks[key] = mk
@@ -738,7 +767,12 @@ task.spawn(function()
             end
             IKAN.pasangPing()
             local hp = hrp(); if not hp then return end
-            for _, mk in pairs(IKAN.marks) do mk.seen = false end
+            -- hanya penanda ikan yang direset. Penanda terumbu punya loop
+            -- sendiri, dan dulu kedua loop saling membuang penanda lawannya,
+            -- itulah sumber kedipan nyala mati nyala mati.
+            for k, mk in pairs(IKAN.marks) do
+                if string.sub(tostring(k), 1, 5) ~= "reef:" then mk.seen = false end
+            end
 
             local out = {}
             local mod = IKAN.cari()
@@ -891,11 +925,14 @@ task.spawn(function()
             end
 
             for k, mk in pairs(IKAN.marks) do
-                if not mk.seen then
-                    pcall(function() if mk.part then mk.part:Destroy() end end)
-                    pcall(function() if mk.gui then mk.gui:Destroy() end end)
-                    pcall(function() if mk.hl then mk.hl:Destroy() end end)
-                    IKAN.marks[k] = nil
+                if string.sub(tostring(k), 1, 5) ~= "reef:" then
+                    if mk.seen then mk.t = os.clock() end
+                    if (os.clock() - (mk.t or 0)) > 2 then
+                        pcall(function() if mk.part then mk.part:Destroy() end end)
+                        pcall(function() if mk.gui then mk.gui:Destroy() end end)
+                        pcall(function() if mk.hl then mk.hl:Destroy() end end)
+                        IKAN.marks[k] = nil
+                    end
                 end
             end
 
@@ -982,11 +1019,14 @@ task.spawn(function()
             end
             table.sort(out, function(a, b) return a.d < b.d end)
 
+            -- Kunci dibuat dari posisi, bukan dari urutan jarak. Dengan kunci
+            -- berurut, "reef:1" berganti-ganti menunjuk terumbu yang berbeda
+            -- setiap pemain bergerak, dan labelnya ikut lompat-lompat.
             local pakai = {}
-            for i, t in ipairs(out) do
-                local key = "reef:" .. i
+            for _, t in ipairs(out) do
+                local key = string.format("reef:%d,%d", math.floor(t.pos.X), math.floor(t.pos.Z))
                 pakai[key] = true
-                IKAN.tanda(key, "Terumbu " .. t.nama, t.pos, t.d, "terumbu", t.inst)
+                IKAN.tanda(key, "Terumbu " .. t.nama, t.pos, t.d, "terumbu", nil)
             end
             for k in pairs(IKAN.marks) do
                 local nk = tostring(k)
@@ -2513,6 +2553,7 @@ hud.BackgroundColor3 = T.bg
 hud.BackgroundTransparency = 0.3
 hud.BorderSizePixel = 0
 hud.Active = true
+hud.Visible = false   -- bawaan mati, permintaan 29 Desember. Tombol H menyalakan.
 hud.Parent = sg
 Instance.new("UICorner", hud).CornerRadius = UDim.new(0, 8)
 local hstroke = Instance.new("UIStroke", hud)
@@ -3813,6 +3854,14 @@ end)
 
 judul(pVisual, "ESP")
 saklar(pVisual, "ESP", "Item ESP", "penanda untuk benda dan makhluk di dunia")
+dropdown(pVisual, "Gaya Penanda Badan",
+    "aura menyala di seluruh badan, kotak hanya menggambar garis di hitbox",
+    { { "aura", "Aura" }, { "kotak", "Kotak Hitbox" } },
+    function() return ESP_OPSI.gaya end,
+    function(v)
+        ESP_OPSI.gaya = v
+        pcall(espClear)
+    end)
 dropdown(pVisual, "Target ESP", "pilih apa saja yang ditandai saat Item ESP hidup",
     { { "EspLoot", "Loot, biru" }, { "EspPeti", "Peti, emas" },
       { "EspMakhluk", "Makhluk, merah" }, { "EspBoss", "Boss, oranye" } },
@@ -4015,6 +4064,8 @@ KON.pilihan = {
         function() return HID.eatMode end, function(v) HID.eatMode = v end },
     { "fishMode", { langka = true, boss = true, semua = true },
         function() return IKAN.mode end, function(v) IKAN.mode = v end },
+    { "espGaya", { aura = true, kotak = true },
+        function() return ESP_OPSI.gaya end, function(v) ESP_OPSI.gaya = v end },
 }
 
 function KON.kumpul()
