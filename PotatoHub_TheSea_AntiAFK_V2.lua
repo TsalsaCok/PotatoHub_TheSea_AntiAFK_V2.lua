@@ -18,7 +18,7 @@ local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; ret
 
 local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false,
             ExploitWeapon=false, AutoHeal=false, AutoFish=false, AutoLoot=false,
-            AutoEat=false, HarpoonOnly=true, LootMaterial=false }
+            AutoEat=false, HarpoonOnly=true }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -972,6 +972,7 @@ local HID = {
     lootRange = 2000,   -- DYHUB tidak membatasi jarak sama sekali
     antar    = "mati",  -- mati | bonfire | grinder | terdekat
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
+    pilih    = {},      -- nama Item yang dipilih, kosong berarti semua diambil
 }
 local hidup = { lootDone = {}, eatBukan = {} }
 local mouse = LP:GetMouse()
@@ -1263,17 +1264,13 @@ task.spawn(function()
                 return
             end
 
-            local daftar = barangDekat(HID.lootRange, function(m, part)
-                if not S.LootMaterial then return true end
-                local nama = string.lower(m.Name .. " " .. part.Name)
-                for _, d in ipairs(m:GetChildren()) do
-                    nama = nama .. " " .. string.lower(d.Name)
-                end
-                for _, kata in ipairs({ "goo", "crate", "wood", "metal", "plank",
-                    "scrap", "log", "cloth", "rope", "barrel", "debris" }) do
-                    if string.find(nama, kata, 1, true) then return true end
-                end
-                return false
+            -- Barang membawa attribute Item berisi namanya, dan Grabbed kalau
+            -- sedang dipegang orang. Pilihan kosong berarti semua diambil.
+            local daftar = barangDekat(HID.lootRange, function(m)
+                if m:GetAttribute("Grabbed") == true then return false end
+                if next(HID.pilih) == nil then return true end
+                local it = m:GetAttribute("Item")
+                return type(it) == "string" and HID.pilih[it] == true
             end)
 
             local n = 0
@@ -2226,8 +2223,6 @@ saklar(pHidup, "AutoLoot", "Auto Collect",
     "Grab lalu lepas kepemilikan, persis alur DYHUB, harpoon wajib dipegang")
 saklar(pHidup, "HarpoonOnly", "Hanya saat Harpoon",
     "harpoon yang mengambil material, matikan kalau ada barang yang tidak butuh harpoon")
-saklar(pHidup, "LootMaterial", "Hanya Material",
-    "batasi ke goo, crate, wood, metal, dan sejenisnya")
 do
     local b = tombol(pHidup, "Antar Ke", "barang diantar ke bangunan, bukan diambil biasa",
         function(bb)
@@ -2241,6 +2236,115 @@ do
 end
 geser(pHidup, "Jangkauan Ambil", "studs, DYHUB sendiri tidak membatasi jarak sama sekali",
     100, 3000, 100, function() return HID.lootRange end, function(v) HID.lootRange = v end, "%d")
+
+judul(pHidup, "Pilih Material")
+-- Tiap barang di dunia membawa attribute Item berisi namanya, misalnya
+-- "Wood Plank", "Small Broken Crate", atau "Metal Scrap", dan sebagian membawa
+-- Resource berisi "Wood" atau "Metal". Daftar di bawah dibangun dari barang
+-- yang benar-benar ada di dunia saat ini, bukan dari daftar tebakan.
+-- Kalau tidak ada satu pun yang dicentang, semua barang diambil.
+local pilihFrame = Instance.new("Frame")
+pilihFrame.Size = UDim2.new(1, 0, 0, 28)
+pilihFrame.BackgroundColor3 = T.card
+pilihFrame.BorderSizePixel = 0
+pilihFrame.LayoutOrder = nextOrd()
+pilihFrame.Parent = pHidup
+Instance.new("UICorner", pilihFrame).CornerRadius = UDim.new(0, 10)
+do
+    local ly = Instance.new("UIListLayout", pilihFrame)
+    ly.Padding = UDim.new(0, 2)
+    local pd = Instance.new("UIPadding", pilihFrame)
+    pd.PaddingTop = UDim.new(0, 6)
+    pd.PaddingBottom = UDim.new(0, 6)
+    pd.PaddingLeft = UDim.new(0, 10)
+    pd.PaddingRight = UDim.new(0, 10)
+end
+
+local function segarkanPilih()
+    for _, c in ipairs(pilihFrame:GetChildren()) do
+        if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
+    end
+
+    local jenis, urut = {}, {}
+    local df = Workspace:FindFirstChild("DebrisField")
+    if df then
+        for _, m in ipairs(df:GetChildren()) do
+            local it = m:GetAttribute("Item")
+            if type(it) == "string" then
+                if not jenis[it] then
+                    jenis[it] = { n = 0, res = m:GetAttribute("Resource") }
+                    urut[#urut+1] = it
+                end
+                jenis[it].n = jenis[it].n + 1
+            end
+        end
+    end
+    table.sort(urut)
+
+    if #urut == 0 then
+        local l = teks(pilihFrame, "tidak ada barang terbaca, tekan Segarkan lagi",
+            11, T.dim, 0, 0, -20)
+        l.Size = UDim2.new(1, -20, 0, 18)
+        pilihFrame.Size = UDim2.new(1, 0, 0, 34)
+        return
+    end
+
+    for _, nama in ipairs(urut) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(1, 0, 0, 20)
+        b.BackgroundTransparency = 1
+        b.AutoButtonColor = false
+        b.Font = Enum.Font.Gotham
+        b.TextSize = 11
+        b.TextXAlignment = Enum.TextXAlignment.Left
+        b.Parent = pilihFrame
+        local function cat()
+            local on = HID.pilih[nama] == true
+            b.TextColor3 = on and T.acc or T.dim
+            b.Text = string.format("%s  %s   %s%d di dunia",
+                on and "[x]" or "[  ]", nama,
+                jenis[nama].res and (tostring(jenis[nama].res) .. ", ") or "",
+                jenis[nama].n)
+        end
+        cat()
+        b.MouseButton1Click:Connect(function()
+            HID.pilih[nama] = not (HID.pilih[nama] == true) or nil
+            cat()
+        end)
+    end
+    pilihFrame.Size = UDim2.new(1, 0, 0, #urut * 22 + 12)
+end
+
+tombol(pHidup, "Segarkan Daftar", "baca ulang barang yang ada di dunia sekarang",
+    segarkanPilih)
+tombol(pHidup, "Centang Semua Kayu", "pilih semua barang yang Resource-nya Wood",
+    function()
+        local df = Workspace:FindFirstChild("DebrisField")
+        if df then
+            for _, m in ipairs(df:GetChildren()) do
+                local it, res = m:GetAttribute("Item"), m:GetAttribute("Resource")
+                if type(it) == "string" and res == "Wood" then HID.pilih[it] = true end
+            end
+        end
+        segarkanPilih()
+    end)
+tombol(pHidup, "Centang Semua Logam", "pilih semua barang yang Resource-nya Metal",
+    function()
+        local df = Workspace:FindFirstChild("DebrisField")
+        if df then
+            for _, m in ipairs(df:GetChildren()) do
+                local it, res = m:GetAttribute("Item"), m:GetAttribute("Resource")
+                if type(it) == "string" and res == "Metal" then HID.pilih[it] = true end
+            end
+        end
+        segarkanPilih()
+    end)
+tombol(pHidup, "Kosongkan Pilihan", "kosong berarti semua barang diambil",
+    function()
+        for k in pairs(HID.pilih) do HID.pilih[k] = nil end
+        segarkanPilih()
+    end)
+task.spawn(function() task.wait(2) pcall(segarkanPilih) end)
 
 -- Chests
 judul(pChest, "Farming")
