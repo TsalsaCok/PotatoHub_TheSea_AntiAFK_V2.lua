@@ -17,7 +17,8 @@ local conns = {}
 local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; return c end
 
 local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false,
-            ExploitWeapon=false, AutoHeal=false, AutoFish=false, AutoLoot=false }
+            ExploitWeapon=false, AutoHeal=false, AutoFish=false, AutoLoot=false,
+            AutoEat=false, HarpoonOnly=true, LootMaterial=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -95,7 +96,7 @@ local function fire(name, ...)
 end
 
 -- ================= STATE =================
-local stats = { chests=0, shots=0, kills=0, heals=0, casts=0, loot=0 }
+local stats = { chests=0, shots=0, kills=0, heals=0, casts=0, loot=0, eats=0 }
 local mode, logLine = "idle", ""
 local function say(fmt, ...)
     local ok, s = pcall(string.format, fmt, ...)
@@ -956,9 +957,26 @@ end)
 --             Id barang sama dengan nama model barangnya di dunia.
 local HEAL_AT   = 60        -- persen HP, di bawah ini Bandage dipakai
 local HEAL_ITEM = "Bandage"
-local FISH_GAP  = 1.1       -- jeda antar lemparan, terukur 1,1 sampai 1,4 detik
+local FISH_GAP  = 0.35      -- jeda antar paket FishPoof
 local LOOT_RANGE = 80       -- jangkauan pengambilan barang
+local FISH_RANGE = 40       -- batas jarak titik kursor dari pemain
+local EAT_MODE  = "ambang"  -- ambang | brutal
+local EAT_AT    = 70        -- Food di bawah ini baru makan, untuk mode ambang
+local EAT_RANGE = 60
+local fishCast  = false
 local lootDone  = {}
+local eatBukan  = {}
+local mouse     = LP:GetMouse()
+
+local function heldNamed(nama)
+    local c = char(); if not c then return nil end
+    for _, t in ipairs(c:GetChildren()) do
+        if t:IsA("Tool") and string.find(string.lower(t.Name), string.lower(nama), 1, true) then
+            return t
+        end
+    end
+    return nil
+end
 
 local function toolNamed(nama)
     local c = char()
@@ -1019,7 +1037,11 @@ task.spawn(function()
     end
 end)
 
--- Auto Fishing. Cast lalu FishPoof, tanpa minigame.
+-- Auto Fishing. Yang membuat ikan keluar adalah FishPoof, bukan Cast. Cast cuma
+-- lemparan dan animasinya. Jadi fitur ini hanya jalan saat Fishing Rod sedang
+-- dipegang, lalu FishPoof dikirim berulang ke titik kursor, tanpa melempar.
+-- Kalau ternyata server menolak FishPoof polos, balasannya false, dan sejak itu
+-- Cast dikirim sekali di depan tiap FishPoof.
 task.spawn(function()
     while alive do
         pcall(function()
@@ -1027,45 +1049,115 @@ task.spawn(function()
             if not network() then task.wait(1) return end
             local hp = hrp(); if not hp then task.wait(0.5) return end
 
-            local rod = toolNamed("Fishing Rod")
+            local rod = heldNamed("Fishing Rod")
             if not rod then
-                mode = "tidak ada Fishing Rod"
-                task.wait(1.5)
+                mode = "pegang Fishing Rod dulu"
+                task.wait(0.5)
                 return
             end
-            pakaiTool(rod)
-            task.wait(0.05)
 
-            invoke("ToolReplicator", "Fishing Rod", "Cast")
-            task.wait(0.06)
-
-            -- Titik umpan. Kalau game sudah membuat FakeHook, itu posisi pelampung
-            -- yang sebenarnya, jadi dipakai. Kalau belum ada, dipakai titik enam
-            -- studs di depan pemain, setinggi kakinya.
-            local titik = nil
-            local fh = Workspace:FindFirstChild("FakeHook", true)
-            if fh and fh:IsA("BasePart") then titik = fh.Position end
+            -- Titik umpan diambil dari kursor, lalu jaraknya dari pemain dibatasi,
+            -- karena semua titik yang terekam ada dalam belasan studs dari pemain.
+            local titik = mouse.Hit and mouse.Hit.Position or nil
             if not titik then
                 local arah = hp.CFrame.LookVector
                 titik = hp.Position + Vector3.new(arah.X, 0, arah.Z).Unit * 6
-                titik = Vector3.new(titik.X, hp.Position.Y + 1, titik.Z)
             end
-            local arah2 = (titik - hp.Position)
-            if arah2.Magnitude < 0.1 then arah2 = hp.CFrame.LookVector end
-            invoke("ToolReplicator", "Fishing Rod", "FishPoof",
-                CFrame.lookAt(titik, titik + arah2.Unit))
+            local beda = titik - hp.Position
+            if beda.Magnitude > FISH_RANGE then
+                titik = hp.Position + beda.Unit * FISH_RANGE
+                beda = titik - hp.Position
+            end
+            if beda.Magnitude < 0.1 then beda = hp.CFrame.LookVector end
 
-            stats.casts = stats.casts + 1
-            mode = "mancing"
+            if fishCast then
+                invoke("ToolReplicator", "Fishing Rod", "Cast")
+                task.wait(0.06)
+            end
+
+            local ok, res = invoke("ToolReplicator", "Fishing Rod", "FishPoof",
+                CFrame.lookAt(titik, titik + beda.Unit))
+            if ok and res == false and not fishCast then
+                -- server menolak tanpa lemparan, jadi mulai sekarang dilempar dulu
+                fishCast = true
+                mode = "fishing butuh Cast"
+            else
+                stats.casts = stats.casts + 1
+                mode = fishCast and "mancing, pakai Cast" or "mancing langsung"
+            end
             task.wait(FISH_GAP)
         end)
         task.wait(0.05)
     end
 end)
 
+-- Auto Eat. Paketnya tidak butuh tool apa pun, dan id-nya sama bentuknya dengan
+-- id Collect, yaitu nama model barang di dunia. Mana yang makanan belum bisa
+-- dibedakan dari luar, jadi dipelajari sambil jalan: kalau sesudah dikirim Eat
+-- bar Food tidak naik, id itu dicatat sebagai bukan makanan dan tidak dicoba
+-- lagi. Pelajaran hanya diambil saat Food belum penuh, karena saat penuh semua
+-- makanan pun tidak menaikkan apa-apa.
+task.spawn(function()
+    while alive do
+        pcall(function()
+            if not S.AutoEat then task.wait(0.4) return end
+            if not network() then task.wait(1) return end
+            local hp = hrp(); if not hp then task.wait(0.5) return end
+
+            local food = tonumber(att("Food")) or 100
+            if EAT_MODE == "ambang" and food >= EAT_AT then task.wait(0.4) return end
+
+            local n = 0
+            for _, v in ipairs(CS:GetTagged("Interactable")) do
+                if not (alive and S.AutoEat) then break end
+                if v.Parent and not eatBukan[v.Name] and string.match(v.Name, "^%d+$") then
+                    local pos = pivotOf(v)
+                    if pos and (pos - hp.Position).Magnitude <= EAT_RANGE then
+                        local sebelum = tonumber(att("Food")) or 0
+                        fire("Eat", v.Name)
+                        task.wait(0.3)
+                        local sesudah = tonumber(att("Food")) or 0
+                        if sesudah > sebelum + 0.5 then
+                            stats.eats = stats.eats + 1
+                            n = n + 1
+                        elseif sebelum < 99 then
+                            eatBukan[v.Name] = true
+                        end
+                        if EAT_MODE == "ambang"
+                            and (tonumber(att("Food")) or 0) >= EAT_AT then break end
+                        if n >= 12 then break end
+                    end
+                end
+            end
+            if n > 0 then mode = "makan " .. n end
+            task.wait(EAT_MODE == "brutal" and 0.1 or 0.4)
+        end)
+        task.wait(0.1)
+    end
+end)
+
 -- Auto Collect. Barang di dunia bertanda Interactable, dan namanya adalah id
 -- yang dikirim ke server. Nama yang bukan angka dilewati, supaya tidak ada
--- paket sia-sia ke benda yang bukan barang jarahan.
+-- paket sia-sia ke benda yang bukan barang jarahan. Harpoon-lah yang mengambil
+-- material seperti goo, crate, wood, dan metal, jadi fitur ini bisa dikunci
+-- supaya hanya jalan saat harpoon dipegang.
+local function materialkah(v)
+    local MATERIAL = { "goo", "crate", "wood", "metal", "plank", "scrap",
+                       "log", "cloth", "rope", "barrel", "debris" }
+    local nama = string.lower(v.Name)
+    for _, a in ipairs({ "Type", "Item", "Material", "ItemType" }) do
+        local x = v:GetAttribute(a)
+        if type(x) == "string" then nama = nama .. " " .. string.lower(x) end
+    end
+    for _, d in ipairs(v:GetDescendants()) do
+        nama = nama .. " " .. string.lower(d.Name)
+    end
+    for _, kata in ipairs(MATERIAL) do
+        if string.find(nama, kata, 1, true) then return true end
+    end
+    return false
+end
+
 task.spawn(function()
     while alive do
         pcall(function()
@@ -1073,12 +1165,19 @@ task.spawn(function()
             if not network() then task.wait(1) return end
             local hp = hrp(); if not hp then task.wait(0.5) return end
 
+            if S.HarpoonOnly and not heldNamed("Harpoon") then
+                mode = "pegang Harpoon dulu"
+                task.wait(0.5)
+                return
+            end
+
             local n = 0
             for _, v in ipairs(CS:GetTagged("Interactable")) do
                 if not (alive and S.AutoLoot) then break end
                 if v.Parent and not lootDone[v] and string.match(v.Name, "^%d+$") then
                     local pos = pivotOf(v)
-                    if pos and (pos - hp.Position).Magnitude <= LOOT_RANGE then
+                    if pos and (pos - hp.Position).Magnitude <= LOOT_RANGE
+                        and (not S.LootMaterial or materialkah(v)) then
                         fire("Collect", v.Name)
                         lootDone[v] = true
                         stats.loot = stats.loot + 1
@@ -1985,15 +2084,33 @@ saklar(pHidup, "AutoHeal", "Auto Heal",
 geser(pHidup, "Heal di Bawah", "persen HP yang memicu penyembuhan",
     10, 95, 5, function() return HEAL_AT end, function(v) HEAL_AT = v end, "%d%%")
 
+judul(pHidup, "Auto Eat")
+saklar(pHidup, "AutoEat", "Auto Eat",
+    "makan barang di sekitar tanpa memegang apa pun, satu makanan menambah 6 Food")
+(tombol(pHidup, "Mode Makan", "", function(b)
+    EAT_MODE = (EAT_MODE == "ambang") and "brutal" or "ambang"
+    b.Text = (EAT_MODE == "ambang") and "    Mode Makan: AMBANG" or "    Mode Makan: BRUTAL"
+end)).Text = "    Mode Makan: AMBANG"
+geser(pHidup, "Makan di Bawah", "khusus mode ambang, berhenti begitu Food mencapai angka ini",
+    20, 99, 1, function() return EAT_AT end, function(v) EAT_AT = v end, "%d")
+geser(pHidup, "Jangkauan Makan", "studs, barang di luar ini tidak dicoba",
+    10, 300, 10, function() return EAT_RANGE end, function(v) EAT_RANGE = v end, "%d")
+
 judul(pHidup, "Auto Fishing")
 saklar(pHidup, "AutoFish", "Auto Fishing",
-    "Cast lalu FishPoof, memancing tanpa minigame")
-geser(pHidup, "Jeda Lempar", "detik antar lemparan, terukur 1,1 di script lain",
-    0.3, 3, 0.1, function() return FISH_GAP end, function(v) FISH_GAP = v end, "%.1f s")
+    "jalan saat Fishing Rod dipegang, ikan keluar di titik kursor tanpa melempar")
+geser(pHidup, "Jeda Poof", "detik antar paket FishPoof",
+    0.1, 2, 0.05, function() return FISH_GAP end, function(v) FISH_GAP = v end, "%.2f s")
+geser(pHidup, "Jangkauan Kursor", "studs, titik kursor yang lebih jauh ditarik ke batas ini",
+    10, 150, 5, function() return FISH_RANGE end, function(v) FISH_RANGE = v end, "%d")
 
 judul(pHidup, "Auto Collect")
 saklar(pHidup, "AutoLoot", "Auto Collect",
     "ambil barang bertanda Interactable di sekitar, tanpa mendekatinya")
+saklar(pHidup, "HarpoonOnly", "Hanya saat Harpoon",
+    "harpoon yang mengambil material, matikan kalau ada barang yang tidak butuh harpoon")
+saklar(pHidup, "LootMaterial", "Hanya Material",
+    "batasi ke goo, crate, wood, metal, dan sejenisnya")
 geser(pHidup, "Jangkauan Ambil", "studs, barang di luar ini dilewati",
     10, 400, 10, function() return LOOT_RANGE end, function(v) LOOT_RANGE = v end, "%d")
 
@@ -2161,7 +2278,7 @@ bind(RunS.Heartbeat, function()
     local h = hum()
     stat.Text = string.format(
         "  %s\n  Food %d   O2 %d   HP %s\n  chests %d   tembakan %d   mati %d   peluru %s"
-        .. "\n  heal %d   lempar %d   barang %d\n  %s",
+        .. "\n  heal %d   poof %d   barang %d   makan %d\n  %s",
         mode,
         math.floor(tonumber(att("Food")) or 0),
         math.floor(tonumber(att("O2")) or 0),
@@ -2173,6 +2290,7 @@ bind(RunS.Heartbeat, function()
         stats.heals,
         stats.casts,
         stats.loot,
+        stats.eats,
         logLine)
 end)
 
