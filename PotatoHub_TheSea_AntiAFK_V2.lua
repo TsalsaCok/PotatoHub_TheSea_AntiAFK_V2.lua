@@ -3279,6 +3279,8 @@ rotBtn.MouseButton1Click:Connect(function()
     ROTASI_GUN = not ROTASI_GUN
     catRot()
 end)
+-- ikut disegarkan sesudah preset dimuat, supaya teksnya tidak berbohong
+repaints[#repaints+1] = catRot
 
 judul(pCombat, "Rotasi Preset")
 
@@ -3418,6 +3420,7 @@ lhBtn.MouseButton1Click:Connect(function()
     LAST_HIT = not LAST_HIT
     catLh()
 end)
+repaints[#repaints+1] = catLh
 
 local equipCard = kartu(pCombat, 58)
 teks(equipCard, "Auto Equip Senjata", 13, T.text, 14, 10, -140, true)
@@ -3442,6 +3445,7 @@ equipBtn.MouseButton1Click:Connect(function()
     AUTO_EQUIP = not AUTO_EQUIP
     catEquip()
 end)
+repaints[#repaints+1] = catEquip
 
 -- Survival
 judul(pHidup, "Auto Heal")
@@ -4218,6 +4222,12 @@ do
         say("auto load: %s", kenapa)
         KON.segar()
         for _, f in ipairs(repaints) do pcall(f) end
+        -- laporan keadaan sesudah preset dipasang, supaya tidak perlu menebak
+        if ok then
+            local function w(b) return b and "ON" or "OFF" end
+            say("preset %s: auto shot %s, rotasi %s, last hit %s (%s), auto equip %s",
+                n, w(S.AutoShot), w(ROTASI_GUN), w(LAST_HIT), FINISH_NAMA, w(AUTO_EQUIP))
+        end
     end
 end
 
