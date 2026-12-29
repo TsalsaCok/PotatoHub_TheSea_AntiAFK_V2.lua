@@ -1862,7 +1862,7 @@ end
 local HID = {
     healAt   = 90,      -- persen HP, di bawah ini Bandage dipakai
     fishGap  = 0.7,     -- jeda antar lemparan
-    fishRange = 40,     -- batas jarak titik kursor, terukur masih diterima server
+    fishRange = 2,      -- permintaan 29 Desember: umpan jatuh dekat pemain
     fishAcak = 0.2,     -- sebaran umpan, 0 sampai 1, dikali fishRange
     eatMode  = "ambang",-- ambang | brutal
     eatAt    = 80,      -- Food di bawah ini baru makan, untuk mode ambang
@@ -3796,9 +3796,9 @@ dropdown(pHidup, "Mode Makan", "ambang berhenti di angka 80, brutal makan terus"
 
 judul(pHidup, "Auto Fishing")
 saklar(pHidup, "AutoFish", "Auto Fishing",
-    "cukup pegang Fishing Rod, lemparan dikirim tiap 0,7 detik ke titik kursor")
+    "cukup pegang Fishing Rod, lemparan tiap 0,7 detik dalam 2 studs dari pemain")
 geser(pHidup, "Sebaran Umpan",
-    "0 berarti tepat di kursor, 1 berarti sebaran selebar jangkauan lemparan",
+    "pecahan dari jangkauan 2 studs, 0 berarti tepat di titik yang sama",
     0, 1, 0.1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end, "%.1f")
 
 
