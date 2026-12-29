@@ -18,7 +18,7 @@ local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; ret
 
 local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false,
             ExploitWeapon=false, AutoHeal=false, AutoFish=false, AutoLoot=false,
-            AutoEat=false, HarpoonOnly=true }
+            AutoEat=false, HarpoonOnly=true, AutoSack=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -973,6 +973,7 @@ local HID = {
     antar    = "mati",  -- mati | bonfire | grinder | terdekat
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
     pilih    = {},      -- nama Item yang dipilih, kosong berarti semua diambil
+    sackGap  = 0.5,     -- jeda satu putaran karung, Dimz sekitar 0,5 detik
 }
 local hidup = { lootDone = {}, eatBukan = {} }
 local mouse = LP:GetMouse()
@@ -1321,6 +1322,60 @@ task.spawn(function()
     end
 end)
 
+-- Auto Scrap borongan lewat karung, disalin dari fitur Ghost Sack script Dimz,
+-- rekaman 29 Desember 09:04. Satu putaran per barang, sekitar 0,5 detik:
+--
+--   InvokeServer("AttemptDrag", <part>)   dicoba, boleh gagal, tetap dilanjut
+--   FireServer("StoreItem", <Model barang>)
+--   FireServer("DropItem")                tanpa argumen apa pun
+--
+-- Old Sack wajib dipegang, dan attribute Max-nya 5, jadi karung menampung lima
+-- barang. Yang terukur: barang masuk karung tanpa batas jarak, sedangkan
+-- DropItem menjatuhkannya di tempat pemain berdiri. Jadi berdirilah di
+-- penggiling, lalu barang dari seluruh peta mengalir ke situ.
+--
+-- Catatan: pada rekaman, AttemptDrag sempat dibalas false tapi StoreItem tetap
+-- dikirim dan tetap berhasil, jadi balasannya memang tidak perlu ditunggu.
+task.spawn(function()
+    while alive do
+        pcall(function()
+            if not S.AutoSack then task.wait(0.4) return end
+            if not network() then task.wait(1) return end
+            if not hrp() then task.wait(0.5) return end
+
+            if not heldNamed("Sack") then
+                mode = "pegang Old Sack dulu"
+                task.wait(0.6)
+                return
+            end
+
+            local daftar = barangDekat(HID.lootRange, function(m)
+                if m:GetAttribute("Grabbed") == true then return false end
+                if next(HID.pilih) == nil then return true end
+                local it = m:GetAttribute("Item")
+                return type(it) == "string" and HID.pilih[it] == true
+            end)
+
+            local n = 0
+            for _, b in ipairs(daftar) do
+                if not (alive and S.AutoSack) then break end
+                invoke("AttemptDrag", b.part)
+                fire("StoreItem", b.m)
+                task.wait(HID.sackGap * 0.5)
+                fire("DropItem")
+                hidup.lootDone[b.m] = true
+                stats.loot = stats.loot + 1
+                n = n + 1
+                task.wait(HID.sackGap * 0.5)
+                if n >= 20 then break end
+            end
+            if n > 0 then mode = "karung " .. n .. " barang" end
+            task.wait(0.2)
+        end)
+        task.wait(0.1)
+    end
+end)
+
 -- Pengukur damage. Paket sekarang dikirim tanpa menunggu, jadi penurunan HP
 -- musuh tidak bisa lagi diukur tepat sesudah tiap paket. Pengukurannya
 -- dipindah ke sini: HP semua musuh dibandingkan tiap 0,12 detik, lalu
@@ -1417,7 +1472,18 @@ task.spawn(function()
             end
 
             local list = enemyList()
-            if #list == 0 then mode = "tidak ada musuh"; task.wait(0.4) return end
+            if #list == 0 then
+                -- Musuh habis. Senjata pamungkas dikembalikan ke tangan supaya
+                -- musuh berikutnya, atau sisa musuh yang muncul lagi, langsung
+                -- ditembak sniper sejak paket pertama.
+                if LAST_HIT then
+                    local f = finishGun()
+                    if f and f.Parent ~= char() then pakaiTool(f) end
+                end
+                mode = "tidak ada musuh"
+                task.wait(0.4)
+                return
+            end
 
             if os.clock() < nextShot then task.wait(0.02) return end
             nextShot = os.clock() + SHOOT_GAP
@@ -2257,6 +2323,12 @@ do
 end
 geser(pHidup, "Jangkauan Ambil", "studs, DYHUB sendiri tidak membatasi jarak sama sekali",
     100, 3000, 100, function() return HID.lootRange end, function(v) HID.lootRange = v end, "%d")
+
+judul(pHidup, "Auto Scrap Karung")
+saklar(pHidup, "AutoSack", "Auto Scrap Karung",
+    "pegang Old Sack lalu berdiri di penggiling, barang dari jauh mengalir ke situ")
+geser(pHidup, "Jeda Karung", "detik per barang, Dimz sekitar 0,5 detik",
+    0.2, 2, 0.1, function() return HID.sackGap end, function(v) HID.sackGap = v end, "%.1f s")
 
 judul(pHidup, "Pilih Material")
 -- Tiap barang di dunia membawa attribute Item berisi namanya, misalnya
