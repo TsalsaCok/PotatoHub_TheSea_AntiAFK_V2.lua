@@ -26,7 +26,7 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             -- jenis barang yang dipungut Auto Collect, lewat dropdown Isi Collect
             ColAmmo=true, ColSenjata=true, ColBahan=true, ColArmor=true,
             ColLain=false, ColPrompt=true,
-            ColArmorUp=true, ChestNear=false }
+            ColArmorUp=true, ChestNear=false, ArenaESP=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -2862,6 +2862,151 @@ do
 end
 
 
+-- ================= ESP ARENA BOSS NATAL =================
+-- Terukur dari PotatoSea_dump_boss.txt, 30 Desember 01:50. Tiap arena boss
+-- berdiri sebagai Model di Workspace.ChristmasArenas, dan attribute-nya sudah
+-- menjawab hampir semuanya sendiri:
+--
+--   WinterRoom     = "Frostfall Cavern"     nama yang dipakai game
+--   Solved         = false                  keadaan teka-tekinya
+--   ArenaSite      = "ArenaSite_08"
+--   ArenaFootprint = Vector3                ukuran kasar arenanya
+--
+-- Solved itu yang paling berharga: keadaan teka-teki terbaca langsung dari
+-- client, jadi penandanya tidak perlu menebak apa pun.
+--
+-- Bahan teka-tekinya punya penanda sendiri, ChristmasArenaItem = true, yang
+-- membedakannya dari loot biasa di DebrisField. Contohnya Star Bundle, yang
+-- bertag CantStore karena memang tidak bisa dimasukkan ke simpanan.
+--
+-- Tidak ada tag khusus boss di game ini. Dari 106 tag yang terdaftar tidak
+-- satu pun menyinggung Natal, jadi pintu masuknya memang folder dan attribute.
+do
+    local AR_WARNA = {
+        belum   = Color3.fromRGB(255, 170,  70),
+        selesai = Color3.fromRGB(120, 230, 140),
+        bahan   = Color3.fromRGB(150, 210, 255),
+    }
+    local arTanda = {}
+
+    local function arBuang(inst)
+        local m = arTanda[inst]
+        if not m then return end
+        pcall(function() if m.gui then m.gui:Destroy() end end)
+        arTanda[inst] = nil
+    end
+
+    local function arBersih()
+        for inst in pairs(arTanda) do arBuang(inst) end
+    end
+
+    local function arPasang(inst, nama, baris2, warna)
+        local m = arTanda[inst]
+        if not m then
+            local part = partOf(inst)
+            if not part then return end
+            local gui = Instance.new("BillboardGui")
+            gui.Size = UDim2.fromOffset(220, 36)
+            gui.StudsOffset = Vector3.new(0, 3, 0)
+            gui.AlwaysOnTop = true
+            gui.MaxDistance = math.huge
+            gui.Adornee = part
+            gui.Parent = espBoard
+
+            -- Dua baris polos rata tengah, sama seperti ESP yang lain.
+            local a = Instance.new("TextLabel")
+            a.Size = UDim2.new(1, 0, 0, 18)
+            a.BackgroundTransparency = 1
+            a.Font = Enum.Font.GothamBold
+            a.TextSize = 13
+            a.TextXAlignment = Enum.TextXAlignment.Center
+            a.TextStrokeTransparency = 0
+            a.Parent = gui
+
+            local b = Instance.new("TextLabel")
+            b.Size = UDim2.new(1, 0, 0, 14)
+            b.Position = UDim2.fromOffset(0, 18)
+            b.BackgroundTransparency = 1
+            b.Font = Enum.Font.GothamBold
+            b.TextSize = 12
+            b.TextXAlignment = Enum.TextXAlignment.Center
+            b.TextStrokeTransparency = 0
+            b.Parent = gui
+
+            m = { gui = gui, lbl = a, lbl2 = b }
+            arTanda[inst] = m
+        end
+        m.seen = true
+        m.t = os.clock()
+        m.lbl.Text = nama
+        m.lbl.TextColor3 = warna
+        m.lbl2.Text = baris2
+        m.lbl2.TextColor3 = warna
+    end
+
+    task.spawn(function()
+        while alive do
+            pcall(function()
+                if not S.ArenaESP then
+                    if next(arTanda) then arBersih() end
+                    task.wait(0.6)
+                    return
+                end
+                local hp = hrp()
+                if not hp then task.wait(0.5) return end
+
+                for _, m in pairs(arTanda) do m.seen = false end
+
+                local folder = Workspace:FindFirstChild("ChristmasArenas")
+                if folder then
+                    for _, a in ipairs(folder:GetChildren()) do
+                        if a:IsA("Model") then
+                            local pos = pivotOf(a)
+                            if pos then
+                                local d = (pos - hp.Position).Magnitude
+                                local nama = tostring(a:GetAttribute("WinterRoom")
+                                    or a.Name)
+                                local sel = (a:GetAttribute("Solved") == true)
+                                arPasang(a, nama, string.format("[%d studs]  %s",
+                                    math.floor(d), sel and "selesai" or "belum"),
+                                    sel and AR_WARNA.selesai or AR_WARNA.belum)
+                            end
+                        end
+                    end
+                end
+
+                -- Bahan teka-teki yang masih tergeletak, misalnya Star Bundle.
+                for _, v in ipairs(CS:GetTagged("Interactable")) do
+                    if v:IsDescendantOf(Workspace)
+                        and v:GetAttribute("ChristmasArenaItem") == true then
+                        local pos = pivotOf(v)
+                        if pos then
+                            local d = (pos - hp.Position).Magnitude
+                            if d <= 1500 then
+                                arPasang(v,
+                                    tostring(v:GetAttribute("Item") or v.Name),
+                                    string.format("[%d studs]", math.floor(d)),
+                                    AR_WARNA.bahan)
+                            end
+                        end
+                    end
+                end
+
+                -- Masa tenggang 2 detik, supaya satu pindaian yang meleset
+                -- tidak langsung memadamkan penandanya.
+                local kini = os.clock()
+                for inst, m in pairs(arTanda) do
+                    if not m.seen and (kini - (m.t or 0)) > 2 then
+                        arBuang(inst)
+                    end
+                end
+            end)
+            task.wait(0.5)
+        end
+    end)
+end
+
+
 -- Pengukur damage. Paket sekarang dikirim tanpa menunggu, jadi penurunan HP
 -- musuh tidak bisa lagi diukur tepat sesudah tiap paket. Pengukurannya
 -- dipindah ke sini: HP semua musuh dibandingkan tiap 0,12 detik, lalu
@@ -3420,6 +3565,7 @@ UIX.nama = {
     AutoShot = "Auto Shot", Chest = "Auto Chests", AutoHeal = "Auto Heal",
     AutoEat = "Auto Eat", AutoFish = "Auto Fishing", Fly = "Fly",
     AutoCollect = "Auto Collect", ChestNear = "Peti Dekat",
+    ArenaESP = "ESP Arena Natal",
     Speed = "Speed", ESP = "Item ESP", PlayerESP = "Player ESP",
     FishESP = "Fish Finder", ReefESP = "ESP Terumbu", NoFog = "No Fog",
     NoShadow = "No Shadow", ExploitWeapon = "Exploit Weapon",
@@ -4777,6 +4923,8 @@ dropdown(pVisual, "Target ESP", "pilih apa saja yang ditandai saat Item ESP hidu
       { "EspMakhluk", "Makhluk, merah" }, { "EspBoss", "Boss, oranye" } },
     function(k) return S[k] == true end,
     function(k, v) S[k] = v end, true)
+saklar(pVisual, "ArenaESP", "ESP Arena Natal",
+    "arena boss Natal beserta status teka-tekinya, plus bahan yang masih tergeletak")
 saklar(pVisual, "PlayerESP", "Player ESP", "pemain lain disorot ungu beserta jarak dan HP-nya")
 
 judul(pVisual, "Pencari Ikan Langka")
@@ -5324,7 +5472,7 @@ dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di kisi halaman Ma
     { { "AutoShot", "Auto Shot" }, { "Chest", "Auto Chests" },
       { "AutoHeal", "Auto Heal" }, { "AutoEat", "Auto Eat" },
       { "AutoFish", "Auto Fishing" }, { "AutoCollect", "Auto Collect" },
-      { "ChestNear", "Peti Dekat" },
+      { "ChestNear", "Peti Dekat" }, { "ArenaESP", "ESP Arena Natal" },
       { "Fly", "Fly" }, { "Speed", "Speed" },
       { "ESP", "Item ESP" }, { "PlayerESP", "Player ESP" },
       { "FishESP", "Fish Finder" }, { "ReefESP", "ESP Terumbu" },
