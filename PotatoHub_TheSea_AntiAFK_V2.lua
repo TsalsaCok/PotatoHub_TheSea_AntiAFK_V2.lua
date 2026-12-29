@@ -1038,38 +1038,52 @@ end
 
 -- Bangunan tujuan pengalihan. Bonfire ada di Workspace.SpawnIsland.Bonfire,
 -- dan penggiling di Workspace.SpawnIsland.Grinder.
-local function bangunan(pilih)
+local function titikAntar(pilih)
+    local hp = hrp()
+    if pilih == "pemain" then
+        if not hp then return nil end
+        return hp.Position + hp.CFrame.LookVector * 4
+    end
     local si = Workspace:FindFirstChild("SpawnIsland")
     if not si then return nil end
-    local nama = (pilih == "grinder") and "Grinder" or "Bonfire"
-    local b = si:FindFirstChild(nama) or si:FindFirstChild("Bonfire") or si:FindFirstChild("Grinder")
+    local b = nil
     if pilih == "terdekat" then
-        local hp = hrp()
-        local pilihan, jarak = nil, math.huge
+        local jarak = math.huge
         for _, n in ipairs({ "Bonfire", "Grinder", "Campfire" }) do
             local c = si:FindFirstChild(n)
-            local p = c and partUtama(c)
-            if p and hp then
-                local d = (p.Position - hp.Position).Magnitude
-                if d < jarak then pilihan, jarak = c, d end
+            local part = c and partUtama(c)
+            if part and hp then
+                local d = (part.Position - hp.Position).Magnitude
+                if d < jarak then b, jarak = c, d end
             end
         end
-        b = pilihan or b
+    else
+        b = si:FindFirstChild((pilih == "grinder") and "Grinder" or "Bonfire")
     end
-    return b and partUtama(b) or nil
+    b = b or si:FindFirstChild("Bonfire") or si:FindFirstChild("Grinder")
+    local part = b and partUtama(b)
+    if not part then return nil end
+    return part.Position + Vector3.new(0, part.Size.Y * 0.5 + 2, 0)
 end
 
--- Sesudah AttemptDrag, part-nya milik kita, jadi memindahkannya cukup dengan
--- mengubah CFrame lalu melepas kepemilikan di tempat tujuan.
-local function antarKe(part, tujuan)
-    if not (part and part.Parent and tujuan) then return false end
-    local sasaran = tujuan.Position + Vector3.new(0, tujuan.Size.Y * 0.5 + 2, 0)
+-- Alur Bring Items milik script Dimz, terukur dari rekaman 29 Desember 09:02.
+-- Tiga paket per barang dan tidak butuh harpoon sama sekali:
+--
+--   InvokeServer("AttemptDrag", part)        membalas true, part jadi milik kita
+--   <CFrame part diubah ke titik tujuan>     tidak ada paket, murni di client
+--   FireServer("GiveUpOwnership", part, ~v0,0,0)
+--
+-- Jaraknya tidak dibatasi: barang sejauh 380 studs pun ikut berpindah.
+local function antarKe(part, sasaran)
+    if not (part and part.Parent and sasaran) then return false end
+    local ok, boleh = invoke("AttemptDrag", part)
+    if not (ok and boleh == true) then return false end
     pcall(function()
         part.CFrame = CFrame.new(sasaran)
         part.AssemblyLinearVelocity = Vector3.new()
     end)
-    task.wait(0.15)
-    fire("GiveUpOwnership", part)
+    task.wait(0.05)
+    fire("GiveUpOwnership", part, Vector3.new())
     return true
 end
 
@@ -1258,7 +1272,8 @@ task.spawn(function()
             if not network() then task.wait(1) return end
             if not hrp() then task.wait(0.5) return end
 
-            if S.HarpoonOnly and not heldNamed("Harpoon") then
+            -- Jalur Grab butuh harpoon, jalur antar tidak butuh apa pun.
+            if HID.antar == "mati" and S.HarpoonOnly and not heldNamed("Harpoon") then
                 mode = "pegang Harpoon dulu"
                 task.wait(0.5)
                 return
@@ -1273,18 +1288,22 @@ task.spawn(function()
                 return type(it) == "string" and HID.pilih[it] == true
             end)
 
+            local sasaran = (HID.antar ~= "mati") and titikAntar(HID.antar) or nil
             local n = 0
             for _, b in ipairs(daftar) do
                 if not (alive and S.AutoLoot) then break end
-                local ok, id = invoke("ToolReplicator", "Harpoon", "Grab",
-                    b.m, b.part.Position)
-                if ok and type(id) == "string" then
-                    if HID.antar ~= "mati" then
-                        local tujuan = bangunan(HID.antar)
-                        if tujuan then antarKe(b.part, tujuan) end
-                    else
+                if HID.antar == "mati" then
+                    -- jalur DYHUB
+                    local ok, id = invoke("ToolReplicator", "Harpoon", "Grab",
+                        b.m, b.part.Position)
+                    if ok and type(id) == "string" then
                         fire("GiveUpOwnership", b.part)
+                        hidup.lootDone[b.m] = true
+                        stats.loot = stats.loot + 1
+                        n = n + 1
                     end
+                elseif sasaran and antarKe(b.part, sasaran) then
+                    -- jalur Dimz
                     hidup.lootDone[b.m] = true
                     stats.loot = stats.loot + 1
                     n = n + 1
@@ -2224,9 +2243,11 @@ saklar(pHidup, "AutoLoot", "Auto Collect",
 saklar(pHidup, "HarpoonOnly", "Hanya saat Harpoon",
     "harpoon yang mengambil material, matikan kalau ada barang yang tidak butuh harpoon")
 do
-    local b = tombol(pHidup, "Antar Ke", "barang diantar ke bangunan, bukan diambil biasa",
+    local b = tombol(pHidup, "Antar Ke",
+        "barang dipindahkan ke tujuan, alur Bring Items, tanpa harpoon",
         function(bb)
-            HID.antar = (HID.antar == "mati") and "bonfire"
+            HID.antar = (HID.antar == "mati") and "pemain"
+                or (HID.antar == "pemain") and "bonfire"
                 or (HID.antar == "bonfire") and "grinder"
                 or (HID.antar == "grinder") and "terdekat"
                 or "mati"
