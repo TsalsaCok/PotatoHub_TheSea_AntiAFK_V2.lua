@@ -24,8 +24,8 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             -- pilihan target ESP, diatur lewat dropdown Target ESP
             EspLoot=true, EspPeti=true, EspMakhluk=true, EspBoss=true,
             -- jenis barang yang dipungut Auto Collect, lewat dropdown Isi Collect
-            ColAmmo=true, ColSenjata=true, ColBahan=true,
-            ColMaterial=false, ColLain=false }
+            ColAmmo=true, ColSenjata=true, ColBahan=true, ColArmor=true,
+            ColMaterial=true, ColLain=false, ColPrompt=true }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -2298,9 +2298,14 @@ do
         amunisi  = "ColAmmo",
         senjata  = "ColSenjata",
         bahan    = "ColBahan",
+        armor    = "ColArmor",
         material = "ColMaterial",
         lain     = "ColLain",
     }
+    -- kata pada attribute Item yang menandai pelindung badan. Dipakai hanya
+    -- kalau barangnya tidak punya Resource, supaya Metal Plate yang memang
+    -- material tidak ikut terbaca sebagai armor.
+    local KATA_ARMOR = { "armor", "vest", "helmet", "kevlar", "shield", "plate" }
     -- barang yang sudah dicoba tapi tidak hilang juga, biar tidak dikirimi
     -- paket terus-menerus. Dibersihkan tiap kali fiturnya dinyalakan ulang.
     local colGagal = {}
@@ -2312,16 +2317,60 @@ do
         -- makanan selalu dilewati: itu wilayah Auto Eat, dan kalau dipungut
         -- malah hilang dari jangkauan makan.
         if a.Food ~= nil then return nil end
+        -- Resource dibaca paling dulu: batu masuk lewat sini sebagai
+        -- Resource=Stone, sama seperti Pallet yang Resource=Wood.
         if a.Resource ~= nil then return "material" end
+        local it = tostring(a.Item or "")
+        local itl = string.lower(it)
+        if a.Armor ~= nil or a.Defense ~= nil or a.ArmorType ~= nil then
+            return "armor"
+        end
+        for _, kata in ipairs(KATA_ARMOR) do
+            if string.find(itl, kata, 1, true) then return "armor" end
+        end
         if a.AmmoType ~= nil then return "senjata" end
         if a.Fuel ~= nil or a.BonfireFuel ~= nil then return "bahan" end
-        local it = tostring(a.Item or "")
         if a.Consumable ~= nil and string.find(it, "Ammo", 1, true) then
             return "amunisi"
         end
         if a.Item ~= nil then return "lain" end
         return nil
     end
+
+    -- Barang yang benar-benar memunculkan tombol E saat didekati, misalnya
+    -- batu tambang, tidak duduk di DebrisField dan tidak kena jalur Collect.
+    -- Menyisir seluruh Workspace tiap detik mahal di game sebesar ini, jadi
+    -- dipakai PromptShown: prompt baru terlihat kalau pemain sudah masuk
+    -- jangkauannya, dan begitu muncul langsung dipicu. Jadi jaraknya pasti
+    -- sah di mata server, beda dengan uji peti yang dibalas false dari 277
+    -- studs. Pintu gerbang dikecualikan supaya tidak terbuka sendiri.
+    local colPromptT = {}
+    local function bukanGerbang(p)
+        if p.Name == "GatePrompt" then return false end
+        if tostring(p.ActionText) == "Gate" then return false end
+        local mdl = p:FindFirstAncestorOfClass("Model")
+        if mdl and CS:HasTag(mdl, "Gate") then return false end
+        return true
+    end
+    pcall(function()
+        local PPS = game:GetService("ProximityPromptService")
+        bind(PPS.PromptShown, function(p)
+            if not (S.AutoCollect and S.ColPrompt) then return end
+            if type(fireproximityprompt) ~= "function" then return end
+            local okGer, bukan = pcall(bukanGerbang, p)
+            if not (okGer and bukan) then return end
+            local t = os.clock()
+            local n = 0
+            for _ in pairs(colPromptT) do n = n + 1 end
+            if n > 250 then colPromptT = {} end
+            if (colPromptT[p] or 0) > t - 1.5 then return end
+            colPromptT[p] = t
+            if pcall(fireproximityprompt, p) then
+                stats.loot = stats.loot + 1
+                mode = "collect E"
+            end
+        end)
+    end)
 
     task.spawn(function()
         while alive do
@@ -4182,8 +4231,10 @@ saklar(pChest, "AutoCollect", "Auto Collect",
     "memungut barang di sekitar tanpa menekan E, sebentuk dengan Auto Eat")
 dropdown(pChest, "Isi Collect", "pilih jenis barang yang dipungut, makanan tetap milik Auto Eat",
     { { "ColAmmo", "Amunisi" }, { "ColSenjata", "Senjata" },
-      { "ColBahan", "Bahan Bakar" }, { "ColMaterial", "Material" },
-      { "ColLain", "Lain-lain" } },
+      { "ColArmor", "Armor" }, { "ColBahan", "Bahan Bakar" },
+      { "ColMaterial", "Material, termasuk batu" },
+      { "ColLain", "Lain-lain" },
+      { "ColPrompt", "Tombol E di sekitar" } },
     function(k) return S[k] == true end,
     function(k, v) S[k] = v end, true)
 geser(pChest, "Jangkauan Collect", "jarak pungut dalam studs, Auto Eat terbukti jalan sampai 300",
