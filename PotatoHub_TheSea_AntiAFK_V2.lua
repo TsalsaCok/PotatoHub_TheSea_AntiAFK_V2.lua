@@ -300,8 +300,8 @@ local function espMark(inst, kind, dist)
         hl.Parent = espBoard
 
         local gui = Instance.new("BillboardGui")
-        gui.Size = UDim2.fromOffset(160, 16)
-        gui.StudsOffset = Vector3.new(0, 2.4, 0)
+        gui.Size = UDim2.fromOffset(170, 36)
+        gui.StudsOffset = Vector3.new(0, 2.6, 0)
         gui.AlwaysOnTop = true
         -- Tidak ada lagi batas jarak label. Permintaan 29 Desember: ESP harus
         -- tampil setiap saat, sejauh apa pun targetnya.
@@ -311,18 +311,36 @@ local function espMark(inst, kind, dist)
 
         -- Chip gelap di belakang teks, supaya tetap terbaca di atas laut yang
         -- terang maupun langit putih.
-        -- Label sengaja tipis. Yang ingin dilihat pemain adalah badan targetnya,
-        -- bukan tulisan tebal yang menutupi layar.
+        -- Dua baris, keduanya rata tengah: nama di dalam kotak bergaris, lalu
+        -- jaraknya polos di bawahnya.
         local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.fromScale(1, 1)
-        lbl.BackgroundTransparency = 1
-        lbl.Font = Enum.Font.Gotham
+        lbl.Size = UDim2.new(1, 0, 0, 20)
+        lbl.BackgroundColor3 = Color3.fromRGB(14, 14, 20)
+        lbl.BackgroundTransparency = 0.45
+        lbl.Font = Enum.Font.GothamBold
         lbl.TextSize = 12
         lbl.TextColor3 = ESP_COLOR[kind]
-        lbl.TextStrokeTransparency = 0.2
+        lbl.TextXAlignment = Enum.TextXAlignment.Center
+        lbl.TextStrokeTransparency = 0.4
         lbl.Parent = gui
+        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 6)
+        local lblStroke = Instance.new("UIStroke", lbl)
+        lblStroke.Color = ESP_COLOR[kind]
+        lblStroke.Thickness = 1
+        lblStroke.Transparency = 0.25
 
-        mark = { hl = hl, gui = gui, lbl = lbl, kind = kind }
+        local lbl2 = Instance.new("TextLabel")
+        lbl2.Size = UDim2.new(1, 0, 0, 14)
+        lbl2.Position = UDim2.fromOffset(0, 21)
+        lbl2.BackgroundTransparency = 1
+        lbl2.Font = Enum.Font.Gotham
+        lbl2.TextSize = 11
+        lbl2.TextColor3 = ESP_COLOR[kind]
+        lbl2.TextXAlignment = Enum.TextXAlignment.Center
+        lbl2.TextStrokeTransparency = 0.4
+        lbl2.Parent = gui
+
+        mark = { hl = hl, gui = gui, lbl = lbl, lbl2 = lbl2, stroke = lblStroke, kind = kind }
         espMarks[inst] = mark
     elseif mark.kind ~= kind then
         -- makhluk bisa berganti peran, misalnya boss yang baru dikenali
@@ -331,6 +349,8 @@ local function espMark(inst, kind, dist)
             mark.hl.FillColor = ESP_COLOR[kind]
             mark.hl.OutlineColor = ESP_COLOR[kind]
             mark.lbl.TextColor3 = ESP_COLOR[kind]
+            if mark.lbl2 then mark.lbl2.TextColor3 = ESP_COLOR[kind] end
+            if mark.stroke then mark.stroke.Color = ESP_COLOR[kind] end
         end)
     end
     -- Gaya badan: aura menyala, atau kotak hitbox yang lebih bersih dipandang.
@@ -366,8 +386,10 @@ local function espMark(inst, kind, dist)
                 ekor = string.format("  %d hp", math.floor(hv.Value))
             end
         end
-        mark.lbl.Text = string.format("%s  %dm%s",
-            itemName(inst, kind), math.floor(dist), ekor)
+        mark.lbl.Text = itemName(inst, kind)
+        if mark.lbl2 then
+            mark.lbl2.Text = string.format("%dm%s", math.floor(dist), ekor)
+        end
     end
     mark.seen = true
 end
@@ -694,21 +716,37 @@ function IKAN.tanda(key, nama, pos, d, peran, inst)
         part.Parent = IKAN.board
 
         local gui = Instance.new("BillboardGui")
-        gui.Size = UDim2.fromOffset(200, 16)
+        gui.Size = UDim2.fromOffset(210, 36)
         gui.AlwaysOnTop = true
         gui.MaxDistance = math.huge
         gui.Adornee = part
         gui.Parent = IKAN.board
 
         local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.fromScale(1, 1)
-        lbl.BackgroundTransparency = 1
-        lbl.Font = Enum.Font.Gotham
+        lbl.Size = UDim2.new(1, 0, 0, 20)
+        lbl.BackgroundColor3 = Color3.fromRGB(14, 14, 20)
+        lbl.BackgroundTransparency = 0.45
+        lbl.Font = Enum.Font.GothamBold
         lbl.TextSize = 12
-        lbl.TextStrokeTransparency = 0.2
+        lbl.TextXAlignment = Enum.TextXAlignment.Center
+        lbl.TextStrokeTransparency = 0.4
         lbl.Parent = gui
+        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 6)
+        local lblStroke = Instance.new("UIStroke", lbl)
+        lblStroke.Thickness = 1
+        lblStroke.Transparency = 0.25
 
-        mk = { part = part, gui = gui, lbl = lbl }
+        local lbl2 = Instance.new("TextLabel")
+        lbl2.Size = UDim2.new(1, 0, 0, 14)
+        lbl2.Position = UDim2.fromOffset(0, 21)
+        lbl2.BackgroundTransparency = 1
+        lbl2.Font = Enum.Font.Gotham
+        lbl2.TextSize = 11
+        lbl2.TextXAlignment = Enum.TextXAlignment.Center
+        lbl2.TextStrokeTransparency = 0.4
+        lbl2.Parent = gui
+
+        mk = { part = part, gui = gui, lbl = lbl, lbl2 = lbl2, stroke = lblStroke }
         IKAN.marks[key] = mk
     end
     pcall(function() mk.part.Position = pos end)
@@ -716,7 +754,12 @@ function IKAN.tanda(key, nama, pos, d, peran, inst)
     if peran == "boss" then warna = ESP_COLOR.boss
     elseif peran == "terumbu" then warna = ESP_COLOR.terumbu end
     mk.lbl.TextColor3 = warna
-    mk.lbl.Text = string.format("%s  %dm", nama, math.floor(d))
+    mk.lbl.Text = nama
+    if mk.stroke then mk.stroke.Color = warna end
+    if mk.lbl2 then
+        mk.lbl2.TextColor3 = warna
+        mk.lbl2.Text = string.format("%dm", math.floor(d))
+    end
 
     -- Kalau modelnya benar-benar ada di dunia, label ditempelkan ke part-nya
     -- supaya posisinya ikut bergerak tiap frame, bukan menunggu detak loop.
