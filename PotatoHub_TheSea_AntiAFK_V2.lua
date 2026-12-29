@@ -1987,6 +1987,7 @@ local HID = {
     eatAt    = 80,      -- Food di bawah ini baru makan, untuk mode ambang
     eatRange = 300,     -- permintaan pengguna, batas terukur sebelumnya 60
     colRange = 100,     -- jangkauan Auto Collect, permintaan 29 Desember
+    colArmorMin = "auto",-- ambang armor: auto, wooden, bronze, iron, warrior, diamond
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
 local hidup = { lootDone = {}, eatBukan = {} }  -- lootDone dipakai barangDekat
@@ -2306,39 +2307,108 @@ do
     -- kata pada attribute Item yang menandai pelindung badan. Dipakai hanya
     -- kalau barangnya tidak punya Resource, supaya Metal Plate yang memang
     -- material tidak ikut terbaca sebagai armor.
-    local KATA_ARMOR = { "armor", "vest", "helmet", "kevlar", "shield", "plate" }
+    -- "armour" ejaan Inggris ikut masuk, dan itu bukan tambahan iseng: di game
+    -- ini namanya memang Bronze Armour, bukan Bronze Armor. Tanpa ejaan ini
+    -- tidak ada satu pun armor yang pernah terbaca sebagai armor.
+    local KATA_ARMOR = { "armour", "armor", "vest", "helmet", "kevlar", "shield" }
 
-    -- Nama attribute yang mungkin memuat angka "-n% Kerusakan" milik armor.
-    -- Nama pastinya belum pernah terekam, jadi dicoba berurutan dari yang
-    -- paling masuk akal, lalu ada cadangan yang menebak dari nama kuncinya.
-    local KUNCI_ARMOR = {
-        "DamageReduction", "DamageReduce", "DamageResist", "DamageResistance",
-        "Protection", "Resistance", "Reduction", "Defense", "Armor",
-        "ArmorValue", "ArmorRating",
-    }
+    -- Terukur dari DATA ARMOR 29 Desember 19:17. Armor yang dipakai tidak
+    -- menyimpan angka apa pun: Armor_Chest dan Armor_Legs di dalam karakter
+    -- cuma punya attribute Consumable=true. Jadi tingkatnya dibaca dari nama,
+    -- dan tangganya diambil dari GlossaryFound milik pemain, yang mencatat
+    -- Wooden, Bronze, Iron, Warrior, dan Diamond Armour.
+    local TINGKAT = { wooden = 1, bronze = 2, iron = 3, warrior = 4, diamond = 5 }
+    local URUT_TINGKAT = { "wooden", "bronze", "iron", "warrior", "diamond" }
+    local SLOT_ARMOR = { "Armor_Chest", "Armor_Legs" }
 
-    -- Mengembalikan angka persen. Kalau nilainya pecahan 0 sampai 1, itu
-    -- ditafsirkan sebagai 0,15 berarti 15 persen, bukan 0,15 persen.
-    local function angkaArmor(a)
-        if type(a) ~= "table" then return nil end
-        for _, k in ipairs(KUNCI_ARMOR) do
-            local v = tonumber(a[k])
-            if v and v > 0 then
-                return (v <= 1) and (v * 100) or v
+    -- Terukur 29 Desember 19:22. Bagian dalam slot armor bernama polos:
+    -- Chest, RightLeg, LeftLeg. Tidak ada tingkat di nama mana pun. Yang
+    -- membedakan tingkat cuma MeshId dan warnanya, misalnya armor yang sedang
+    -- dipakai memakai mesh 92826649878119 untuk dada dan 80420535157186 untuk
+    -- kaki, keduanya berwarna 226, 147, 51.
+    --
+    -- Warna dan mesh itu tidak bisa ditebak dari luar, jadi tidak ditebak:
+    -- dipelajari sambil jalan. Armor yang tergeletak membawa attribute Item,
+    -- misalnya "Bronze Armour", jadi tingkatnya pasti, dan mesh serta warnanya
+    -- bisa dicatat dari situ. Sekali satu tingkat pernah tergeletak di dekat
+    -- pemain, armor tingkat itu yang menempel di badan langsung dikenali.
+    -- Membaca ini sama sekali tidak mengirim apa pun ke server.
+    local MESH_TINGKAT = {}
+    local WARNA_TINGKAT = {}
+
+    local function kunciWarna(c)
+        return string.format("%d,%d,%d",
+            math.floor(c.R * 255 + 0.5),
+            math.floor(c.G * 255 + 0.5),
+            math.floor(c.B * 255 + 0.5))
+    end
+
+    local tingkatDikenal = {}
+
+    local function belajarArmor(m, tk)
+        if not tk then return end
+        local ok, ds = pcall(function() return m:GetDescendants() end)
+        if not ok then return end
+        local baru = false
+        for _, d in ipairs(ds) do
+            if d:IsA("MeshPart") then
+                if d.MeshId ~= "" and MESH_TINGKAT[d.MeshId] == nil then
+                    MESH_TINGKAT[d.MeshId] = tk
+                    baru = true
+                end
+                WARNA_TINGKAT[kunciWarna(d.Color)] = tk
             end
         end
-        for k, vv in pairs(a) do
-            local kl = string.lower(tostring(k))
-            local v = tonumber(vv)
-            if v and v > 0 and (string.find(kl, "armor", 1, true)
-                or string.find(kl, "protect", 1, true)
-                or string.find(kl, "resist", 1, true)
-                or (string.find(kl, "damage", 1, true)
-                    and string.find(kl, "reduc", 1, true))) then
-                return (v <= 1) and (v * 100) or v
+        if baru and not tingkatDikenal[tk] then
+            tingkatDikenal[tk] = true
+            say("armor dikenali: %s", URUT_TINGKAT[tk] or tostring(tk))
+        end
+    end
+
+    local function tingkatNama(txt)
+        local t = string.lower(tostring(txt or ""))
+        local best = nil
+        for kata, nilai in pairs(TINGKAT) do
+            if string.find(t, kata, 1, true) and (not best or nilai > best) then
+                best = nilai
             end
         end
-        return nil
+        return best
+    end
+
+    -- Nama slotnya sendiri tidak menyebut tingkat, jadi isinya ikut disisir,
+    -- lalu mesh dan warnanya dicocokkan dengan yang sudah dipelajari.
+    local function tingkatSlot(mdl)
+        local best = tingkatNama(mdl.Name)
+        local ok, ds = pcall(function() return mdl:GetDescendants() end)
+        if ok then
+            for _, d in ipairs(ds) do
+                local v = tingkatNama(d.Name)
+                if not v and d:IsA("MeshPart") then
+                    v = MESH_TINGKAT[d.MeshId] or WARNA_TINGKAT[kunciWarna(d.Color)]
+                end
+                if v and (not best or v > best) then best = v end
+            end
+        end
+        return best
+    end
+
+    -- Tingkat terendah di antara slot yang terpasang. Itu yang jadi
+    -- pembanding, karena armor baru menggantikan slot yang paling lemah.
+    -- Slot kosong berarti 0, apa pun lebih baik daripada tidak ada.
+    -- Satu slot yang tidak terbaca membuat seluruh jawaban nil, dan nil
+    -- berarti jangan ambil apa-apa.
+    local function armorTerendah()
+        local c = char(); if not c then return nil end
+        local low = nil
+        for _, nama in ipairs(SLOT_ARMOR) do
+            local mdl = c:FindFirstChild(nama)
+            if not mdl then return 0 end
+            local v = tingkatSlot(mdl)
+            if v == nil then return nil end
+            if not low or v < low then low = v end
+        end
+        return low
     end
 
     local function atribOf(inst)
@@ -2346,28 +2416,20 @@ do
         return ok and a or nil
     end
 
-    -- Armor yang sedang dipakai. Belum ketahuan di mana game menyimpannya,
-    -- jadi dibaca dari tiga tempat sekaligus dan diambil yang terbesar:
-    -- attribute pemain seperti Food dan O2, attribute karakternya, lalu
-    -- barang yang menempel di karakter.
-    local function armorDipakai()
-        local best = nil
-        local function pakai(a)
-            local v = angkaArmor(a)
-            if v and (not best or v > best) then best = v end
-        end
-        pakai(atribOf(LP))
-        local c = char()
-        if c then
-            pakai(atribOf(c))
-            for _, d in ipairs(c:GetChildren()) do
-                if d:IsA("Accessory") or d:IsA("Tool") or d:IsA("Folder")
-                    or d:IsA("Configuration") then
-                    pakai(atribOf(d))
-                end
-            end
-        end
-        return best
+    -- Tingkat armor pada barang yang tergeletak, dibaca dari attribute Item,
+    -- misalnya Item = "Bronze Armour".
+    local function tingkatBarang(m)
+        local a = atribOf(m)
+        if not a then return nil end
+        return tingkatNama(tostring(a.Item or "")) or tingkatNama(m.Name)
+    end
+
+    -- Ambang pembanding. Pilihan "auto" membaca slot yang menempel, sisanya
+    -- dipatok sendiri oleh pengguna lewat dropdown Armor Minimum.
+    local function ambangArmor()
+        local pilih = HID.colArmorMin or "auto"
+        if pilih ~= "auto" then return TINGKAT[pilih] end
+        return armorTerendah()
     end
     -- barang yang sudah dicoba tapi tidak hilang juga, biar tidak dikirimi
     -- paket terus-menerus. Dibersihkan tiap kali fiturnya dinyalakan ulang.
@@ -2471,7 +2533,9 @@ do
                 -- dihitung sekali per putaran, bukan per barang
                 local pakaiKini = nil
                 if S.ColArmorUp then
-                    pakaiKini = armorDipakai()
+                    pakaiKini = ambangArmor()
+                    -- Hasil pungutan sendiri lebih dipercaya daripada
+                    -- pembacaan nama, karena nilainya diketahui pasti.
                     if colArmorPakai and (not pakaiKini or colArmorPakai > pakaiKini) then
                         pakaiKini = colArmorPakai
                     end
@@ -2481,20 +2545,35 @@ do
                     if colGagal[m.Name] == true then return false end
                     local j = jenisBarang(m)
                     if j == nil or S[KOL[j]] ~= true then return false end
+                    if j == "armor" then
+                        -- dipelajari lebih dulu, bahkan kalau armornya nanti
+                        -- dilewati: yang tergeletak itulah satu-satunya sumber
+                        -- yang menyebut tingkat sekaligus memperlihatkan mesh.
+                        belajarArmor(m, tingkatBarang(m))
+                    end
                     if j == "armor" and S.ColArmorUp then
-                        local baru = angkaArmor(atribOf(m))
-                        -- Stat armornya tidak terbaca: dilewati, bukan diambil.
+                        local baru = tingkatBarang(m)
+                        -- Tingkatnya tidak terbaca: dilewati, bukan diambil.
                         -- Mengambilnya berarti menukar armor yang menempel
-                        -- dengan sesuatu yang tidak diketahui nilainya, dan itu
-                        -- tidak bisa dibatalkan.
+                        -- dengan sesuatu yang tidak diketahui, dan itu tidak
+                        -- bisa dibatalkan.
                         if not baru then
                             if not colArmorPesan then
                                 colArmorPesan = true
-                                say("armor dilewati, stat tidak terbaca")
+                                say("armor dilewati, tingkat tidak terbaca")
                             end
                             return false
                         end
-                        if pakaiKini and baru <= pakaiKini then return false end
+                        -- Ambang tidak terbaca juga berarti jangan ambil.
+                        -- Pilih tingkatnya sendiri di dropdown Armor Minimum.
+                        if not pakaiKini then
+                            if not colArmorPesan then
+                                colArmorPesan = true
+                                say("armor dilewati, pilih Armor Minimum")
+                            end
+                            return false
+                        end
+                        if baru <= pakaiKini then return false end
                     end
                     return true
                 end)
@@ -2517,7 +2596,7 @@ do
                             continue
                         end
                         armorAmbil = true
-                        nilaiBaru = angkaArmor(atribOf(b.m))
+                        nilaiBaru = tingkatBarang(b.m)
                     end
                     fire("Collect", nama)
                     n = n + 1
@@ -2534,7 +2613,8 @@ do
                             if nilaiBaru and (not colArmorPakai
                                 or nilaiBaru > colArmorPakai) then
                                 colArmorPakai = nilaiBaru
-                                say("armor terpakai %d persen", math.floor(nilaiBaru))
+                                say("armor terpakai: %s",
+                                    URUT_TINGKAT[nilaiBaru] or tostring(nilaiBaru))
                             end
                         end
                     end)
@@ -4366,6 +4446,13 @@ dropdown(pChest, "Isi Collect", "pilih jenis barang yang dipungut, makanan tetap
     function(k, v) S[k] = v end, true)
 saklar(pChest, "ColArmorUp", "Armor Lebih Baik Saja",
     "armor langsung terpakai saat dipungut, jadi yang sama atau lebih rendah dilewati")
+dropdown(pChest, "Armor Minimum",
+    "auto membaca Armor_Chest dan Armor_Legs, atau patok sendiri yang sedang dipakai",
+    { { "auto", "Auto, baca dari badan" }, { "wooden", "Di atas Wooden" },
+      { "bronze", "Di atas Bronze" }, { "iron", "Di atas Iron" },
+      { "warrior", "Di atas Warrior" }, { "diamond", "Di atas Diamond" } },
+    function() return HID.colArmorMin end,
+    function(v) HID.colArmorMin = v end)
 geser(pChest, "Jangkauan Collect", "jarak pungut dalam studs, Auto Eat terbukti jalan sampai 300",
     25, 400, 25, function() return HID.colRange end,
     function(v) HID.colRange = v end, "%d st")
@@ -4627,6 +4714,9 @@ KON.pilihan = {
         function() return AIM_MODE end, function(v) AIM_MODE = v end },
     { "eatMode", { ambang = true, brutal = true },
         function() return HID.eatMode end, function(v) HID.eatMode = v end },
+    { "colArmorMin", { auto = true, wooden = true, bronze = true, iron = true,
+        warrior = true, diamond = true },
+        function() return HID.colArmorMin end, function(v) HID.colArmorMin = v end },
     { "fishMode", { langka = true, boss = true, semua = true },
         function() return IKAN.mode end, function(v) IKAN.mode = v end },
     { "espGaya", { aura = true, kotak = true },
