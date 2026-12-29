@@ -1987,7 +1987,7 @@ local HID = {
     eatAt    = 80,      -- Food di bawah ini baru makan, untuk mode ambang
     eatRange = 300,     -- permintaan pengguna, batas terukur sebelumnya 60
     colRange = 100,     -- jangkauan Auto Collect, permintaan 29 Desember
-    colArmorMin = "auto",-- ambang armor: auto, wooden, bronze, iron, warrior, diamond
+    colArmorMin = "diamond", -- ambang armor: auto, wooden, bronze, iron, warrior, diamond
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
 local hidup = { lootDone = {}, eatBukan = {} }  -- lootDone dipakai barangDekat
@@ -2424,12 +2424,18 @@ do
         return tingkatNama(tostring(a.Item or "")) or tingkatNama(m.Name)
     end
 
-    -- Ambang pembanding. Pilihan "auto" membaca slot yang menempel, sisanya
-    -- dipatok sendiri oleh pengguna lewat dropdown Armor Minimum.
-    local function ambangArmor()
+    -- Dua jalur yang beda artinya, dan bedanya penting.
+    --
+    -- Pilihan tetap, misalnya "diamond", berarti ambil yang tingkatnya SAMA
+    -- ATAU LEBIH TINGGI. Jadi memilih diamond berarti hanya diamond yang
+    -- terambil, bukan sesuatu di atas diamond yang memang tidak ada.
+    --
+    -- Pilihan "auto" berarti ambil yang LEBIH TINGGI dari yang menempel,
+    -- karena mengambil yang sama persis tidak menambah apa-apa.
+    local function ambangTetap()
         local pilih = HID.colArmorMin or "auto"
-        if pilih ~= "auto" then return TINGKAT[pilih] end
-        return armorTerendah()
+        if pilih == "auto" then return nil end
+        return TINGKAT[pilih]
     end
     -- barang yang sudah dicoba tapi tidak hilang juga, biar tidak dikirimi
     -- paket terus-menerus. Dibersihkan tiap kali fiturnya dinyalakan ulang.
@@ -2531,11 +2537,12 @@ do
                 if not hrp() then task.wait(0.5) return end
 
                 -- dihitung sekali per putaran, bukan per barang
+                local minTetap = S.ColArmorUp and ambangTetap() or nil
                 local pakaiKini = nil
-                if S.ColArmorUp then
-                    pakaiKini = ambangArmor()
+                if S.ColArmorUp and not minTetap then
+                    pakaiKini = armorTerendah()
                     -- Hasil pungutan sendiri lebih dipercaya daripada
-                    -- pembacaan nama, karena nilainya diketahui pasti.
+                    -- pembacaan mesh, karena nilainya diketahui pasti.
                     if colArmorPakai and (not pakaiKini or colArmorPakai > pakaiKini) then
                         pakaiKini = colArmorPakai
                     end
@@ -2564,16 +2571,22 @@ do
                             end
                             return false
                         end
-                        -- Ambang tidak terbaca juga berarti jangan ambil.
-                        -- Pilih tingkatnya sendiri di dropdown Armor Minimum.
-                        if not pakaiKini then
-                            if not colArmorPesan then
-                                colArmorPesan = true
-                                say("armor dilewati, pilih Armor Minimum")
+                        if minTetap then
+                            -- sama atau lebih tinggi
+                            if baru < minTetap then return false end
+                        else
+                            -- Tingkat yang menempel tidak terbaca juga berarti
+                            -- jangan ambil. Pilih tingkatnya sendiri di
+                            -- dropdown Armor Minimum.
+                            if not pakaiKini then
+                                if not colArmorPesan then
+                                    colArmorPesan = true
+                                    say("armor dilewati, pilih Armor Minimum")
+                                end
+                                return false
                             end
-                            return false
+                            if baru <= pakaiKini then return false end
                         end
-                        if baru <= pakaiKini then return false end
                     end
                     return true
                 end)
@@ -4447,10 +4460,10 @@ dropdown(pChest, "Isi Collect", "pilih jenis barang yang dipungut, makanan tetap
 saklar(pChest, "ColArmorUp", "Armor Lebih Baik Saja",
     "armor langsung terpakai saat dipungut, jadi yang sama atau lebih rendah dilewati")
 dropdown(pChest, "Armor Minimum",
-    "auto membaca Armor_Chest dan Armor_Legs, atau patok sendiri yang sedang dipakai",
-    { { "auto", "Auto, baca dari badan" }, { "wooden", "Di atas Wooden" },
-      { "bronze", "Di atas Bronze" }, { "iron", "Di atas Iron" },
-      { "warrior", "Di atas Warrior" }, { "diamond", "Di atas Diamond" } },
+    "tingkat terendah yang mau diambil, auto membandingkan dengan yang menempel",
+    { { "diamond", "Diamond saja" }, { "warrior", "Warrior ke atas" },
+      { "iron", "Iron ke atas" }, { "bronze", "Bronze ke atas" },
+      { "wooden", "Wooden ke atas" }, { "auto", "Auto, baca dari badan" } },
     function() return HID.colArmorMin end,
     function(v) HID.colArmorMin = v end)
 geser(pChest, "Jangkauan Collect", "jarak pungut dalam studs, Auto Eat terbukti jalan sampai 300",
