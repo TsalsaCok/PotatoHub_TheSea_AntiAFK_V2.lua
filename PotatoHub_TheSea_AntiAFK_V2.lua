@@ -219,6 +219,7 @@ end)
 -- respawn di bawah, jauh sebelum pengawasnya sendiri dibuat.
 local tanganManual = false  -- true kalau pemain sendiri yang mengatur isi tangan
 local equipKita = 0         -- kapan terakhir script yang memegang sesuatu
+local toolKita = nil        -- tool apa yang terakhir dipegang atas perintah script
 local pantauTangan
 
 -- a fresh character loses the movers, so rebuild them on respawn
@@ -528,9 +529,8 @@ local ROTASI_GUN  = true    -- jatah dihitung per senjata, jadi senjata diganti
                             -- begitu penolakan beruntun mencapai ambang
 local LAST_HIT    = true    -- musuh sekarat hanya boleh ditutup senjata pamungkas
 local FINISH_NAMA = "Sniper"
-local GERUS_SIKLUS = 2      -- siklus menggerus di antara dua siklus sniper
-local SNIPE_HP    = 0       -- persen HP penyerahan ke sniper, 0 berarti mati
-local giliranGerus = 0      -- sisa siklus menggerus sebelum sniper boleh masuk -- nama senjata pamungkas, dicocokkan sebagian
+local SNIPE_HP    = 0       -- persen HP penyerahan ke sniper, 0 berarti sekali tembak mati
+local gunIdx      = 0       -- penunjuk rotasi senjata, berputar tiap siklus -- nama senjata pamungkas, dicocokkan sebagian
 local dmgMaksLain = 0       -- damage terbesar yang pernah terukur dari senjata
                             -- non-pamungkas, dipakai menebak batas sekarat
 local dmgPamungkas = 0      -- damage terbesar satu paket senjata pamungkas. Kalau
@@ -581,7 +581,7 @@ local function pickGun()
     if b then
         local h = hum()
         if h then
-            equipKita = os.clock()
+            equipKita, toolKita = os.clock(), b
             pcall(function() h:EquipTool(b) end)
         end
         task.wait(0.25)
@@ -627,7 +627,7 @@ local function gantiGun(sekarang, hindari)
     local h = hum(); if not h then return nil end
     for _, t in ipairs(list) do
         if t ~= sekarang and t ~= hindari then
-            equipKita = os.clock()
+            equipKita, toolKita = os.clock(), t
             pcall(function() h:EquipTool(t) end)
             return t
         end
@@ -664,13 +664,9 @@ local function pakaiTool(t)
     if not t then return nil end
     if t.Parent == char() then return t end
     local h = hum(); if not h then return nil end
-    equipKita = os.clock()
+    equipKita, toolKita = os.clock(), t
     pcall(function() h:EquipTool(t) end)
     return t
-end
-
-local function gunKah(t)
-    return t:GetAttribute("IsGun") == true or t:GetAttribute("AmmoType") ~= nil
 end
 
 -- Pengawas isi tangan. Kalau pemain memegang barang atau mengosongkan tangan
@@ -678,21 +674,38 @@ end
 -- memegang senjata lagi, semuanya kembali seperti biasa.
 function pantauTangan(c)
     if not c then return end
+    -- Patokannya identitas tool, bukan sekadar waktu. Saat bertarung rotasi
+    -- mengganti senjata tiap siklus, jadi jendela waktu saja selalu terbuka dan
+    -- aksi pemain ikut tertelan. Yang dianggap pekerjaan script hanya tool yang
+    -- memang baru saja diperintahkan dipegang.
     bind(c.ChildAdded, function(t)
         if not t:IsA("Tool") then return end
-        if os.clock() - equipKita < 0.3 then return end
-        tanganManual = not gunKah(t)
+        if t == toolKita and (os.clock() - equipKita) < 1 then return end
+        local f = finishGun()
+        tanganManual = not (f and t == f)
     end)
-    -- Dulu di sini ada jeda 0,1 detik lalu diperiksa apakah tangan benar-benar
-    -- kosong. Itu kalah balapan: pengawas menganggur sempat memasang sniper
-    -- lebih dulu, jadi tangan terlihat terisi dan mode manual tidak pernah
-    -- menyala. Sekarang melepas tool langsung dihitung sebagai aksi pemain.
     bind(c.ChildRemoved, function(t)
         if not t:IsA("Tool") then return end
-        if os.clock() - equipKita < 0.3 then return end
+        -- Melepas tool tepat saat script mengganti senjata memang bagian dari
+        -- pergantian itu, jadi hanya jendela sependek itu yang diabaikan.
+        if (os.clock() - equipKita) < 0.15 then return end
         tanganManual = true
     end)
 end
+
+-- Tombol angka adalah tanda paling jelas bahwa pemain sendiri yang memilih
+-- tool, dan tidak bisa kalah balapan dengan equip milik script.
+bind(UIS.InputBegan, function(i)
+    if i.UserInputType ~= Enum.UserInputType.Keyboard then return end
+    local k = i.KeyCode
+    if k == Enum.KeyCode.One or k == Enum.KeyCode.Two or k == Enum.KeyCode.Three
+        or k == Enum.KeyCode.Four or k == Enum.KeyCode.Five or k == Enum.KeyCode.Six
+        or k == Enum.KeyCode.Seven or k == Enum.KeyCode.Eight or k == Enum.KeyCode.Nine
+        or k == Enum.KeyCode.Zero or k == Enum.KeyCode.Backquote then
+        tanganManual = true
+    end
+end)
+
 pantauTangan(char())
 
 local function gunBusy(tool)
@@ -1500,10 +1513,11 @@ task.spawn(function()
     while alive do
         local ok, err = pcall(function()
             if not S.AutoShot then task.wait(0.3) return end
-            if tanganManual then
-                -- pemain sedang mengatur isi tangannya sendiri, misalnya untuk
-                -- drag and drop, jadi script tidak menembak dan tidak memegang
-                -- apa pun sampai pemain memegang senjata lagi
+            if tanganManual and not gunOf(char()) then
+                -- Pemain sedang mengatur isi tangannya sendiri, misalnya
+                -- mengosongkan tangan untuk drag and drop. Script tidak
+                -- memegang apa pun dan tidak menembak. Kalau pemain memegang
+                -- senjata sendiri, auto shot tetap jalan dengan senjata itu.
                 mode = "tangan manual"
                 task.wait(0.3)
                 return
@@ -1571,9 +1585,9 @@ task.spawn(function()
                     table.sort(tutup, function(a, b) return a.hp < b.hp end)
                 end
 
-                if #tutup > 0 and giliranGerus <= 0 then
-                    -- giliran sniper: satu paket per musuh, tanpa diulang, karena
-                    -- paket kedua ke musuh yang sama sudah pasti mubazir
+                if #tutup > 0 then
+                    -- Giliran sniper: satu paket per musuh, tanpa diulang,
+                    -- karena paket kedua ke musuh yang sama sudah pasti mubazir.
                     local t2 = pakaiTool(pamungkas)
                     if t2 then tool = t2 end
                     local n2 = math.min(#tutup, n)
@@ -1581,19 +1595,30 @@ task.spawn(function()
                         if not (alive and S.AutoShot) then break end
                         task.spawn(kirim, tool, tutup[k].inst)
                     end
-                    giliranGerus = math.max(0, math.floor(GERUS_SIKLUS))
                     mode = "tutup " .. n2 .. " dengan " .. pamungkas.Name
                 else
-                    -- giliran menggerus: sniper tidak boleh dipakai di sini,
-                    -- supaya jatah tembaknya tersisa untuk membunuh
-                    if pamungkas and tool == pamungkas then
-                        local lain = gantiGun(pamungkas, pamungkas)
-                        if lain then tool = lain end
+                    -- Giliran menggerus. Rotasi berjalan terus tiap siklus dan
+                    -- semua senjata ikut, sniper termasuk, supaya jatah tembak
+                    -- tiap senjata terpakai dan tidak ada yang nganggur. Yang
+                    -- dijaga cuma satu: musuh yang sudah mau mati tidak digerus
+                    -- senjata lain, supaya kill-nya tetap jatuh ke sniper.
+                    if ROTASI_GUN then
+                        local guns = daftarGun()
+                        if #guns > 0 then
+                            gunIdx = (gunIdx % #guns) + 1
+                            local pilih = guns[gunIdx]
+                            if pilih then
+                                if pilih.Parent ~= char() then
+                                    local t4 = pakaiTool(pilih)
+                                    if t4 then tool = t4 end
+                                else
+                                    tool = pilih
+                                end
+                            end
+                        end
                     end
-                    if giliranGerus > 0 then giliranGerus = giliranGerus - 1 end
+                    tolakRun = 0
 
-                    -- musuh yang sudah masuk daftar tutup tidak digerus lagi,
-                    -- biar tidak keduluan mati oleh senjata lain
                     local sasaran = list
                     if #tutup > 0 and #tutup < #list then
                         local tandai = {}
@@ -1610,24 +1635,7 @@ task.spawn(function()
                         task.spawn(kirim, tool, sasaran[idx].inst)
                     end
                     rotasi = (rotasi + ns) % math.max(#sasaran, 1)
-                    mode = "gerus " .. tostring(tool.Name)
-
-                    -- Jatah dihitung per senjata yang dipegang, dan senjata yang
-                    -- baru di-equip jatahnya langsung utuh, terukur di dump 6. Jadi
-                    -- begitu senjata ini ditolak, pindah saja.
-                    if ROTASI_GUN and tolakRun >= math.max(1, math.floor(ROT_AMBANG)) then
-                        local baru = gantiGun(tool, pamungkas)
-                        if baru then
-                            tool = baru
-                            mode = "gerus " .. baru.Name
-                            for k = 1, ns do
-                                if not (alive and S.AutoShot) then break end
-                                local idx = ((rotasi + k - 1) % #sasaran) + 1
-                                task.spawn(kirim, baru, sasaran[idx].inst)
-                            end
-                        end
-                        tolakRun = 0
-                    end
+                    mode = "rotasi " .. tostring(tool.Name)
                 end
             else
                 -- Mode pintar dan sapu: satu paket banyak titik, damage dibagi
@@ -2313,8 +2321,6 @@ rotBtn.MouseButton1Click:Connect(function()
     catRot()
 end)
 
-geser(pCombat, "Siklus Gerus", "berapa siklus senjata lain menggerus di antara dua giliran sniper",
-    0, 6, 1, function() return GERUS_SIKLUS end, function(v) GERUS_SIKLUS = v end, "%d")
 geser(pCombat, "Serahkan di HP", "persen darah, 0 berarti sniper hanya masuk kalau sekali tembak mati",
     0, 90, 5, function() return SNIPE_HP end, function(v) SNIPE_HP = v end, "%d%%")
 geser(pCombat, "Ambang Rotasi", "penolakan beruntun sebelum ganti senjata, 1 paling mulus",
