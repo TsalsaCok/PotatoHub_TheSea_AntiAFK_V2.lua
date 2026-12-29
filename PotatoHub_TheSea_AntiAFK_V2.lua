@@ -26,7 +26,7 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             -- jenis barang yang dipungut Auto Collect, lewat dropdown Isi Collect
             ColAmmo=true, ColSenjata=true, ColBahan=true, ColArmor=true,
             ColLain=false, ColPrompt=true,
-            ColArmorUp=true }
+            ColArmorUp=true, ChestNear=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -1988,6 +1988,7 @@ local HID = {
     eatRange = 300,     -- permintaan pengguna, batas terukur sebelumnya 60
     colRange = 100,     -- jangkauan Auto Collect, permintaan 29 Desember
     colArmorMin = "diamond", -- ambang armor: auto, wooden, bronze, iron, warrior, diamond
+    chestNear = 15,     -- jangkauan Auto Open Peti Dekat, lihat catatan 30k
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
 local hidup = { lootDone = {}, eatBukan = {} }  -- lootDone dipakai barangDekat
@@ -2683,6 +2684,58 @@ do
 end
 
 
+-- ================= AUTO OPEN PETI DEKAT =================
+-- Beda dari Auto Chests yang memindahkan pemain ke tiap peti. Yang ini diam
+-- saja: begitu sebuah peti masuk jangkauan karena Anda lewat di dekatnya,
+-- petinya dibuka.
+--
+-- Jangkauannya kecil dengan alasan terukur, bukan karena hati-hati berlebihan.
+-- Di PotatoSea_dump_collect2.txt, OpenChest dibalas false dari 277 dan 350
+-- studs, sedangkan ProximityPrompt petinya sendiri ber-MaxActivationDistance
+-- 10 sampai 13. Jadi server memang memeriksa jarak, dan mengirim paket dari
+-- jauh cuma membuang paket.
+--
+-- Petinya dipakai bersama dengan Auto Chests lewat chestDone, jadi peti yang
+-- sudah dibuka di sini tidak akan didatangi lagi oleh yang satunya.
+do
+    task.spawn(function()
+        while alive do
+            pcall(function()
+                if not S.ChestNear then task.wait(0.5) return end
+                if not network() then task.wait(1) return end
+                local hp = hrp()
+                if not hp then task.wait(0.5) return end
+
+                local folder = Workspace:FindFirstChild("Chests")
+                if not folder then task.wait(1) return end
+
+                for _, c in ipairs(folder:GetChildren()) do
+                    if not (alive and S.ChestNear) then break end
+                    if c:IsA("Model") and not chestDone[c] then
+                        local pos = pivotOf(c)
+                        if pos and (pos - hp.Position).Magnitude <= HID.chestNear then
+                            local ok, res = invoke("OpenChest", c)
+                            -- Dalam jangkauan sedekat ini, balasan false tidak
+                            -- mungkin berarti kejauhan, jadi artinya peti itu
+                            -- memang sudah pernah dijarah. Ditandai selesai
+                            -- supaya tidak dikirimi paket berulang-ulang.
+                            chestDone[c] = true
+                            if ok and res then
+                                stats.chests = stats.chests + 1
+                                say("peti dibuka: %s", c.Name)
+                            end
+                            task.wait(0.15)
+                        end
+                    end
+                end
+                task.wait(0.3)
+            end)
+            task.wait(0.05)
+        end
+    end)
+end
+
+
 -- Pengukur damage. Paket sekarang dikirim tanpa menunggu, jadi penurunan HP
 -- musuh tidak bisa lagi diukur tepat sesudah tiap paket. Pengukurannya
 -- dipindah ke sini: HP semua musuh dibandingkan tiap 0,12 detik, lalu
@@ -3232,7 +3285,7 @@ UIX.pin = {
 UIX.nama = {
     AutoShot = "Auto Shot", Chest = "Auto Chests", AutoHeal = "Auto Heal",
     AutoEat = "Auto Eat", AutoFish = "Auto Fishing", Fly = "Fly",
-    AutoCollect = "Auto Collect",
+    AutoCollect = "Auto Collect", ChestNear = "Peti Dekat",
     Speed = "Speed", ESP = "Item ESP", PlayerESP = "Player ESP",
     FishESP = "Fish Finder", ReefESP = "ESP Terumbu", NoFog = "No Fog",
     NoShadow = "No Shadow", ExploitWeapon = "Exploit Weapon",
@@ -4487,6 +4540,12 @@ geser(pHidup, "Sebaran Umpan",
 -- Chests
 judul(pChest, "Farming")
 saklar(pChest, "Chest", "Auto Chests", "buka semua peti yang belum dijarah dalam jangkauan")
+saklar(pChest, "ChestNear", "Auto Open Peti Dekat",
+    "peti yang Anda lewati langsung dibuka, tanpa berpindah tempat")
+geser(pChest, "Jangkauan Peti Dekat",
+    "server memeriksa jarak peti, promptnya sendiri hanya 10 sampai 13 studs",
+    5, 60, 5, function() return HID.chestNear end,
+    function(v) HID.chestNear = v end, "%d st")
 saklar(pChest, "AutoCollect", "Auto Collect",
     "memungut barang di sekitar tanpa menekan E, sebentuk dengan Auto Eat")
 dropdown(pChest, "Isi Collect", "pilih jenis barang yang dipungut, makanan tetap milik Auto Eat",
@@ -4729,6 +4788,7 @@ KON.angka = {
     { "IKAN_RANGE", 500, 20000, function() return IKAN.range end, function(v) IKAN.range = v end },
     { "fishAcak", 0, 1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end },
     { "colRange", 25, 400, function() return HID.colRange end, function(v) HID.colRange = v end },
+    { "chestNear", 5, 60, function() return HID.chestNear end, function(v) HID.chestNear = v end },
     { "tembus", 0, 0.9, function() return UIX.tembus end,
         function(v)
             UIX.tembus = v
@@ -5116,6 +5176,7 @@ dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di kisi halaman Ma
     { { "AutoShot", "Auto Shot" }, { "Chest", "Auto Chests" },
       { "AutoHeal", "Auto Heal" }, { "AutoEat", "Auto Eat" },
       { "AutoFish", "Auto Fishing" }, { "AutoCollect", "Auto Collect" },
+      { "ChestNear", "Peti Dekat" },
       { "Fly", "Fly" }, { "Speed", "Speed" },
       { "ESP", "Item ESP" }, { "PlayerESP", "Player ESP" },
       { "FishESP", "Fish Finder" }, { "ReefESP", "ESP Terumbu" },
