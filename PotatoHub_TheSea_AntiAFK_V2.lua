@@ -747,6 +747,63 @@ task.spawn(function()
                 end
             end
 
+            -- Sapuan mahkota. Ikan langka di layar bernama "Rare Sea Bass"
+            -- dengan mahkota di atasnya, tapi di tabel namanya bisa generik dan
+            -- wadahnya belum tentu CreatureContainer. Jadi wadah yang masuk akal
+            -- disisir langsung, mencari model yang punya CrownUI atau label yang
+            -- memuat kata Rare. Wadah besar seperti pulau dan terrain dilewati
+            -- supaya sapuan ini tetap murah.
+            local lewati = {
+                Terrain = true, IslandContainer = true, IslandBases = true,
+                InlaidFloors = true, TiledWalls = true, Chests = true,
+                SimDots = true, BaubleBunches = true, ChristmasRegion = true,
+                CHRISTMAS = true, WorldBoundary = true, IslandsBuilding = true,
+                ChristmasArenas = true, Camera = true, WaterBricks = true,
+                WaterRenderExtend = true, SpawnIsland = true, Crafted = true,
+                ["Light Prefabs"] = true, ["Accessory Storage"] = true,
+            }
+            local function periksaMahkota(m, wadah)
+                if not m:IsA("Model") then return end
+                if string.match(m.Name, "_CLIENT$") then return end
+                local mahkota = m:FindFirstChild("CrownUI", true)
+                local nama = nil
+                if mahkota then
+                    local t = mahkota:FindFirstChildWhichIsA("TextLabel", true)
+                    if t and t.Text ~= "" then nama = t.Text end
+                end
+                if not mahkota then return end
+                local p3 = pivotOf(m)
+                if not p3 then return end
+                local d3 = (p3 - hp.Position).Magnitude
+                if d3 > IKAN.range then return end
+                out[#out+1] = { key = m, nama = nama or IKAN.alias[m.Name] or m.Name,
+                                pos = p3, d = d3, peran = "boss", inst = m }
+                return wadah
+            end
+
+            do
+                local sudahM = {}
+                for _, t in ipairs(out) do
+                    if typeof(t.key) == "Instance" then sudahM[t.key] = true end
+                end
+                local wadah = { Workspace:FindFirstChild("CreatureContainer"),
+                                Workspace:FindFirstChild("Creatures") }
+                for _, w in ipairs(wadah) do
+                    if w then
+                        for _, m in ipairs(w:GetChildren()) do
+                            if not sudahM[m] then periksaMahkota(m, w.Name) end
+                        end
+                    end
+                end
+                for _, m in ipairs(Workspace:GetChildren()) do
+                    if m:IsA("Model") and not lewati[m.Name] and not sudahM[m]
+                        and #m:GetChildren() < 60
+                        and not CS:HasTag(m, "Character") and not CS:HasTag(m, "Boat") then
+                        periksaMahkota(m, "Workspace")
+                    end
+                end
+            end
+
             -- Sapuan cadangan. Kalau ikan langka ternyata tidak ada di tabel
             -- CreatureClient, dia tetap ketemu lewat CreatureContainer, karena
             -- di sanalah modelnya berdiri saat sudah dirender.
@@ -3582,6 +3639,49 @@ tombol(pVisual, "Teleport ke Ikan Terdekat", "pindah ke atas target terdekat yan
         end
         task.delay(2.5, function()
             if b and b.Parent then b.Text = "    Teleport ke Ikan Terdekat" end
+        end)
+    end)
+-- Alat periksa, bukan fitur. Kalau ada ikan langka di depan mata tapi tidak
+-- tertandai, tombol ini memberitahu di mana persisnya dia berdiri di pohon
+-- Workspace, dan dengan nama apa, supaya pemeriksaannya bisa diperbaiki.
+tombol(pVisual, "Periksa Ikan Dekat", "cari mahkota dan label Rare di sekitar, lalu laporkan jalurnya",
+    function(b)
+        local hp = hrp()
+        if not hp then
+            b.Text = "    karakter belum siap"
+            return
+        end
+        local temu, n = {}, 0
+        for _, d in ipairs(Workspace:GetDescendants()) do
+            local kena = false
+            if d.Name == "CrownUI" then
+                kena = true
+            elseif d:IsA("TextLabel") and string.find(d.Text, "Rare", 1, true) then
+                kena = true
+            end
+            if kena then
+                local m = d:FindFirstAncestorWhichIsA("Model") or d.Parent
+                local p = m and pivotOf(m)
+                if p and (p - hp.Position).Magnitude <= 2000 then
+                    n = n + 1
+                    if n <= 6 then
+                        temu[#temu+1] = string.format("%s di %s, %dm",
+                            m.Name,
+                            m.Parent and m.Parent.Name or "-",
+                            math.floor((p - hp.Position).Magnitude))
+                    end
+                end
+            end
+        end
+        if n == 0 then
+            say("tidak ada mahkota atau label Rare dalam 2000 studs")
+            b.Text = "    tidak ada yang ketemu"
+        else
+            say("ikan langka terdekat: %s", table.concat(temu, " | "))
+            b.Text = string.format("    %d ketemu, lihat baris status", n)
+        end
+        task.delay(6, function()
+            if b and b.Parent then b.Text = "    Periksa Ikan Dekat" end
         end)
     end)
 tombol(pVisual, "Hapus Penanda Berbayar", "buang penanda PingTargetInWorld yang tersimpan",
