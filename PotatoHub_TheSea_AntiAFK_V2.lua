@@ -3582,11 +3582,20 @@ do
 end
 
 -- ---------- sidebar ----------
-local side = Instance.new("Frame")
+-- ScrollingFrame, bukan Frame biasa. Sejak tab Player ditambahkan jumlah tab
+-- jadi enam, dan di panel terpendek, 280 piksel, tinggi sisi ini cuma 170
+-- piksel sementara enam tab butuh sekitar 232. Dengan Frame biasa tab terakhir
+-- menjulur keluar panel.
+local side = Instance.new("ScrollingFrame")
 side.Size = UDim2.new(0, (sg:GetAttribute("Sentuh") == true) and 108 or 150, 1, -110)
 side.Position = UDim2.fromOffset(10, 60)
 side.BackgroundColor3 = T.side
 side.BorderSizePixel = 0
+side.CanvasSize = UDim2.new()
+side.AutomaticCanvasSize = Enum.AutomaticSize.Y
+side.ScrollBarThickness = 2
+side.ScrollBarImageColor3 = T.acc
+side.ClipsDescendants = true
 side.Parent = m
 Instance.new("UICorner", side).CornerRadius = UDim.new(0, 10)
 local sideList = Instance.new("UIListLayout", side)
@@ -4153,9 +4162,12 @@ end
 local pMain   = tab("main",   "Main")
 local pCombat = tab("combat", "Combat")
 local pHidup  = tab("hidup",  "Survival")
+local pPlayer = tab("player", "Player")
 local pVisual = tab("dunia",  "Dunia")
 local pConfig = tab("config", "Config")
-local pChest  = pVisual
+-- Peti dan Auto Collect pindah ke tabnya sendiri atas permintaan pengguna
+-- 29 Desember 19:52. Gerak tetap di Dunia.
+local pChest  = pPlayer
 local pMove   = pVisual
 
 -- Penyaring. Satu fungsi yang menentukan kartu mana yang terlihat, dengan dua
@@ -4538,7 +4550,7 @@ geser(pHidup, "Sebaran Umpan",
 
 
 -- Chests
-judul(pChest, "Farming")
+judul(pChest, "Peti")
 saklar(pChest, "Chest", "Auto Chests", "buka semua peti yang belum dijarah dalam jangkauan")
 saklar(pChest, "ChestNear", "Auto Open Peti Dekat",
     "peti yang Anda lewati langsung dibuka, tanpa berpindah tempat")
@@ -4546,6 +4558,14 @@ geser(pChest, "Jangkauan Peti Dekat",
     "server memeriksa jarak peti, promptnya sendiri hanya 10 sampai 13 studs",
     5, 60, 5, function() return HID.chestNear end,
     function(v) HID.chestNear = v end, "%d st")
+tombol(pChest, "Reset Daftar Peti", "peti yang sudah ditandai dibuka akan dicoba lagi", function(b)
+    chestDone = {}
+    say("chest list cleared")
+    b.Text = "    Daftar Peti Direset"
+    task.delay(2, function() if b and b.Parent then b.Text = "    Reset Daftar Peti" end end)
+end)
+
+judul(pChest, "Auto Collect")
 saklar(pChest, "AutoCollect", "Auto Collect",
     "memungut barang di sekitar tanpa menekan E, sebentuk dengan Auto Eat")
 dropdown(pChest, "Isi Collect", "pilih jenis barang yang dipungut, makanan tetap milik Auto Eat",
@@ -4567,12 +4587,6 @@ dropdown(pChest, "Armor Minimum",
 geser(pChest, "Jangkauan Collect", "jarak pungut dalam studs, Auto Eat terbukti jalan sampai 300",
     25, 400, 25, function() return HID.colRange end,
     function(v) HID.colRange = v end, "%d st")
-tombol(pChest, "Reset Daftar Peti", "peti yang sudah ditandai dibuka akan dicoba lagi", function(b)
-    chestDone = {}
-    say("chest list cleared")
-    b.Text = "    Daftar Peti Direset"
-    task.delay(2, function() if b and b.Parent then b.Text = "    Reset Daftar Peti" end end)
-end)
 
 -- Movement
 judul(pMove, "Terbang")
