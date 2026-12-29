@@ -314,33 +314,27 @@ local function espMark(inst, kind, dist)
         -- Dua baris, keduanya rata tengah: nama di dalam kotak bergaris, lalu
         -- jaraknya polos di bawahnya.
         local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, 0, 0, 20)
-        lbl.BackgroundColor3 = Color3.fromRGB(14, 14, 20)
-        lbl.BackgroundTransparency = 0.45
+        lbl.Size = UDim2.new(1, 0, 0, 18)
+        lbl.BackgroundTransparency = 1
         lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 12
+        lbl.TextSize = 13
         lbl.TextColor3 = ESP_COLOR[kind]
         lbl.TextXAlignment = Enum.TextXAlignment.Center
-        lbl.TextStrokeTransparency = 0.4
+        lbl.TextStrokeTransparency = 0
         lbl.Parent = gui
-        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 6)
-        local lblStroke = Instance.new("UIStroke", lbl)
-        lblStroke.Color = ESP_COLOR[kind]
-        lblStroke.Thickness = 1
-        lblStroke.Transparency = 0.25
 
         local lbl2 = Instance.new("TextLabel")
         lbl2.Size = UDim2.new(1, 0, 0, 14)
-        lbl2.Position = UDim2.fromOffset(0, 21)
+        lbl2.Position = UDim2.fromOffset(0, 18)
         lbl2.BackgroundTransparency = 1
-        lbl2.Font = Enum.Font.Gotham
-        lbl2.TextSize = 11
+        lbl2.Font = Enum.Font.GothamBold
+        lbl2.TextSize = 12
         lbl2.TextColor3 = ESP_COLOR[kind]
         lbl2.TextXAlignment = Enum.TextXAlignment.Center
-        lbl2.TextStrokeTransparency = 0.4
+        lbl2.TextStrokeTransparency = 0
         lbl2.Parent = gui
 
-        mark = { hl = hl, gui = gui, lbl = lbl, lbl2 = lbl2, stroke = lblStroke, kind = kind }
+        mark = { hl = hl, gui = gui, lbl = lbl, lbl2 = lbl2, kind = kind }
         espMarks[inst] = mark
     elseif mark.kind ~= kind then
         -- makhluk bisa berganti peran, misalnya boss yang baru dikenali
@@ -350,7 +344,6 @@ local function espMark(inst, kind, dist)
             mark.hl.OutlineColor = ESP_COLOR[kind]
             mark.lbl.TextColor3 = ESP_COLOR[kind]
             if mark.lbl2 then mark.lbl2.TextColor3 = ESP_COLOR[kind] end
-            if mark.stroke then mark.stroke.Color = ESP_COLOR[kind] end
         end)
     end
     -- Gaya badan: aura menyala, atau kotak hitbox yang lebih bersih dipandang.
@@ -388,7 +381,7 @@ local function espMark(inst, kind, dist)
         end
         mark.lbl.Text = itemName(inst, kind)
         if mark.lbl2 then
-            mark.lbl2.Text = string.format("%dm%s", math.floor(dist), ekor)
+            mark.lbl2.Text = string.format("[%d studs]%s", math.floor(dist), ekor)
         end
     end
     mark.seen = true
@@ -723,30 +716,25 @@ function IKAN.tanda(key, nama, pos, d, peran, inst)
         gui.Parent = IKAN.board
 
         local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, 0, 0, 20)
-        lbl.BackgroundColor3 = Color3.fromRGB(14, 14, 20)
-        lbl.BackgroundTransparency = 0.45
+        lbl.Size = UDim2.new(1, 0, 0, 18)
+        lbl.BackgroundTransparency = 1
         lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 12
+        lbl.TextSize = 13
         lbl.TextXAlignment = Enum.TextXAlignment.Center
-        lbl.TextStrokeTransparency = 0.4
+        lbl.TextStrokeTransparency = 0
         lbl.Parent = gui
-        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 6)
-        local lblStroke = Instance.new("UIStroke", lbl)
-        lblStroke.Thickness = 1
-        lblStroke.Transparency = 0.25
 
         local lbl2 = Instance.new("TextLabel")
         lbl2.Size = UDim2.new(1, 0, 0, 14)
-        lbl2.Position = UDim2.fromOffset(0, 21)
+        lbl2.Position = UDim2.fromOffset(0, 18)
         lbl2.BackgroundTransparency = 1
-        lbl2.Font = Enum.Font.Gotham
-        lbl2.TextSize = 11
+        lbl2.Font = Enum.Font.GothamBold
+        lbl2.TextSize = 12
         lbl2.TextXAlignment = Enum.TextXAlignment.Center
-        lbl2.TextStrokeTransparency = 0.4
+        lbl2.TextStrokeTransparency = 0
         lbl2.Parent = gui
 
-        mk = { part = part, gui = gui, lbl = lbl, lbl2 = lbl2, stroke = lblStroke }
+        mk = { part = part, gui = gui, lbl = lbl, lbl2 = lbl2 }
         IKAN.marks[key] = mk
     end
     pcall(function() mk.part.Position = pos end)
@@ -755,10 +743,9 @@ function IKAN.tanda(key, nama, pos, d, peran, inst)
     elseif peran == "terumbu" then warna = ESP_COLOR.terumbu end
     mk.lbl.TextColor3 = warna
     mk.lbl.Text = nama
-    if mk.stroke then mk.stroke.Color = warna end
     if mk.lbl2 then
         mk.lbl2.TextColor3 = warna
-        mk.lbl2.Text = string.format("%dm", math.floor(d))
+        mk.lbl2.Text = string.format("[%d studs]", math.floor(d))
     end
 
     -- Kalau modelnya benar-benar ada di dunia, label ditempelkan ke part-nya
