@@ -1729,15 +1729,16 @@ end)
 
 -- ================= GUI (ArchHub) =================
 local T = {
-    bg    = Color3.fromRGB(23, 26, 31),
-    side  = Color3.fromRGB(17, 19, 23),
-    card  = Color3.fromRGB(34, 39, 46),
-    card2 = Color3.fromRGB(43, 49, 58),
-    text  = Color3.fromRGB(236, 240, 245),
-    dim   = Color3.fromRGB(138, 150, 163),
-    acc   = Color3.fromRGB(240, 162, 59),
-    ok    = Color3.fromRGB(120, 220, 120),
-    off   = Color3.fromRGB(86, 94, 106),
+    bg    = Color3.fromRGB(18, 20, 25),
+    side  = Color3.fromRGB(13, 15, 19),
+    card  = Color3.fromRGB(30, 34, 41),
+    card2 = Color3.fromRGB(40, 45, 54),
+    text  = Color3.fromRGB(238, 242, 247),
+    dim   = Color3.fromRGB(130, 142, 156),
+    acc   = Color3.fromRGB(245, 166, 60),
+    ok    = Color3.fromRGB(118, 221, 140),
+    off   = Color3.fromRGB(70, 77, 88),
+    line  = Color3.fromRGB(46, 52, 62),
 }
 
 local hui = (typeof(gethui)=="function") and gethui() or game:GetService("CoreGui")
@@ -1749,15 +1750,15 @@ sg.DisplayOrder = 999
 sg.Parent = hui
 
 local m = Instance.new("Frame")
-m.Size = UDim2.fromOffset(604, 500)
+m.Size = UDim2.fromOffset(640, 524)
 m.Position = UDim2.fromOffset(60, 60)
 m.BackgroundColor3 = T.bg
 m.BorderSizePixel = 0
 m.Active = true
 m.Parent = sg
-Instance.new("UICorner", m).CornerRadius = UDim.new(0, 14)
+Instance.new("UICorner", m).CornerRadius = UDim.new(0, 16)
 local mstroke = Instance.new("UIStroke", m)
-mstroke.Color = Color3.fromRGB(58, 65, 76)
+mstroke.Color = T.line
 mstroke.Thickness = 1
 
 -- ---------- HUD kecil ----------
@@ -1841,33 +1842,33 @@ end)
 
 -- ---------- title bar ----------
 local bar = Instance.new("Frame")
-bar.Size = UDim2.new(1, 0, 0, 48)
+bar.Size = UDim2.new(1, 0, 0, 52)
 bar.BackgroundColor3 = T.side
 bar.BorderSizePixel = 0
 bar.Parent = m
-Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 14)
+Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 16)
 
 local barFix = Instance.new("Frame")
-barFix.Size = UDim2.new(1, 0, 0, 14)
-barFix.Position = UDim2.new(0, 0, 1, -14)
+barFix.Size = UDim2.new(1, 0, 0, 16)
+barFix.Position = UDim2.new(0, 0, 1, -16)
 barFix.BackgroundColor3 = T.side
 barFix.BorderSizePixel = 0
 barFix.Parent = bar
 
 local mark = Instance.new("TextLabel")
-mark.Size = UDim2.fromOffset(28, 28)
-mark.Position = UDim2.fromOffset(14, 10)
-mark.BackgroundColor3 = T.card
+mark.Size = UDim2.fromOffset(30, 30)
+mark.Position = UDim2.fromOffset(14, 11)
+mark.BackgroundColor3 = T.acc
 mark.Font = Enum.Font.GothamBold
-mark.TextSize = 15
-mark.TextColor3 = T.acc
+mark.TextSize = 16
+mark.TextColor3 = T.side
 mark.Text = "A"
 mark.Parent = bar
-Instance.new("UICorner", mark).CornerRadius = UDim.new(0, 8)
+Instance.new("UICorner", mark).CornerRadius = UDim.new(0, 9)
 
 local tt = Instance.new("TextLabel")
-tt.Size = UDim2.fromOffset(110, 20)
-tt.Position = UDim2.fromOffset(50, 8)
+tt.Size = UDim2.fromOffset(120, 18)
+tt.Position = UDim2.fromOffset(52, 10)
 tt.BackgroundTransparency = 1
 tt.Font = Enum.Font.GothamBold
 tt.TextSize = 15
@@ -1877,36 +1878,100 @@ tt.Text = "ArchHub"
 tt.Parent = bar
 
 local ver = Instance.new("TextLabel")
-ver.Size = UDim2.fromOffset(60, 14)
-ver.Position = UDim2.fromOffset(50, 27)
+ver.Size = UDim2.fromOffset(150, 14)
+ver.Position = UDim2.fromOffset(52, 28)
 ver.BackgroundTransparency = 1
 ver.Font = Enum.Font.Gotham
 ver.TextSize = 11
 ver.TextColor3 = T.dim
 ver.TextXAlignment = Enum.TextXAlignment.Left
-ver.Text = "v1.0"
+ver.Text = "100 Days at Sea"
 ver.Parent = bar
 
-local function badge(txt, x, w, warna)
-    local b = Instance.new("TextLabel")
-    b.Size = UDim2.fromOffset(w, 24)
-    b.Position = UDim2.fromOffset(x, 12)
-    b.BackgroundColor3 = T.card
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 11
-    b.TextColor3 = warna
-    b.Text = txt
-    b.Parent = bar
-    Instance.new("UICorner", b).CornerRadius = UDim.new(1, 0)
-    return b
+-- Satu tabel untuk keadaan tampilan, supaya tidak menambah banyak local.
+local UIX = { kecil = false, penuh = m.Size }
+
+-- Kotak cari. Dengan tujuh halaman dan puluhan pengaturan, mencari lebih cepat
+-- daripada mengingat sebuah fitur ada di halaman mana.
+do
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.fromOffset(206, 28)
+    box.Position = UDim2.fromOffset(222, 12)
+    box.BackgroundColor3 = T.card
+    box.BorderSizePixel = 0
+    box.Font = Enum.Font.Gotham
+    box.TextSize = 12
+    box.TextColor3 = T.text
+    box.PlaceholderText = "cari fitur, misal sniper"
+    box.PlaceholderColor3 = T.dim
+    box.TextXAlignment = Enum.TextXAlignment.Left
+    box.ClearTextOnFocus = false
+    box.Text = ""
+    box.Parent = bar
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 9)
+    local pad = Instance.new("UIPadding", box)
+    pad.PaddingLeft = UDim.new(0, 10)
+    pad.PaddingRight = UDim.new(0, 10)
+    UIX.cari = box
+    box:GetPropertyChangedSignal("Text"):Connect(function()
+        if UIX.terapkan then UIX.terapkan() end
+    end)
 end
-badge("100 DAYS AT SEA", 170, 130, T.acc)
-local liveBadge = badge("READY", 308, 72, T.ok)
+
+local liveBadge = Instance.new("TextLabel")
+liveBadge.Size = UDim2.fromOffset(66, 24)
+liveBadge.AnchorPoint = Vector2.new(1, 0)
+liveBadge.Position = UDim2.new(1, -92, 0, 14)
+liveBadge.BackgroundColor3 = T.card
+liveBadge.Font = Enum.Font.GothamBold
+liveBadge.TextSize = 11
+liveBadge.TextColor3 = T.ok
+liveBadge.Text = "READY"
+liveBadge.Parent = bar
+Instance.new("UICorner", liveBadge).CornerRadius = UDim.new(1, 0)
+
+-- Tombol kecilkan dan tutup. Mengecilkan menyisakan baris judul saja, jadi
+-- panel bisa diparkir tanpa kehilangan tempatnya di layar.
+do
+    local function tombolBar(txt, x)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.fromOffset(28, 28)
+        b.AnchorPoint = Vector2.new(1, 0)
+        b.Position = UDim2.new(1, x, 0, 12)
+        b.BackgroundColor3 = T.card
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 14
+        b.TextColor3 = T.text
+        b.Text = txt
+        b.Parent = bar
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 9)
+        b.MouseEnter:Connect(function() b.BackgroundColor3 = T.card2 end)
+        b.MouseLeave:Connect(function() b.BackgroundColor3 = T.card end)
+        return b
+    end
+    local kecil = tombolBar("-", -48)
+    local tutup = tombolBar("x", -14)
+    kecil.MouseButton1Click:Connect(function()
+        UIX.kecil = not UIX.kecil
+        if UIX.kecil then
+            UIX.penuh = m.Size
+            m.Size = UDim2.fromOffset(UIX.penuh.X.Offset, 52)
+            kecil.Text = "+"
+        else
+            m.Size = UIX.penuh
+            kecil.Text = "-"
+        end
+        for _, f in ipairs(UIX.isi or {}) do f.Visible = not UIX.kecil end
+    end)
+    tutup.MouseButton1Click:Connect(function() m.Visible = false end)
+end
 
 -- ---------- sidebar ----------
 local side = Instance.new("Frame")
-side.Size = UDim2.new(0, 160, 1, -58)
-side.Position = UDim2.fromOffset(8, 52)
+side.Size = UDim2.new(0, 150, 1, -110)
+side.Position = UDim2.fromOffset(10, 60)
 side.BackgroundColor3 = T.side
 side.BorderSizePixel = 0
 side.Parent = m
@@ -1919,10 +1984,45 @@ sidePad.PaddingLeft = UDim.new(0, 8)
 sidePad.PaddingRight = UDim.new(0, 8)
 
 local body = Instance.new("Frame")
-body.Size = UDim2.new(1, -184, 1, -58)
-body.Position = UDim2.fromOffset(176, 52)
+body.Size = UDim2.new(1, -178, 1, -110)
+body.Position = UDim2.fromOffset(168, 60)
 body.BackgroundTransparency = 1
 body.Parent = m
+
+-- Baris keadaan di kaki panel. Isinya hal yang ingin dilihat sambil bermain:
+-- apa yang sedang dikerjakan script dan berapa musuh di jangkauan, jadi halaman
+-- Utama tidak perlu dibuka hanya untuk mengintip.
+do
+    local kaki = Instance.new("Frame")
+    kaki.Size = UDim2.new(1, -20, 0, 38)
+    kaki.Position = UDim2.new(0, 10, 1, -46)
+    kaki.BackgroundColor3 = T.side
+    kaki.BorderSizePixel = 0
+    kaki.Parent = m
+    Instance.new("UICorner", kaki).CornerRadius = UDim.new(0, 10)
+
+    local titik = Instance.new("Frame")
+    titik.Size = UDim2.fromOffset(8, 8)
+    titik.Position = UDim2.new(0, 14, 0.5, -4)
+    titik.BackgroundColor3 = T.off
+    titik.BorderSizePixel = 0
+    titik.Parent = kaki
+    Instance.new("UICorner", titik).CornerRadius = UDim.new(1, 0)
+
+    local txt = Instance.new("TextLabel")
+    txt.Size = UDim2.new(1, -40, 1, 0)
+    txt.Position = UDim2.fromOffset(30, 0)
+    txt.BackgroundTransparency = 1
+    txt.Font = Enum.Font.Gotham
+    txt.TextSize = 12
+    txt.TextColor3 = T.dim
+    txt.TextXAlignment = Enum.TextXAlignment.Left
+    txt.RichText = true
+    txt.Text = "siap"
+    txt.Parent = kaki
+    UIX.kaki, UIX.kakiTxt, UIX.kakiTitik = kaki, txt, titik
+    UIX.isi = { side, body, kaki }
+end
 
 local pages, tabs = {}, {}
 local aktif = nil
@@ -1931,8 +2031,11 @@ local function pilih(id)
     aktif = id
     for k, p in pairs(pages) do p.Visible = (k == id) end
     for k, b in pairs(tabs) do
-        b.BackgroundColor3 = (k == id) and T.card or T.side
-        b.TextColor3 = (k == id) and T.acc or T.dim
+        local on = (k == id)
+        b.BackgroundColor3 = on and T.card or T.side
+        b.TextColor3 = on and T.text or T.dim
+        local garis = b:FindFirstChild("Garis")
+        if garis then garis.BackgroundTransparency = on and 0 or 1 end
     end
 end
 
@@ -1940,7 +2043,7 @@ local sideOrder = 0
 local function tab(id, label)
     sideOrder = sideOrder + 1
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, 0, 0, 32)
+    b.Size = UDim2.new(1, 0, 0, 34)
     b.BackgroundColor3 = T.side
     b.BorderSizePixel = 0
     b.AutoButtonColor = false
@@ -1948,10 +2051,30 @@ local function tab(id, label)
     b.TextSize = 12
     b.TextColor3 = T.dim
     b.TextXAlignment = Enum.TextXAlignment.Left
-    b.Text = "   " .. label
+    b.Text = "    " .. label
     b.LayoutOrder = sideOrder
     b.Parent = side
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+    b:SetAttribute("Label", label)
+
+    -- Garis aksen di tepi kiri tab yang sedang dibuka. Lebih mudah ditangkap
+    -- mata daripada hanya perbedaan warna huruf.
+    local garis = Instance.new("Frame")
+    garis.Name = "Garis"
+    garis.Size = UDim2.fromOffset(3, 16)
+    garis.Position = UDim2.new(0, 0, 0.5, -8)
+    garis.BackgroundColor3 = T.acc
+    garis.BackgroundTransparency = 1
+    garis.BorderSizePixel = 0
+    garis.Parent = b
+    Instance.new("UICorner", garis).CornerRadius = UDim.new(1, 0)
+
+    b.MouseEnter:Connect(function()
+        if aktif ~= id then b.BackgroundColor3 = T.card end
+    end)
+    b.MouseLeave:Connect(function()
+        if aktif ~= id then b.BackgroundColor3 = T.side end
+    end)
 
     local p = Instance.new("ScrollingFrame")
     p.Size = UDim2.fromScale(1, 1)
@@ -1980,10 +2103,13 @@ local repaints = {}
 local ord = 0
 local function nextOrd() ord = ord + 1; return ord end
 
+-- Kepala seksi. Sekarang bisa diklik untuk melipat isinya, jadi halaman yang
+-- panjang seperti Survival bisa diringkas sampai tersisa bagian yang dipakai.
 local function judul(page, txt)
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, 0, 0, 20)
+    local l = Instance.new("TextButton")
+    l.Size = UDim2.new(1, 0, 0, 24)
     l.BackgroundTransparency = 1
+    l.AutoButtonColor = false
     l.Font = Enum.Font.GothamBold
     l.TextSize = 12
     l.TextColor3 = T.acc
@@ -1991,6 +2117,26 @@ local function judul(page, txt)
     l.Text = txt:upper()
     l.LayoutOrder = nextOrd()
     l.Parent = page
+    l:SetAttribute("Hdr", true)
+    l:SetAttribute("Tutup", false)
+
+    local tanda = Instance.new("TextLabel")
+    tanda.Size = UDim2.fromOffset(20, 20)
+    tanda.AnchorPoint = Vector2.new(1, 0.5)
+    tanda.Position = UDim2.new(1, -8, 0.5, 0)
+    tanda.BackgroundTransparency = 1
+    tanda.Font = Enum.Font.GothamBold
+    tanda.TextSize = 13
+    tanda.TextColor3 = T.dim
+    tanda.Text = "-"
+    tanda.Parent = l
+
+    l.MouseButton1Click:Connect(function()
+        local tutup = not l:GetAttribute("Tutup")
+        l:SetAttribute("Tutup", tutup)
+        tanda.Text = tutup and "+" or "-"
+        if UIX.terapkan then UIX.terapkan() end
+    end)
     return l
 end
 
@@ -2023,7 +2169,7 @@ end
 -- saklar on/off, sama gayanya dengan yang di gambar
 local function saklar(page, key, nama, ket)
     local f = kartu(page, ket and 58 or 44)
-    teks(f, nama, 13, T.text, 14, ket and 10 or 14, -80, true)
+    local judulTxt = teks(f, nama, 13, T.text, 14, ket and 10 or 14, -80, true)
     if ket then teks(f, ket, 11, T.dim, 14, 30, -80) end
 
     local track = Instance.new("Frame")
@@ -2047,6 +2193,7 @@ local function saklar(page, key, nama, ket)
         local on = S[key] == true
         track.BackgroundColor3 = on and T.acc or T.off
         knob.Position = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
+        judulTxt.TextColor3 = on and T.acc or T.text
     end
     cat()
 
@@ -2055,6 +2202,8 @@ local function saklar(page, key, nama, ket)
     hit.BackgroundTransparency = 1
     hit.Text = ""
     hit.Parent = f
+    hit.MouseEnter:Connect(function() f.BackgroundColor3 = T.card2 end)
+    hit.MouseLeave:Connect(function() f.BackgroundColor3 = T.card end)
     hit.MouseButton1Click:Connect(function()
         S[key] = not S[key]
         cat()
@@ -2066,19 +2215,23 @@ end
 -- geser nilai angka
 local function geser(page, nama, ket, minV, maxV, langkah, ambil, pasang, format)
     local f = kartu(page, ket and 72 or 58)
-    teks(f, nama, 13, T.text, 14, ket and 10 or 10, -110, true)
-    if ket then teks(f, ket, 11, T.dim, 14, 28, -110) end
+    teks(f, nama, 13, T.text, 14, ket and 10 or 10, -190, true)
+    if ket then teks(f, ket, 11, T.dim, 14, 28, -190) end
 
+    -- Nilai ditaruh di kepingan sendiri, diapit tombol minus dan plus. Menyeret
+    -- rel bagus untuk perubahan besar, tapi untuk menggeser satu langkah saja
+    -- menekan tombol jauh lebih enak daripada mengincar titik di rel.
     local nilai = Instance.new("TextLabel")
-    nilai.Size = UDim2.fromOffset(90, 16)
+    nilai.Size = UDim2.fromOffset(78, 22)
     nilai.AnchorPoint = Vector2.new(1, 0)
-    nilai.Position = UDim2.new(1, -14, 0, 10)
-    nilai.BackgroundTransparency = 1
+    nilai.Position = UDim2.new(1, -40, 0, 8)
+    nilai.BackgroundColor3 = T.card2
+    nilai.BorderSizePixel = 0
     nilai.Font = Enum.Font.GothamBold
     nilai.TextSize = 12
     nilai.TextColor3 = T.acc
-    nilai.TextXAlignment = Enum.TextXAlignment.Right
     nilai.Parent = f
+    Instance.new("UICorner", nilai).CornerRadius = UDim.new(0, 7)
 
     local track = Instance.new("Frame")
     track.Size = UDim2.new(1, -28, 0, 6)
@@ -2122,6 +2275,35 @@ local function geser(page, nama, ket, minV, maxV, langkah, ambil, pasang, format
         pasang(math.clamp(v, minV, maxV))
         segar()
     end
+
+    local function naik(arah)
+        local lk = (langkah and langkah > 0) and langkah or 1
+        local v = ambil() + arah * lk
+        pasang(math.clamp(v, minV, maxV))
+        segar()
+    end
+
+    local function kecilBtn(txt, x, arah)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.fromOffset(22, 22)
+        b.AnchorPoint = Vector2.new(1, 0)
+        b.Position = UDim2.new(1, x, 0, 8)
+        b.BackgroundColor3 = T.card2
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 14
+        b.TextColor3 = T.text
+        b.Text = txt
+        b.Parent = f
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
+        b.MouseEnter:Connect(function() b.BackgroundColor3 = T.acc end)
+        b.MouseLeave:Connect(function() b.BackgroundColor3 = T.card2 end)
+        b.MouseButton1Click:Connect(function() naik(arah) end)
+        return b
+    end
+    kecilBtn("-", -122, -1)
+    kecilBtn("+", -14, 1)
 
     local seret = false
     local hit = Instance.new("TextButton")
@@ -2181,9 +2363,119 @@ local pMove   = tab("move",   "Movement")
 local pVisual = tab("visual", "Visual")
 local pConfig = tab("config", "Config")
 
+-- Penyaring. Satu fungsi yang menentukan kartu mana yang terlihat, dengan dua
+-- aturan sekaligus: kata yang sedang dicari, dan seksi yang sedang dilipat.
+-- Saat kotak cari terisi, seksi yang terlipat ikut dibuka supaya hasil yang
+-- cocok tidak tersembunyi, dan tiap tab memperlihatkan jumlah kecocokannya.
+UIX.terapkan = function()
+    local kata = string.lower(UIX.cari and UIX.cari.Text or "")
+    for id, page in pairs(pages) do
+        local anak = page:GetChildren()
+        table.sort(anak, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
+        local hdr, ada, jml = nil, false, 0
+        for _, c in ipairs(anak) do
+            if c:IsA("UIListLayout") or c:IsA("UIPadding") then
+                -- lewati, bukan isi halaman
+            elseif c:GetAttribute("Hdr") then
+                if hdr then hdr.Visible = ada end
+                hdr, ada = c, false
+            else
+                local ok = true
+                if kata ~= "" then
+                    ok = false
+                    for _, d in ipairs(c:GetDescendants()) do
+                        if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
+                            if string.find(string.lower(d.Text), kata, 1, true) then ok = true break end
+                        end
+                    end
+                end
+                if ok then
+                    ada = true
+                    jml = jml + 1
+                end
+                local lipat = (kata == "") and hdr and hdr:GetAttribute("Tutup")
+                c.Visible = ok and not lipat
+            end
+        end
+        if hdr then hdr.Visible = ada end
+        local b = tabs[id]
+        if b then
+            local label = b:GetAttribute("Label") or ""
+            if kata == "" then
+                b.Text = "    " .. label
+            else
+                b.Text = "    " .. label .. "  (" .. tostring(jml) .. ")"
+            end
+        end
+    end
+end
+
 -- Main
+-- Akses cepat. Saklar yang paling sering dinyalakan dikumpulkan di satu kisi,
+-- jadi untuk memulai sesi tidak perlu berpindah-pindah halaman dulu. Tiap
+-- kepingan membaca S yang sama dengan saklar panjangnya, jadi keduanya selalu
+-- menunjukkan keadaan yang sama.
+judul(pMain, "Akses Cepat")
+do
+    local f = kartu(pMain, 212)
+    local pad = Instance.new("UIPadding", f)
+    pad.PaddingTop = UDim.new(0, 12)
+    pad.PaddingLeft = UDim.new(0, 12)
+    pad.PaddingRight = UDim.new(0, 12)
+    local gr = Instance.new("UIGridLayout", f)
+    gr.CellSize = UDim2.new(0.5, -5, 0, 42)
+    gr.CellPadding = UDim2.fromOffset(10, 10)
+    gr.SortOrder = Enum.SortOrder.LayoutOrder
+
+    local daftar = {
+        { "AutoShot", "Auto Shot" },
+        { "Chest", "Auto Chests" },
+        { "AutoHeal", "Auto Heal" },
+        { "AutoEat", "Auto Eat" },
+        { "AutoFish", "Auto Fishing" },
+        { "AutoLoot", "Auto Collect" },
+        { "Fly", "Fly" },
+        { "ESP", "Item ESP" },
+    }
+    for i, d in ipairs(daftar) do
+        local key, label = d[1], d[2]
+        local b = Instance.new("TextButton")
+        b.BackgroundColor3 = T.card2
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 12
+        b.TextColor3 = T.dim
+        b.TextXAlignment = Enum.TextXAlignment.Left
+        b.Text = "        " .. label
+        b.LayoutOrder = i
+        b.Parent = f
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 9)
+
+        local lampu = Instance.new("Frame")
+        lampu.Size = UDim2.fromOffset(8, 8)
+        lampu.Position = UDim2.new(0, 14, 0.5, -4)
+        lampu.BackgroundColor3 = T.off
+        lampu.BorderSizePixel = 0
+        lampu.Parent = b
+        Instance.new("UICorner", lampu).CornerRadius = UDim.new(1, 0)
+
+        local function cat()
+            local on = S[key] == true
+            b.TextColor3 = on and T.acc or T.dim
+            lampu.BackgroundColor3 = on and T.acc or T.off
+        end
+        cat()
+        b.MouseButton1Click:Connect(function()
+            S[key] = not S[key]
+            for _, g in ipairs(repaints) do pcall(g) end
+        end)
+        repaints[#repaints+1] = cat
+    end
+end
+
 judul(pMain, "Status")
-local statCard = kartu(pMain, 96)
+local statCard = kartu(pMain, 104)
 local stat = Instance.new("TextLabel")
 stat.Size = UDim2.new(1, -28, 1, -20)
 stat.Position = UDim2.fromOffset(14, 10)
@@ -2193,11 +2485,12 @@ stat.TextSize = 12
 stat.TextColor3 = T.text
 stat.TextXAlignment = Enum.TextXAlignment.Left
 stat.TextYAlignment = Enum.TextYAlignment.Top
-stat.Text = "  ready"
+stat.RichText = true
+stat.Text = "  siap"
 stat.Parent = statCard
 
 judul(pMain, "Pintasan")
-tombol(pMain, "Sembunyikan Panel", "tombol B juga melakukan hal yang sama", function()
+tombol(pMain, "Sembunyikan Panel", "tombol B membuka dan menutup panel, H untuk HUD tempur", function()
     m.Visible = false
 end)
 tombol(pMain, "Discord - Salin Undangan", "discord.gg/SgBZtPnTkd", function(b)
@@ -2623,6 +2916,7 @@ teks(infoCard, "B menyembunyikan panel, C menyalakan terbang, End unload", 11, T
 teks(infoCard, "Auto Shot mengirim paket yang bentuknya sama dengan tembakan manual", 11, T.dim, 14, 50, -20)
 
 pilih("main")
+if UIX.terapkan then pcall(UIX.terapkan) end
 
 -- ---------- geser panel ----------
 do
@@ -2706,8 +3000,14 @@ bind(RunS.Heartbeat, function()
     nextStat = os.clock() + 0.2
     local h = hum()
     stat.Text = string.format(
-        "  %s\n  Food %d   O2 %d   HP %s\n  chests %d   tembakan %d   mati %d   peluru %s"
-        .. "\n  heal %d   poof %d   barang %d   makan %d\n  %s",
+        '<font color="#F5A63C">%s</font>\n'
+        .. '<font color="#828E9C">FOOD</font> %d   <font color="#828E9C">O2</font> %d'
+        .. '   <font color="#828E9C">HP</font> %s\n'
+        .. '<font color="#828E9C">PETI</font> %d   <font color="#828E9C">TEMBAK</font> %d'
+        .. '   <font color="#828E9C">MATI</font> %d   <font color="#828E9C">PELURU</font> %s\n'
+        .. '<font color="#828E9C">HEAL</font> %d   <font color="#828E9C">POOF</font> %d'
+        .. '   <font color="#828E9C">BARANG</font> %d   <font color="#828E9C">MAKAN</font> %d\n'
+        .. '<font color="#828E9C">%s</font>',
         mode,
         math.floor(tonumber(att("Food")) or 0),
         math.floor(tonumber(att("O2")) or 0),
@@ -2721,6 +3021,20 @@ bind(RunS.Heartbeat, function()
         stats.loot,
         stats.eats,
         logLine)
+
+    -- baris kaki: ringkasan satu baris, selalu terlihat di halaman mana pun
+    if UIX.kakiTxt then
+        local nyala = 0
+        for _, v in pairs(S) do if v then nyala = nyala + 1 end end
+        UIX.kakiTxt.Text = string.format(
+            '%s   <font color="#828E9C">HP</font> %s   <font color="#828E9C">FOOD</font> %d'
+            .. '   <font color="#828E9C">FITUR AKTIF</font> %d',
+            mode,
+            h and tostring(math.floor(h.Health)) or "-",
+            math.floor(tonumber(att("Food")) or 0),
+            nyala)
+        UIX.kakiTitik.BackgroundColor3 = (nyala > 0) and T.acc or T.off
+    end
 end)
 
 -- ---------- unload ----------
