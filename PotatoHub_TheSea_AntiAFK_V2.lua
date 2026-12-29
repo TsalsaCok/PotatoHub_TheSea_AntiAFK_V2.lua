@@ -2845,8 +2845,15 @@ task.spawn(function()
                 -- Musuh habis, sesi tembak selesai. Permintaan 29 Desember:
                 -- apa pun keadaannya, penutup sesi harus sniper, jadi ini tidak
                 -- lagi bergantung pada saklar Last Hit.
-                local f = finishGun()
-                if f and f.Parent ~= char() then pakaiTool(f) end
+                --
+                -- Syarat tembakAkhir > 0 ditambahkan 29 Desember 19:57. Tanpa
+                -- itu, auto load yang menyalakan Auto Shot sejak detik pertama
+                -- langsung terbaca sebagai "sesi selesai", padahal sesinya
+                -- belum pernah dimulai, dan sniper diambil begitu saja.
+                if tembakAkhir > 0 then
+                    local f = finishGun()
+                    if f and f.Parent ~= char() then pakaiTool(f) end
+                end
                 mode = "tidak ada musuh"
                 task.wait(0.4)
                 return
@@ -3030,6 +3037,7 @@ task.spawn(function()
     while alive do
         pcall(function()
             if S.AutoShot and LAST_HIT and not tanganManual
+                and tembakAkhir > 0
                 and (os.clock() - tembakAkhir) > 1.5 then
                 local f = finishGun()
                 if f and f.Parent ~= char() then pakaiTool(f) end
