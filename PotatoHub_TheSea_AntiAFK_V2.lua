@@ -3084,6 +3084,11 @@ do
     local korTanda = {}
     local korPesan = ""
 
+    -- Papan baca untuk panel. Pemecahnya bekerja jauh dari pandangan
+    -- pemain, jadi apa yang dibacanya dan sudah berapa tombol ditekan
+    -- harus kelihatan, seperti permintaan 30 Desember 19:15.
+    local korPapan = { konsol = "-", warna = "-", tekan = 0, total = 0 }
+
     local function korAkar()
         local ic = Workspace:FindFirstChild("IslandContainer")
         local cd = ic and ic:FindFirstChild("CorruptDungeon")
@@ -3109,6 +3114,8 @@ do
     -- karena jarak atau lag bisa dikenali, dan diulang sekali.
     local function korTekan(p, urut)
         local k = korKonsol[p]
+        korPapan.tekan = 0
+        korPapan.total = #urut
         for _, n in ipairs(urut) do
             if not S.AutoCorrupt then return false end
             local pr = korPrompt(p, n)
@@ -3137,6 +3144,8 @@ do
                 task.wait(0.3)
             end
 
+            korPapan.tekan = korPapan.tekan + 1
+
             -- Jeda antar tekanan 0,77 detik, sama dengan hub lain di rekaman
             -- 30 Desember 07:02. Waktu yang sudah terpakai menunggu umpan
             -- balik ikut dihitung, jadi temponya tidak melar.
@@ -3158,11 +3167,21 @@ do
     --   satu warna, hijau murni berarti benar dan merah berarti salah. Kotak
     --   nomor 2 yang dibaca, karena warna aslinya kuning, jadi berubah jadi
     --   merah maupun hijau sama-sama berarti pengumuman.
+    --
+    -- Rekaman 30 Desember 19:08 menunjukkan lama nyala saja tidak cukup.
+    -- Kedipan di tengah pengumuman itu sendiri berlangsung 0,59 detik, jadi
+    -- ikut lolos ambang 0,32 dan masuk ke bacaan sebagai sampah. Dua
+    -- pembeda lain yang terbaca jelas di rekaman yang sama dipakai sekarang:
+    --   Peragaan menyalakan satu kotak saja pada satu saat. Pengumuman
+    --   menyalakan keempatnya dalam cap waktu yang sama persis.
+    --   Peragaan memakai warna asli kotaknya, yang tersimpan di atribut
+    --   OGColor. Pengumuman mewarnai keempatnya merah atau hijau.
     local function korDengar(p)
         local k = korKonsol[p]
         if not k then
-            k = { on = {}, umpan = { 0, 0, 0, 0 }, urut = {}, benar = {},
-                  akhir = 0, sibuk = false, dengar = false, kirim = nil }
+            k = { on = {}, buang = {}, umpan = { 0, 0, 0, 0 }, urut = {},
+                  benar = {}, akhir = 0, sibuk = false, dengar = false,
+                  kirim = nil }
             korKonsol[p] = k
         end
         if k.dengar then return k end
@@ -3176,11 +3195,37 @@ do
                     local kini = os.clock()
                     if sel.BackgroundTransparency <= 0.2 then
                         k.on[n] = kini
+                        k.buang[n] = false
+
+                        -- Serempak dengan kotak lain berarti pengumuman.
+                        local bareng = 0
+                        for i = 1, 4 do
+                            if k.on[i] and math.abs(k.on[i] - kini) < 0.05 then
+                                bareng = bareng + 1
+                            end
+                        end
+                        if bareng > 1 then
+                            for i = 1, 4 do
+                                if k.on[i] then k.buang[i] = true end
+                            end
+                        end
+
+                        -- Warnanya harus masih warna asli kotak itu.
+                        local og = sel:GetAttribute("OGColor")
+                        if typeof(og) == "Color3" then
+                            local c = sel.BackgroundColor3
+                            local beda = math.abs(c.R - og.R) + math.abs(c.G - og.G)
+                                + math.abs(c.B - og.B)
+                            if beda > 0.12 then k.buang[n] = true end
+                        end
                         return
                     end
                     local mulai = k.on[n]
+                    local tolak = k.buang[n]
                     k.on[n] = nil
+                    k.buang[n] = false
                     if not mulai then return end
+                    if tolak then return end
                     -- Ambangnya 0,32 detik. Rekaman kedua, 30 Desember
                     -- 19:00, memperlebar kedua ujungnya sedikit: nyala
                     -- peragaan terpendek 0,44 detik dan nyala tekanan
@@ -3192,6 +3237,14 @@ do
                             k.urut[#k.urut+1] = n
                             k.akhir = kini
                             korPesan = string.format("membaca urutan, %d warna", #k.urut)
+                            local nama = {}
+                            for _, j in ipairs(k.urut) do
+                                nama[#nama+1] = KOR_NAMA[j] or j
+                            end
+                            korPapan.konsol = tostring(p.Name)
+                            korPapan.warna = table.concat(nama, " ")
+                            korPapan.total = #k.urut
+                            korPapan.tekan = 0
                         end
                     else
                         k.umpan[n] = kini
@@ -3208,7 +3261,10 @@ do
                         -- apa pun yang tersisa dibuang.
                         k.urut = {}
                         k.akhir = 0
-                        for i = 1, 4 do k.on[i] = nil end
+                        for i = 1, 4 do k.on[i] = nil; k.buang[i] = false end
+                        korPapan.warna = "-"
+                        korPapan.total = 0
+                        korPapan.tekan = 0
                         if hijau then
                             if k.kirim then
                                 k.benar = k.kirim
@@ -3359,6 +3415,10 @@ do
                 if not (S.AutoCorrupt or S.CorruptESP) then
                     if next(korTanda) then korBersih() end
                     if korPesan ~= "" then korPesan = "" end
+                    korPapan.konsol = "-"
+                    korPapan.warna = "-"
+                    korPapan.tekan = 0
+                    korPapan.total = 0
                     task.wait(0.6)
                     return
                 end
@@ -3463,6 +3523,7 @@ do
     end)
 
     DUNG.korPesan = function() return korPesan end
+    DUNG.korPapan = function() return korPapan end
 end
 
 -- ================= AUTO CORRUPT, JALUR PENUH =================
@@ -7170,6 +7231,32 @@ do
         local pesan = DUNG.korPesan and DUNG.korPesan() or ""
         lbl.Text = (pesan ~= "") and pesan or "menunggu peragaan"
         lbl.TextColor3 = T.acc
+    end
+end
+
+-- Papan urutan warna, permintaan 30 Desember 19:15. Tiga baris: konsol yang
+-- sedang dikerjakan, warna yang sudah terbaca, dan sudah berapa tombol
+-- ditekan dari urutan itu. Dengan ini salah baca kelihatan langsung di
+-- layar, tanpa harus merekam dump dulu.
+do
+    local f = kartu(pCorrupt, 74)
+    teks(f, "Urutan Warna", 12, T.dim, 14, 8, -20)
+    local lk = teks(f, "Konsol : -", 12, T.text, 14, 24, -20, true)
+    local lw = teks(f, "Warna : -", 12, T.acc, 14, 40, -20, true)
+    local lt = teks(f, "Tekan : 0 dari 0", 12, T.text, 14, 56, -20, true)
+    repaints[#repaints+1] = function()
+        local d = DUNG.korPapan and DUNG.korPapan() or nil
+        if not d or not (S.AutoCorrupt or S.CorruptESP) then
+            lk.Text = "Konsol : -"
+            lw.Text = "Warna : -"
+            lt.Text = "Tekan : 0 dari 0"
+            lw.TextColor3 = T.dim
+            return
+        end
+        lk.Text = "Konsol : " .. tostring(d.konsol)
+        lw.Text = "Warna : " .. tostring(d.warna)
+        lt.Text = string.format("Tekan : %d dari %d", d.tekan or 0, d.total or 0)
+        lw.TextColor3 = (d.warna ~= "-") and T.acc or T.dim
     end
 end
 
