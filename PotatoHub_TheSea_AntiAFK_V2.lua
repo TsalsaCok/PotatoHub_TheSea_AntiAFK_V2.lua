@@ -3603,12 +3603,28 @@ do
             pesan("sudah di dalam dungeon")
             return true
         end
+        -- Portalnya ditunggu, tidak langsung menyerah. Dilaporkan 30 Desember
+        -- 09:32: pengguna menyalakan jalur penuh di atas api unggun dan
+        -- saklarnya mati sendiri, karena portalnya memang belum ada saat itu
+        -- juga dan tahap ini langsung mengembalikan gagal.
         local portal
-        for _, d in ipairs(Workspace:GetDescendants()) do
-            if string.find(d.Name, "CorruptedPortal", 1, true) then portal = d break end
+        local function cari()
+            for _, d in ipairs(Workspace:GetDescendants()) do
+                local nm = string.lower(d.Name)
+                if string.find(nm, "corruptedportal", 1, true)
+                    or string.find(nm, "corruptportal", 1, true) then
+                    portal = d
+                    return true
+                end
+            end
+            return false
+        end
+        if not cari() then
+            pesan("portal corrupt belum ada, ditunggu sampai 60 detik")
+            tunggu(60, cari)
         end
         if not portal then
-            pesan("portal corrupt tidak ketemu, pasang dulu portalnya")
+            pesan("portal corrupt tidak ketemu, pasang dulu portalnya lalu nyalakan lagi")
             return false
         end
         local akt = portal:FindFirstChild("ACTIVATOR", true)
@@ -4173,7 +4189,14 @@ do
     }
 
     DUNG.jaKeadaan = function()
-        if not jaOn then return "mati" end
+        -- Alasan berhentinya tetap ditampilkan walau lariannya sudah mati,
+        -- supaya pengguna tahu kenapa saklarnya mati sendiri.
+        if not jaOn then
+            if jaPesan ~= "mati" and jaPesan ~= "" then
+                return "mati . " .. jaPesan
+            end
+            return "mati"
+        end
         local nm = URUT[jaTahap] and URUT[jaTahap][1] or "-"
         return string.format("%d/%d %s . %s", jaTahap, #URUT, nm, jaPesan)
     end
@@ -4190,6 +4213,19 @@ do
     -- dikerjakan pengguna sendiri, larian mengambil alih di peragaan satu.
     local SEMI_MULAI = 5
 
+    -- Penjaga saklar. Tiap tahap memeriksa jaOn, tapi saklarnya sendiri bisa
+    -- dimatikan di tengah tahap yang sedang menunggu lama, dan tanpa ini
+    -- larian baru berhenti di pergantian tahap berikutnya.
+    task.spawn(function()
+        while alive do
+            if jaOn and not (S.CorruptRun or S.AutoCorrupt) then
+                jaOn = false
+                pesan("dihentikan")
+            end
+            task.wait(0.3)
+        end
+    end)
+
     task.spawn(function()
         while alive do
             -- Semi hanya mulai kalau pemainnya memang sudah di dalam dungeon,
@@ -4204,12 +4240,16 @@ do
             -- semi baru bergerak kalau pintu ke peragaan satu sudah terbuka,
             -- atau pemainnya memang sudah berdiri di dekat konsol itu, atau
             -- tombol Lanjut Tahap ditekan.
-            if semi and jaTahap < SEMI_MULAI then
-                local hp = hrp()
-                local dekat = hp and (hp.Position - JA.kon1).Magnitude <= 130
+            if semi and jaTahap <= SEMI_MULAI then
+                -- Hanya pintu yang terbuka, atau tombol Lanjut Tahap. Syarat
+                -- jarak di versi 09:12 ternyata salah: konsol satu dekat
+                -- sekali dengan pintunya, jadi begitu pengguna mendekati
+                -- pintu dari sisi jelly, larian mengira sudah waktunya dan
+                -- menerobos masuk padahal jellynya belum habis. Dilaporkan
+                -- 30 Desember 09:21.
                 if jaLanjut then
                     jaLanjut = false
-                elseif not (pintuBuka("Console1Door") or dekat) then
+                elseif not pintuBuka("Console1Door") then
                     semi = false
                     if jaPesan ~= "semi menunggu pintu peragaan 1 terbuka" then
                         pesan("semi menunggu pintu peragaan 1 terbuka")
