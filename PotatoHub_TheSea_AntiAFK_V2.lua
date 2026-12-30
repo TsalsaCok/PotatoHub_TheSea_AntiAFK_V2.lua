@@ -3181,9 +3181,9 @@ do
     local function korDengar(p)
         local k = korKonsol[p]
         if not k then
-            k = { on = {}, buang = {}, umpan = { 0, 0, 0, 0 }, urut = {},
-                  benar = {}, akhir = 0, sibuk = false, dengar = false,
-                  kirim = nil }
+            k = { umpan = { 0, 0, 0, 0 }, urut = {}, benar = {}, akhir = 0,
+                  sibuk = false, dengar = false, kirim = nil,
+                  umum = false, umumAt = 0 }
             korKonsol[p] = k
         end
         if k.dengar then return k end
@@ -3194,63 +3194,61 @@ do
             local sel = menu:FindFirstChild(tostring(n))
             if sel and sel:IsA("GuiObject") then
                 bind(sel:GetPropertyChangedSignal("BackgroundTransparency"), function()
+                    -- Hanya tepi naiknya yang dipakai, dan tanpa mengukur
+                    -- lama nyala sama sekali. Permintaan 30 Desember 20:10:
+                    -- warna kadang terlewat atau tidak terbaca. Sebabnya
+                    -- cap waktu di sini diambil saat penangan sinyal kita
+                    -- jalan, bukan saat perubahannya terjadi di game. Waktu
+                    -- klien tersendat, sinyal yang mengantre dijalankan
+                    -- beruntun dalam satu frame, jadi nyala dan padam yang
+                    -- aslinya berjarak 0,6 detik terbaca cuma beberapa
+                    -- milidetik, lalu langkahnya dibuang sebagai kedipan
+                    -- tekanan. Sekarang penggolongannya tidak memakai waktu.
+                    if sel.BackgroundTransparency > 0.2 then return end
                     local kini = os.clock()
-                    if sel.BackgroundTransparency <= 0.2 then
-                        k.on[n] = kini
-                        k.buang[n] = false
 
-                        -- Serempak dengan kotak lain berarti pengumuman.
-                        local bareng = 0
-                        for i = 1, 4 do
-                            if k.on[i] and math.abs(k.on[i] - kini) < 0.05 then
-                                bareng = bareng + 1
-                            end
-                        end
-                        if bareng > 1 then
-                            for i = 1, 4 do
-                                if k.on[i] then k.buang[i] = true end
-                            end
-                        end
+                    -- Pengumuman hasil babak. Awal dan akhirnya punya sinyal
+                    -- sendiri, yaitu warna kotak nomor 2, jadi selama
+                    -- pengumuman berlangsung semua nyala diabaikan. Empat
+                    -- detik dipasang sebagai jaring pengaman, kalau-kalau
+                    -- sinyal penutupnya hilang.
+                    if k.umum then
+                        if (kini - (k.umumAt or 0)) <= 4 then return end
+                        k.umum = false
+                    end
 
-                        -- Warnanya harus masih warna asli kotak itu.
-                        local og = sel:GetAttribute("OGColor")
-                        if typeof(og) == "Color3" then
-                            local c = sel.BackgroundColor3
-                            local beda = math.abs(c.R - og.R) + math.abs(c.G - og.G)
-                                + math.abs(c.B - og.B)
-                            if beda > 0.12 then k.buang[n] = true end
-                        end
+                    -- Kita sendiri yang sedang menekan, jadi ini kedipan
+                    -- umpan balik tekanan, bukan peragaan.
+                    if k.sibuk then
+                        k.umpan[n] = kini
                         return
                     end
-                    local mulai = k.on[n]
-                    local tolak = k.buang[n]
-                    k.on[n] = nil
-                    k.buang[n] = false
-                    if not mulai then return end
-                    if tolak then return end
-                    -- Ambangnya 0,32 detik. Rekaman kedua, 30 Desember
-                    -- 19:00, memperlebar kedua ujungnya sedikit: nyala
-                    -- peragaan terpendek 0,44 detik dan nyala tekanan
-                    -- terpanjang 0,19 detik, jadi batasnya ditaruh di
-                    -- tengah-tengah keduanya.
-                    local lama = kini - mulai
-                    if lama >= 0.32 then
-                        if not k.sibuk then
-                            k.urut[#k.urut+1] = n
-                            k.akhir = kini
-                            korPesan = string.format("membaca urutan, %d warna", #k.urut)
-                            local nama = {}
-                            for _, j in ipairs(k.urut) do
-                                nama[#nama+1] = KOR_NAMA[j] or j
-                            end
-                            korPapan.konsol = tostring(p.Name)
-                            korPapan.warna = table.concat(nama, " ")
-                            korPapan.total = #k.urut
-                            korPapan.tekan = 0
-                        end
-                    else
-                        k.umpan[n] = kini
+
+                    -- Jaring pengaman kedua, kalau sinyal warna kotak nomor
+                    -- 2 tidak sempat datang: peragaan selalu memakai warna
+                    -- asli kotaknya, pengumuman mewarnai semuanya merah atau
+                    -- hijau. Ambangnya longgar supaya nyala yang sah tidak
+                    -- ikut terbuang.
+                    local og = sel:GetAttribute("OGColor")
+                    if typeof(og) == "Color3" then
+                        local c = sel.BackgroundColor3
+                        local beda = math.abs(c.R - og.R) + math.abs(c.G - og.G)
+                            + math.abs(c.B - og.B)
+                        if beda > 0.25 then return end
                     end
+
+                    -- Sisanya pasti langkah peragaan, berapa pun lamanya.
+                    k.urut[#k.urut+1] = n
+                    k.akhir = kini
+                    korPesan = string.format("membaca urutan, %d warna", #k.urut)
+                    local nama = {}
+                    for _, j in ipairs(k.urut) do
+                        nama[#nama+1] = KOR_NAMA[j] or j
+                    end
+                    korPapan.konsol = tostring(p.Name)
+                    korPapan.warna = table.concat(nama, " ")
+                    korPapan.total = #k.urut
+                    korPapan.tekan = 0
                 end)
 
                 if n == 2 then
@@ -3258,12 +3256,18 @@ do
                         local c = sel.BackgroundColor3
                         local hijau = (c.G > 0.7 and c.R < 0.3)
                         local merah = (c.R > 0.7 and c.G < 0.3)
-                        if not (hijau or merah) then return end
-                        -- Babak baru dimulai sesudah pengumuman, jadi bacaan
-                        -- apa pun yang tersisa dibuang.
+                        if not (hijau or merah) then
+                            -- Warna aslinya kembali, berarti pengumuman
+                            -- sudah lewat dan babak baru siap dibaca.
+                            k.umum = false
+                            return
+                        end
+                        -- Pengumuman dimulai. Selama ini berlangsung semua
+                        -- nyala diabaikan, dan bacaan yang tersisa dibuang.
+                        k.umum = true
+                        k.umumAt = os.clock()
                         k.urut = {}
                         k.akhir = 0
-                        for i = 1, 4 do k.on[i] = nil; k.buang[i] = false end
                         korPapan.warna = "-"
                         korPapan.total = 0
                         korPapan.tekan = 0
@@ -3293,24 +3297,43 @@ do
         local k = korDengar(p)
         if k.sibuk or #k.urut == 0 then return end
 
-        -- Peragaan dianggap selesai kalau 1,2 detik tidak ada nyala baru.
-        -- Jarak antar nyala yang terekam 0,9 sampai 1,0 detik dari mulai ke
-        -- mulai, jadi angka ini longgar tanpa ikut menunggu babak berikutnya.
-        if (os.clock() - k.akhir) <= 1.2 then return end
+        -- Tiap babak mengulang urutan yang sudah terbukti benar lalu menambah
+        -- satu warna. Terbaca jelas di dump_console: 2, lalu 2-4, lalu
+        -- 2-4-4, lalu 2-4-4-2. Jadi panjang peragaan babak ini sudah
+        -- diketahui sebelum dibaca, dan panjang itulah penentu kapan menekan,
+        -- bukan lamanya sunyi.
+        local harus = #k.benar + 1
+        local diam = os.clock() - k.akhir
+
+        if #k.urut >= harus then
+            -- Jumlahnya sudah lengkap. Cukup menunggu 0,6 detik sunyi untuk
+            -- memastikan peragaannya memang habis.
+            if diam <= 0.6 then return end
+        else
+            -- Belum lengkap. Dulu bacaan dibuang setelah 1,2 detik sunyi,
+            -- padahal jarak antar nyala sendiri 0,95 detik, jadi satu
+            -- sendatan saja sudah memotong peragaan di tengah. Sekarang
+            -- ditunggu 3 detik.
+            if diam <= 3 then return end
+            korPesan = string.format("bacaan cuma %d dari %d warna, menunggu peragaan ulang",
+                #k.urut, harus)
+            k.urut = {}
+            k.akhir = 0
+            korPapan.warna = "-"
+            korPapan.total = 0
+            return
+        end
 
         local urut = k.urut
         k.urut = {}
 
-        -- Tiap babak mengulang urutan yang sudah terbukti benar lalu menambah
-        -- satu warna. Terbaca jelas di dump_console: 2, lalu 2-4, lalu
-        -- 2-4-4, lalu 2-4-4-2. Jadi bacaan yang lebih pendek dari yang
-        -- seharusnya berarti ada yang terlewat, dan lebih baik tidak menekan
-        -- apa pun daripada menekan urutan cacat. Teka-tekinya akan mengulang
-        -- peragaan, paling lama satu babak terbuang.
-        local harus = #k.benar + 1
-        if #urut < harus then
-            korPesan = string.format("bacaan cuma %d dari %d warna, menunggu peragaan ulang",
+        -- Kelebihan warna berarti ada yang ikut terbaca dari luar peragaan.
+        if #urut > harus then
+            korPesan = string.format("bacaan %d warna, seharusnya %d, menunggu peragaan ulang",
                 #urut, harus)
+            k.akhir = 0
+            korPapan.warna = "-"
+            korPapan.total = 0
             return
         end
 
@@ -3333,8 +3356,8 @@ do
                 k.kirim = urut
                 korPesan = "urutan dikirim, menunggu pengumuman"
             end
-            -- Kedipan umpan balik tekanan sendiri sudah tersaring oleh lama
-            -- nyalanya, jadi tidak ada lagi pembekuan bacaan di sini.
+            -- Kedipan umpan balik tekanan sendiri sudah tersaring oleh
+            -- bendera sibuk, jadi tidak ada lagi pembekuan bacaan di sini.
             k.urut = {}
             k.akhir = 0
             k.sibuk = false
@@ -4697,6 +4720,17 @@ do
     DUNG.jaLanjut = function() jaLanjut = true end
     DUNG.jaUlang = function() jaTahap = 0 end
     DUNG.jaTahapKe = function(n) jaTahap = n end
+
+    -- Pintu berhenti. Dipanggil dari unload, karena penjaga saklar di bawah
+    -- berjalan di while alive dan ikut mati begitu alive padam, jadi ia tidak
+    -- sempat mematikan jaOn sendiri. Dilaporkan 30 Desember 20:16: sesudah
+    -- unload, putaran tahap pintu batu masih jalan di latar, memegang tas
+    -- berulang-ulang dan mengirim paket StoreItem ke server.
+    DUNG.jaStop = function()
+        jaOn = false
+        jaJalan = false
+        jaMatiSejak = nil
+    end
     DUNG.jaDaftar = function()
         local out = {}
         for i, t in ipairs(URUT) do out[i] = t[1] end
@@ -4711,7 +4745,15 @@ do
     -- dimatikan di tengah tahap yang sedang menunggu lama, dan tanpa ini
     -- larian baru berhenti di pergantian tahap berikutnya.
     task.spawn(function()
-        while alive do
+        while true do
+            -- Script dibuang. Larian dimatikan lebih dulu, baru penjaganya
+            -- berhenti, jadi putaran tahap tidak pernah tertinggal menyala.
+            if not alive then
+                jaOn = false
+                jaJalan = false
+                jaMatiSejak = nil
+                return
+            end
             if jaOn and not (S.CorruptRun or S.AutoCorrupt) then
                 jaOn = false
                 jaMatiSejak = os.clock()
@@ -4773,7 +4815,7 @@ do
                 pasangSinyal()
                 jaTahap = math.max(jaTahap, penuh and 1 or SEMI_MULAI)
                 pesan("mulai dari tahap " .. jaTahap)
-                while jaOn and jaTahap <= #URUT do
+                while jaOn and alive and jaTahap <= #URUT do
                     if penuh and not S.CorruptRun then break end
                     if (not penuh) and not S.AutoCorrupt then break end
                     local t = URUT[jaTahap]
@@ -8166,6 +8208,10 @@ end)
 
 -- ---------- unload ----------
 local function u()
+    -- Larian Corrupt dihentikan lebih dulu. Kalau alive dipadamkan duluan,
+    -- penjaga saklarnya ikut mati sebelum sempat mematikan larian, dan
+    -- putaran tahap yang sedang jalan tidak pernah tahu script sudah dibuang.
+    pcall(function() if DUNG.jaStop then DUNG.jaStop() end end)
     alive = false
     for k in pairs(S) do S[k] = false end
     pcall(stopFly)
