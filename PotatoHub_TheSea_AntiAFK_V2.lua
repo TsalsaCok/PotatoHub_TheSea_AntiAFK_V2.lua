@@ -2083,7 +2083,7 @@ local HID = {
     -- belum pernah diuji, true kalau server menerima StoreItem dari jauh, dan
     -- false kalau ditolak. Sekali false, larian langsung memakai cara lama
     -- tanpa membuang waktu mencoba lagi.
-    tasRange = 150,
+    tasRange = 2000,
     tasJauhOk = nil,
     -- Golongan bahan yang disapu Auto Sack. Centang ganda, permintaan
     -- 31 Desember 04:08: pengguna ingin memilih kayu dan logam sekaligus.
@@ -5921,63 +5921,90 @@ end)
 -- Keduanya memakai jalan yang sama: berdiri di mesinnya, lalu DropItem
 -- berulang kali. DropItem tidak punya argumen, jadi urutan barang yang
 -- keluar ditentukan server, bukan kita. Yang bisa kita atur cuma iramanya.
-function MAT.kosongkanKe(nama, jeda, label, mode, hidup)
+-- Pengosongan tanpa jeda. Permintaan 31 Desember 04:26: tiap barang yang
+-- masuk tas langsung dikeluarkan lagi, terus-menerus sampai saklarnya
+-- dimatikan. Jadi tidak ada lagi irama yang mengikuti kecepatan mesin.
+--
+-- Grinder cuma melahap satu barang tiap 3 detik, jadi barang yang keluar
+-- lebih cepat daripada itu akan menumpuk di lantai sekitarnya. Itu tidak
+-- hilang: tumpukannya tetap ditarik masuk satu per satu, cuma antreannya
+-- yang memanjang. Bonfire jauh lebih cepat, 0,28 detik, jadi di sana
+-- tumpukannya hampir tidak terasa.
+function MAT.pegangTas()
+    local c = char()
+    for _, t in ipairs(c and c:GetChildren() or {}) do
+        if t:IsA("Tool") and string.find(string.lower(t.Name), "sack", 1, true) then
+            return true
+        end
+    end
+    local bp = LP:FindFirstChildOfClass("Backpack")
+    for _, t in ipairs(bp and bp:GetChildren() or {}) do
+        if t:IsA("Tool") and string.find(string.lower(t.Name), "sack", 1, true) then
+            pcall(function() t.Parent = c end)
+            return true
+        end
+    end
+    return false
+end
+
+function MAT.jalanTerus(nama, label, mode, hidup)
     local b, titik = MAT.mesin(nama)
     if not titik then
         MAT.kata(nama .. " tidak ketemu di pulau")
-        return false
+        task.wait(3)
+        return 0
     end
     if DUNG.keTitik then DUNG.keTitik(titik, 3) end
     task.wait(0.8)
-
-    -- Tas harus di tangan, sama seperti di larian Corrupt.
-    local c = char()
-    local ada = false
-    for _, t in ipairs(c and c:GetChildren() or {}) do
-        if t:IsA("Tool") and string.find(string.lower(t.Name), "sack", 1, true) then
-            ada = true
-        end
-    end
-    if not ada then
-        local bp = LP:FindFirstChildOfClass("Backpack")
-        for _, t in ipairs(bp and bp:GetChildren() or {}) do
-            if t:IsA("Tool") and string.find(string.lower(t.Name), "sack", 1, true) then
-                pcall(function() t.Parent = c end)
-                ada = true
-                break
-            end
-        end
-    end
-    if not ada then
+    if not MAT.pegangTas() then
         MAT.kata("tas tidak ada di tangan maupun di ransel")
-        return false
+        task.wait(3)
+        return 0
     end
 
     local n = 0
-    local kosong = 0
-    for i = 1, 60 do
-        if not (alive and hidup()) then break end
-        -- Tas diisi ulang tiap lima jatuhan, dan di awal, supaya ia tidak
-        -- pernah benar-benar kosong selama masih ada bahan di sekitar.
-        if i == 1 or (i % 5) == 1 then
-            MAT.sapu(mode, hidup)
-        end
-        local sebelum = LP:GetAttribute("GroundItems")
-        fire("DropItem")
-        task.wait(jeda)
-        local sesudah = LP:GetAttribute("GroundItems")
-        -- Kalau jumlah barang di tanah tidak berubah dua kali berturut-turut,
-        -- tasnya sudah kosong dan tidak ada bahan lagi yang bisa disapu.
-        if type(sebelum) == "number" and type(sesudah) == "number"
-            and sesudah == sebelum then
-            kosong = kosong + 1
-            if kosong >= 2 then break end
+    local hampa = 0
+    while alive and hidup() do
+        -- Sapu dulu, lalu keluarkan sebanyak yang masuk, tanpa jeda.
+        local masuk = MAT.sapu(mode, hidup)
+        if masuk == 0 then
+            hampa = hampa + 1
         else
-            kosong = 0
+            hampa = 0
+        end
+
+        local keluar = math.max(masuk, 1) + 4
+        for _ = 1, keluar do
+            if not (alive and hidup()) then break end
+            fire("DropItem")
             n = n + 1
+            task.wait()
+        end
+        -- Putarannya cepat, jadi pesannya cuma ditaruh di panel. say()
+        -- dipanggil paling sering tiap dua detik, supaya log tidak banjir.
+        MAT.pesan = string.format("%s, %d masuk tas, %d dikeluarkan", label,
+            masuk, n)
+        if (os.clock() - (MAT.lapor or 0)) > 2 then
+            MAT.lapor = os.clock()
+            say("bahan: %s", MAT.pesan)
+        end
+
+        -- Kalau sepuluh putaran berturut-turut tidak ada bahan sama sekali,
+        -- peta memang sedang kosong. Iramanya dikendurkan supaya tidak
+        -- membanjiri server dengan paket sia-sia, tapi fiturnya tidak mati.
+        if hampa >= 10 then
+            task.wait(3)
+        else
+            task.wait(0.15)
+        end
+
+        -- Posisi dijaga, kalau-kalau pemain terdorong menjauh dari mesinnya.
+        local hp = hrp()
+        if hp and (hp.Position - titik).Magnitude > 25 then
+            if DUNG.keTitik then DUNG.keTitik(titik, 3) end
+            task.wait(0.4)
         end
     end
-    MAT.kata(string.format("%d barang masuk %s", n, label))
     return n
 end
 
@@ -5986,9 +6013,9 @@ task.spawn(function()
         if S.AutoScrap then
             -- Grinder makan tepat 3,0 detik per barang di rekaman, jadi
             -- jedanya 3,2 supaya tidak menumpuk di lantai.
-            MAT.olah = MAT.olah + (MAT.kosongkanKe("Grinder", 3.2, "grinder",
+            MAT.olah = MAT.olah + (MAT.jalanTerus("Grinder", "grinder",
                 "olah", function() return S.AutoScrap end) or 0)
-            task.wait(2)
+            task.wait(0.5)
         else
             task.wait(0.5)
         end
@@ -6000,9 +6027,9 @@ task.spawn(function()
         if S.AutoBakar then
             -- Bonfire melahap dalam 0,28 detik, jadi iramanya bisa jauh
             -- lebih rapat daripada grinder.
-            MAT.bakar = MAT.bakar + (MAT.kosongkanKe("Bonfire", 0.6, "campfire",
+            MAT.bakar = MAT.bakar + (MAT.jalanTerus("Bonfire", "campfire",
                 "bakar", function() return S.AutoBakar end) or 0)
-            task.wait(2)
+            task.wait(0.5)
         else
             task.wait(0.5)
         end
@@ -8789,8 +8816,8 @@ end
 -- jangkauan tas, yang dipakai bersama oleh larian Corrupt.
 judul(pMaterial, "Tas")
 geser(pMaterial, "Jangkauan Tas",
-    "radius sapuan barang ke tas tanpa mendekat; kalau server menolaknya sekali, larian otomatis kembali mendatangi satu per satu",
-    10, 400, 10,
+    "pengaman saja, bukan batas kerja. Bawaannya 2000 stud, cukup untuk seluruh peta, jadi bahan diambil dari mana saja tanpa mendekat. Turunkan kalau mau membatasi",
+    50, 5000, 50,
     function() return HID.tasRange or 150 end,
     function(v) HID.tasRange = v; HID.tasJauhOk = nil end,
     "%d stud")
@@ -8805,9 +8832,9 @@ dropdown(pMaterial, "Golongan Bahan",
     function(k) return HID[k] == true end,
     function(k, v) HID[k] = v end, true)
 saklar(pMaterial, "AutoScrap", "Auto Scrap",
-    "berdiri di grinder, sapu bahan ber-Resource ke tas, lalu keluarkan satu tiap 3,2 detik sesuai kecepatan grindernya. Tas diisi ulang sendiri selama masih ada bahan")
+    "berdiri di grinder, sapu bahan ber-Resource dari seluruh peta, lalu keluarkan tanpa jeda, terus-menerus sampai dimatikan. Grinder melahap satu tiap 3 detik, jadi sisanya menumpuk di lantai dan ditarik masuk belakangan")
 saklar(pMaterial, "AutoBakar", "Auto Bakar",
-    "berdiri di campfire, sapu bahan ber-BonfireFuel ke tas, lalu keluarkan tiap 0,6 detik. Logam tidak punya BonfireFuel, jadi tidak ikut tersapu")
+    "sama, tapi di campfire dan hanya barang ber-BonfireFuel. Campfire melahap tiap 0,28 detik, jadi hampir tidak ada tumpukan. Logam tidak punya BonfireFuel, jadi tidak ikut tersapu")
 
 do
     local f = kartu(pMaterial, 62)
