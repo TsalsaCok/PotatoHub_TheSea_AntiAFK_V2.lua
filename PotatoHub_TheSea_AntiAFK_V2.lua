@@ -1657,6 +1657,9 @@ end
 -- moncong: kalau tool punya Muzzle di dalam Handle, pakai itu, karena dari
 -- situlah efek tembakan keluar
 local function muzzlePos(tool)
+    -- tool bisa nil kalau isi tangan berganti di tengah jalan, misalnya saat
+    -- tahap drum menukar tas dan senjata. Dilaporkan 30 Desember 09:54.
+    if not tool then return nil, nil end
     local h = tool:FindFirstChild("Handle"); if not h then return nil, nil end
     local m = h:FindFirstChild("Muzzle")
     if m then
@@ -1830,6 +1833,7 @@ local function shootMany(tool, targets)
 end
 
 local function shootAt(tool, target)
+    if not (tool and target) then return false, nil end
     local ok, res = shootMany(tool, { target })
     return ok, res
 end
