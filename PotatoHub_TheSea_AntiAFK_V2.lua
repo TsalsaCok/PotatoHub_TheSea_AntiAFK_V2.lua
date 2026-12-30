@@ -5929,16 +5929,38 @@ end
 -- Dipakai bertiga: Auto Sack menyapu sesuai centang, Auto Scrap menyapu yang
 -- ber-Resource, Auto Bakar menyapu yang ber-BonfireFuel. Jadi tas terisi
 -- terus sambil dikosongkan, bukan sekali isi lalu habis.
-function MAT.sapu(mode, hidup)
+-- Daya tampung tas, dibaca dari atribut Max milik toolnya sendiri. Di
+-- rekaman 31 Desember 03:54, "Old Sack" ber-Max 5. Itulah sebab alur lama
+-- terasa menyimpan lama lalu menjatuhkan sedikit: sapuan mengirim ratusan
+-- StoreItem, tapi server cuma menerima lima, sisanya ditolak diam-diam.
+function MAT.muat()
+    local c = char()
+    local bp = LP:FindFirstChildOfClass("Backpack")
+    for _, w in ipairs({ c, bp }) do
+        for _, t in ipairs(w and w:GetChildren() or {}) do
+            if t:IsA("Tool") and string.find(string.lower(t.Name), "sack", 1, true) then
+                local m = t:GetAttribute("Max")
+                if type(m) == "number" and m > 0 then return math.floor(m) end
+            end
+        end
+    end
+    return 5
+end
+
+-- Menyapu paling banyak sebanyak daya tampung tas, bukan semua yang
+-- kelihatan. Dengan begitu tiap putaran singkat, dan isi tas langsung
+-- dikeluarkan lagi sebelum sapuan berikutnya.
+function MAT.sapu(mode, hidup, batas)
     local jauh = HID.tasRange or 150
     local d = MAT.daftar(mode, jauh)
     local n = 0
     for _, a in ipairs(d) do
         if not (alive and hidup()) then break end
+        if batas and n >= batas then break end
         if a.m.Parent then
             fire("StoreItem", a.m)
             n = n + 1
-            task.wait(0.12)
+            task.wait(0.06)
         end
     end
     MAT.masuk = MAT.masuk + n
@@ -5949,7 +5971,8 @@ end
 task.spawn(function()
     while alive do
         if S.AutoSack then
-            local n = MAT.sapu("pilih", function() return S.AutoSack end)
+            local n = MAT.sapu("pilih", function() return S.AutoSack end,
+                MAT.muat())
             if n == 0 then
                 MAT.kata("tidak ada bahan dalam jangkauan")
                 task.wait(3)
@@ -6011,20 +6034,25 @@ function MAT.jalanTerus(nama, label, mode, hidup)
     local n = 0
     local hampa = 0
     while alive and hidup() do
-        -- Sapu dulu, lalu keluarkan sebanyak yang masuk, tanpa jeda.
-        local masuk = MAT.sapu(mode, hidup)
+        -- Satu muatan tas, langsung dikeluarkan lagi. Tas cuma muat beberapa
+        -- barang, jadi menyapu lebih dari itu percuma: paketnya ditolak
+        -- server dan putarannya jadi panjang tanpa hasil.
+        local muat = MAT.muat()
+        local masuk = MAT.sapu(mode, hidup, muat)
         if masuk == 0 then
             hampa = hampa + 1
         else
             hampa = 0
         end
 
-        local keluar = math.max(masuk, 1) + 4
-        for _ = 1, keluar do
+        -- DropItem punya langkah tersendiri di server. Di rekaman, jatuhan
+        -- beruntun berjarak sekitar 0,25 detik, jadi itu yang dipakai.
+        -- Satu lebih banyak daripada yang masuk, untuk menguras sisa.
+        for _ = 1, masuk + 1 do
             if not (alive and hidup()) then break end
             fire("DropItem")
             n = n + 1
-            task.wait()
+            task.wait(0.25)
         end
         -- Peti yang baru jatuh dibuka di tempat, supaya isinya ikut tersapu
         -- di putaran berikutnya. Hanya untuk grinder, karena campfire tidak
@@ -6035,8 +6063,8 @@ function MAT.jalanTerus(nama, label, mode, hidup)
 
         -- Putarannya cepat, jadi pesannya cuma ditaruh di panel. say()
         -- dipanggil paling sering tiap dua detik, supaya log tidak banjir.
-        MAT.pesan = string.format("%s, %d masuk tas, %d dikeluarkan", label,
-            masuk, n)
+        MAT.pesan = string.format("%s, muat %d, %d masuk, %d keluar", label,
+            muat, masuk, n)
         if (os.clock() - (MAT.lapor or 0)) > 2 then
             MAT.lapor = os.clock()
             say("bahan: %s", MAT.pesan)
@@ -6048,7 +6076,7 @@ function MAT.jalanTerus(nama, label, mode, hidup)
         if hampa >= 10 then
             task.wait(3)
         else
-            task.wait(0.15)
+            task.wait(0.05)
         end
 
         -- Posisi dijaga, kalau-kalau pemain terdorong menjauh dari mesinnya.
