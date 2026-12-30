@@ -5322,7 +5322,7 @@ ver.Parent = bar
 
 -- Satu tabel untuk keadaan tampilan, supaya tidak menambah banyak local.
 local UIX = { kecil = false, penuh = m.Size, tembus = 0.25, kaca = {},
-              seksi = {}, denyut = {} }
+              seksi = {}, denyut = {}, grup = {} }
 
 -- Hanya satu daftar pilihan yang boleh mengambang pada satu waktu.
 UIX.tutupDd = function()
@@ -5972,9 +5972,42 @@ local function nextOrd() ord = ord + 1; return ord end
 
 -- Kepala seksi. Sekarang bisa diklik untuk melipat isinya, jadi halaman yang
 -- panjang seperti Survival bisa diringkas sampai tersisa bagian yang dipakai.
+-- Tiap kelompok fitur adalah satu kartu dengan badan sendiri, bukan judul lepas
+-- dengan kartu-kartu berserakan di bawahnya. Permintaan 30 Desember 16:39:
+-- waktu kelompoknya terlipat, yang tersisa dulu cuma tulisan mengambang di atas
+-- game. Sekarang yang tersisa kartu tipis berisi nama kelompoknya.
 local function judul(page, txt)
+    local grup = Instance.new("Frame")
+    grup.Name = "Grup"
+    grup.Size = UDim2.new(1, 0, 0, 0)
+    grup.AutomaticSize = Enum.AutomaticSize.Y
+    grup.BackgroundColor3 = T.side
+    grup.BackgroundTransparency = math.min(0.4, UIX.tembus or 0.25)
+    grup.BorderSizePixel = 0
+    grup.LayoutOrder = nextOrd()
+    grup.Parent = page
+    grup:SetAttribute("Grup", true)
+    Instance.new("UICorner", grup).CornerRadius = UDim.new(0, 14)
+    do
+        local gst = Instance.new("UIStroke", grup)
+        gst.Color = T.line
+        gst.Thickness = 1
+        gst.Transparency = 0.4
+    end
+    do
+        local gl = Instance.new("UIListLayout", grup)
+        gl.Padding = UDim.new(0, 6)
+        gl.SortOrder = Enum.SortOrder.LayoutOrder
+        local gp = Instance.new("UIPadding", grup)
+        gp.PaddingTop = UDim.new(0, 8)
+        gp.PaddingBottom = UDim.new(0, 8)
+        gp.PaddingLeft = UDim.new(0, 8)
+        gp.PaddingRight = UDim.new(0, 8)
+    end
+
     local l = Instance.new("TextButton")
-    l.Size = UDim2.new(1, 0, 0, 24)
+    l.Name = "Hdr"
+    l.Size = UDim2.new(1, 0, 0, 26)
     l.BackgroundTransparency = 1
     l.AutoButtonColor = false
     l.Font = Enum.Font.GothamBold
@@ -5982,10 +6015,29 @@ local function judul(page, txt)
     l.TextColor3 = T.acc
     l.TextXAlignment = Enum.TextXAlignment.Left
     l.Text = txt:upper()
-    l.LayoutOrder = nextOrd()
-    l.Parent = page
+    l.LayoutOrder = 0
+    l.Parent = grup
     l:SetAttribute("Hdr", true)
     l:SetAttribute("Tutup", false)
+
+    -- Isi kelompok duduk di dalam kartunya. Tiap saklar, slider, dan dropdown
+    -- yang dibuat sesudah judul ini masuk ke sini, tanpa satu pun baris
+    -- pemanggilan di bawah perlu diubah.
+    local isi = Instance.new("Frame")
+    isi.Name = "Isi"
+    isi.Size = UDim2.new(1, 0, 0, 0)
+    isi.AutomaticSize = Enum.AutomaticSize.Y
+    isi.BackgroundTransparency = 1
+    isi.LayoutOrder = 1
+    isi.Parent = grup
+    do
+        local il = Instance.new("UIListLayout", isi)
+        il.Padding = UDim.new(0, 8)
+        il.SortOrder = Enum.SortOrder.LayoutOrder
+    end
+    UIX.grup[page] = isi
+    -- Ikut slider transparansi panel, sama seperti kartu biasa.
+    UIX.kaca[#UIX.kaca+1] = grup
 
     -- Hitungan fitur aktif di dalam seksi, supaya melipat tidak berarti
     -- kehilangan informasi.
@@ -6005,7 +6057,7 @@ local function judul(page, txt)
     -- supaya terlihat bahwa seksi ini bisa diklik. Permintaan 30 Desember
     -- 12:02: fiturnya dikelompokkan dalam dropdown.
     local tanda = Instance.new("TextLabel")
-    tanda.Size = UDim2.fromOffset(18, 18)
+    tanda.Size = UDim2.fromOffset(20, 20)
     tanda.AnchorPoint = Vector2.new(0, 0.5)
     tanda.Position = UDim2.new(0, 2, 0.5, 0)
     tanda.BackgroundColor3 = T.card2
@@ -6030,13 +6082,14 @@ local function judul(page, txt)
     end)
 
     l:SetAttribute("Kunci", "")
-    local ent = { hdr = l, lbl = hitung, kunci = {} }
+    local ent = { hdr = l, lbl = hitung, grup = grup, isi = isi, page = page, kunci = {} }
     UIX.seksi[#UIX.seksi+1] = ent
 
     -- Dipakai juga oleh pelipatan awal di bawah, supaya tandanya ikut berubah.
     ent.lipat = function(tutup)
         l:SetAttribute("Tutup", tutup)
         tanda.Text = tutup and "+" or "-"
+        isi.Visible = not tutup
     end
 
     l.MouseButton1Click:Connect(function()
@@ -6058,7 +6111,10 @@ local function kartu(page, tinggi)
     f.BackgroundTransparency = UIX.tembus or 0.25
     f.BorderSizePixel = 0
     f.LayoutOrder = nextOrd()
-    f.Parent = page
+    -- Masuk ke wadah kelompok yang sedang aktif untuk halaman ini. Kalau
+    -- halamannya belum punya kelompok, kartunya berdiri langsung di halaman
+    -- seperti dulu.
+    f.Parent = UIX.grup[page] or page
     Instance.new("UICorner", f).CornerRadius = UDim.new(0, 12)
     local st = Instance.new("UIStroke", f)
     st.Color = T.line
@@ -6599,11 +6655,22 @@ repaints[#repaints+1] = function() UIX.hitungSeksi() end
 -- tiap tab terbuka sebagai daftar kelompok, bukan daftar panjang. Dijalankan
 -- sesudah auto load, supaya yang dinilai keadaan sesudah preset dipasang.
 UIX.lipatAwal = function()
+    -- Kelompok pertama tiap halaman dibiarkan terbuka, apa pun keadaannya,
+    -- supaya tab yang baru dibuka tidak terbaca kosong. Permintaan
+    -- 30 Desember 16:38.
+    local sudah = {}
     for _, sk in ipairs(UIX.seksi) do
-        -- Seksi yang isinya hanya tombol atau slider, tanpa saklar sama
-        -- sekali, dibiarkan terbuka. Menutupnya cuma menyembunyikan tombol
-        -- tanpa memberi tahu apa pun.
-        if sk.lipat and #(sk.kunci or {}) > 0 then
+        local pertama = false
+        if sk.page and not sudah[sk.page] then
+            sudah[sk.page] = true
+            pertama = true
+        end
+        if sk.lipat and pertama then
+            sk.lipat(false)
+        -- Kelompok yang isinya hanya tombol atau slider, tanpa saklar sama
+        -- sekali, juga dibiarkan terbuka, karena menutupnya cuma menyembunyikan
+        -- tombol tanpa memberi tahu apa pun.
+        elseif sk.lipat and #(sk.kunci or {}) > 0 then
             local ada = false
             for _, k in ipairs(sk.kunci or {}) do
                 if type(k) == "function" then
@@ -6619,37 +6686,54 @@ UIX.lipatAwal = function()
     if UIX.terapkan then UIX.terapkan() end
 end
 
+-- Sejak kelompok jadi kartu, penyaring pencarian menyisir isi tiap kelompok,
+-- bukan isi halaman. Kelompok yang tidak punya satu pun kartu cocok ikut
+-- disembunyikan seluruhnya, jadi hasil pencarian tetap rapat.
 UIX.terapkan = function()
     local kata = string.lower(UIX.cari and UIX.cari.Text or "")
-    for id, page in pairs(pages) do
-        local anak = page:GetChildren()
-        table.sort(anak, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
-        local hdr, ada, jml = nil, false, 0
-        for _, c in ipairs(anak) do
-            if c:IsA("UIListLayout") or c:IsA("UIPadding") then
-                -- lewati, bukan isi halaman
-            elseif c:GetAttribute("Hdr") then
-                if hdr then hdr.Visible = ada end
-                hdr, ada = c, false
-            else
-                local ok = true
-                if kata ~= "" then
-                    ok = false
-                    for _, d in ipairs(c:GetDescendants()) do
-                        if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
-                            if string.find(string.lower(d.Text), kata, 1, true) then ok = true break end
-                        end
-                    end
-                end
-                if ok then
-                    ada = true
-                    jml = jml + 1
-                end
-                local lipat = (kata == "") and hdr and hdr:GetAttribute("Tutup")
-                c.Visible = ok and not lipat
+    local function cocok(c)
+        if kata == "" then return true end
+        for _, d in ipairs(c:GetDescendants()) do
+            if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
+                if string.find(string.lower(d.Text), kata, 1, true) then return true end
             end
         end
-        if hdr then hdr.Visible = ada end
+        return false
+    end
+    for id, page in pairs(pages) do
+        local jml = 0
+        for _, g in ipairs(page:GetChildren()) do
+            if g:IsA("UIListLayout") or g:IsA("UIPadding") then
+                -- lewati, bukan isi halaman
+            elseif g:GetAttribute("Grup") then
+                local hdr = g:FindFirstChild("Hdr")
+                local isi = g:FindFirstChild("Isi")
+                local ada = false
+                if isi then
+                    for _, c in ipairs(isi:GetChildren()) do
+                        if not (c:IsA("UIListLayout") or c:IsA("UIPadding")) then
+                            local ok = cocok(c)
+                            c.Visible = ok
+                            if ok then
+                                ada = true
+                                jml = jml + 1
+                            end
+                        end
+                    end
+                    local tutup = (kata == "") and hdr and hdr:GetAttribute("Tutup")
+                    isi.Visible = ada and not tutup
+                end
+                -- Tanpa kata pencarian, kelompok selalu terlihat, juga kalau
+                -- isinya kebetulan kosong. Yang hilang saat mencari hanya
+                -- kelompok yang tidak punya satu pun kartu cocok.
+                g.Visible = ada or (kata == "")
+            else
+                -- kartu lepas, yang dibuat sebelum halamannya punya kelompok
+                local ok = cocok(g)
+                g.Visible = ok
+                if ok then jml = jml + 1 end
+            end
+        end
         local b = tabs[id]
         if b then
             local label = b:GetAttribute("Label") or ""
