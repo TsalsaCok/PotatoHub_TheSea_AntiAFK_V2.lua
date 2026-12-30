@@ -5069,6 +5069,26 @@ function GAL.semuaBeres()
     return true
 end
 
+-- Teleport bertahap, sepuluh stud sekali langkah. Bossnya tidak ter-trigger
+-- kalau pemain muncul begitu saja di titiknya, karena pemicunya adalah
+-- melewati batas di jalan menuju ke sana, misalnya tangga. Jadi jalannya
+-- ditempuh sepotong demi sepotong supaya tiap batas benar-benar dilewati.
+function GAL.rayap(pos, tinggi, henti)
+    local hp = hrp()
+    if not (hp and pos) then return false end
+    local awal = hp.Position
+    local jauh = (pos - awal).Magnitude
+    local n = math.clamp(math.ceil(jauh / 10), 1, 40)
+    for i = 1, n do
+        if not GAL.on then return false end
+        local antara = awal:Lerp(pos, i / n)
+        GAL.ke(antara, tinggi or 5)
+        task.wait(0.25)
+        if henti and henti() then return true end
+    end
+    return true
+end
+
 function GAL.diDalam()
     local hp = hrp()
     return hp ~= nil and hp.Position.Y > 1500
@@ -5193,21 +5213,60 @@ end
 -- titik layar kotak itu, lalu klik kiri ditahan sebentar dan dilepas di
 -- tempat. Paket Collect dan GiveUpOwnership tidak menghasilkan seretan nyata,
 -- jadi cara ini yang dipakai lebih dulu.
+-- Mencari sudut kamera yang garis pandangnya benar-benar mengenai kotak.
+-- Badan avatar sendiri sering berdiri persis di antara kamera dan kotak, dan
+-- kalau itu terjadi kursornya mengenai badan, bukan kotaknya. Jadi tiap sudut
+-- diuji dengan raycast lebih dulu, dan karakter sendiri dikeluarkan dari
+-- pengujian supaya yang terbaca memang benda di belakangnya.
+function GAL.bidik(cam, hc)
+    local sasaran = hc.Position
+    -- Karakter sengaja TIDAK dikecualikan. Kalau badan avatar ada di garis
+    -- pandang, sudut itu memang harus ditolak, karena kursornya akan mengenai
+    -- badan sendiri dan bukan kotaknya.
+    local prm = RaycastParams.new()
+    prm.FilterType = Enum.RaycastFilterType.Exclude
+    prm.FilterDescendantsInstances = {}
+    for sudut = 0, 315, 45 do
+        for _, jarak in ipairs({ 7, 11, 16 }) do
+            if not GAL.on then return nil end
+            local r = math.rad(sudut)
+            local dari = sasaran + Vector3.new(math.cos(r) * jarak, 4.5,
+                math.sin(r) * jarak)
+            pcall(function() cam.CFrame = CFrame.new(dari, sasaran) end)
+            task.wait(0.08)
+            local arah = sasaran - dari
+            local kena = Workspace:Raycast(dari, arah * 1.2, prm)
+            local inst = kena and kena.Instance or nil
+            if inst and (inst == hc or inst.Parent == hc.Parent
+                or inst:IsDescendantOf(hc.Parent)) then
+                local t, lihat = cam:WorldToViewportPoint(sasaran)
+                if lihat then return t end
+            end
+        end
+    end
+    return nil
+end
+
 function GAL.klikTahan(hc, lamanya)
     local cam = Workspace.CurrentCamera
     if not (cam and hc and hc.Parent) then return false end
     local hp = hrp()
     if not hp then return false end
 
-    -- Kamera dibidikkan ke kotak dari posisi pemain, supaya kotaknya benar
-    -- benar ada di bawah kursor dan tidak terhalang badan sendiri.
-    pcall(function()
-        cam.CFrame = CFrame.new(hp.Position + Vector3.new(0, 2, 0), hc.Position)
-    end)
-    task.wait(0.15)
+    -- Kamera dipegang penuh selama membidik, kalau tidak skrip kamera bawaan
+    -- game akan menarik balik arahnya tiap frame.
+    local jenis = cam.CameraType
+    local simpan = cam.CFrame
+    pcall(function() cam.CameraType = Enum.CameraType.Scriptable end)
 
-    local titik, kelihatan = cam:WorldToViewportPoint(hc.Position)
-    if not kelihatan then return false end
+    local titik = GAL.bidik(cam, hc)
+    if not titik then
+        pcall(function()
+            cam.CameraType = jenis
+            cam.CFrame = simpan
+        end)
+        return false
+    end
 
     local mv = rawget(getgenv(), "mousemoveabs")
     local md = rawget(getgenv(), "mouse1press")
@@ -5220,6 +5279,7 @@ function GAL.klikTahan(hc, lamanya)
         pcall(md)
         task.wait(lamanya or 0.5)
         pcall(mu)
+        pcall(function() cam.CameraType = jenis end)
         return true
     end
 
@@ -5230,6 +5290,7 @@ function GAL.klikTahan(hc, lamanya)
         task.wait(lamanya or 0.5)
         vim:SendMouseButtonEvent(titik.X, titik.Y, 0, false, game, 1)
     end)
+    pcall(function() cam.CameraType = jenis end)
     return ok
 end
 
@@ -5362,21 +5423,24 @@ function GAL.tahapBoss()
         pos = hp and hp.Position or nil
     end
     if not pos then return false end
-    GAL.kata("menuju ruang boss")
-    -- Teleport langsung ke titik boss, diulang sampai benar-benar mendarat.
-    -- Tidak ada syarat musuh harus sudah kelihatan, karena bossnya justru
-    -- baru lahir sesudah pemain sampai di sana.
-    for _ = 1, 5 do
-        if not GAL.on then return false end
-        GAL.ke(pos, 12)
-        task.wait(0.8)
-        local hp = hrp()
-        if hp and (hp.Position - pos).Magnitude < 40 then break end
+    GAL.kata("menuju ruang boss lewat pintu")
+    -- Lewat pintu teka-teki dulu, baru turun ke ruang boss. Dua-duanya
+    -- ditempuh bertahap supaya batas pemicunya kelewat.
+    local pd = d and d:FindFirstChild("PuzzleDoor")
+    local pdp = GAL.titik(pd)
+    local sudah = function() return GAL.bossAda() end
+    if pdp then GAL.rayap(pdp, 6, sudah) end
+    if not GAL.bossAda() then GAL.rayap(pos, 10, sudah) end
+
+    -- Kalau bossnya masih belum ter-trigger, jalannya ditempuh sekali lagi
+    -- pulang pergi, karena batasnya bisa saja terlewat di arah sebaliknya.
+    if not GAL.bossAda() then
+        GAL.kata("boss belum muncul, mengulang jalan")
+        if pdp then GAL.rayap(pdp, 6, sudah) end
+        GAL.rayap(pos, 10, sudah)
     end
-    task.wait(1.5)
-    -- Bossnya lahir beberapa detik sesudah pemain sampai, jadi ditunggu dulu
-    -- supaya pembersihan tidak menyimpulkan ruangan sudah sepi.
-    GAL.tunggu(function() return GAL.bossAda() end, 20, "boss lahir")
+
+    GAL.tunggu(sudah, 20, "boss lahir")
     GAL.bersih(pos, 260, 5, "boss")
     return true
 end
