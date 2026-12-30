@@ -5310,14 +5310,16 @@ tt.Text = "A R C H H U B"
 tt.Parent = bar
 
 local ver = Instance.new("TextLabel")
-ver.Size = UDim2.fromOffset(300, 17)
+-- Lebarnya dipendekkan supaya tidak menyelip di bawah kotak cari, yang mulai
+-- di x 222. Dilaporkan 30 Desember 17:03.
+ver.Size = UDim2.fromOffset(158, 17)
 ver.Position = UDim2.fromOffset(56, 28)
 ver.BackgroundTransparency = 1
 ver.Font = Enum.Font.Gotham
 ver.TextSize = 13
 ver.TextColor3 = T.dim
 ver.TextXAlignment = Enum.TextXAlignment.Left
-ver.Text = "100 Days at Sea  .  tekan B untuk jadi orb"
+ver.Text = "100 Days at Sea  .  B = orb"
 ver.Parent = bar
 
 -- Satu tabel untuk keadaan tampilan, supaya tidak menambah banyak local.
@@ -6044,7 +6046,7 @@ local function judul(page, txt)
     local hitung = Instance.new("TextLabel")
     hitung.Size = UDim2.fromOffset(90, 20)
     hitung.AnchorPoint = Vector2.new(1, 0.5)
-    hitung.Position = UDim2.new(1, -26, 0.5, 0)
+    hitung.Position = UDim2.new(1, -30, 0.5, 0)
     hitung.BackgroundTransparency = 1
     hitung.Font = Enum.Font.Gotham
     hitung.TextSize = 11
@@ -6053,13 +6055,13 @@ local function judul(page, txt)
     hitung.Text = ""
     hitung.Parent = l
 
-    -- Tanda buka tutup dipindah ke kiri judulnya dan dibuat lebih besar,
-    -- supaya terlihat bahwa seksi ini bisa diklik. Permintaan 30 Desember
-    -- 12:02: fiturnya dikelompokkan dalam dropdown.
+    -- Tanda buka tutup duduk di ujung kanan baris judul. Sempat ditaruh di
+    -- kiri, dan di situ ia bertumpuk dengan nama kelompoknya, karena UIPadding
+    -- menggeser anak dan tulisan sekaligus. Dilaporkan 30 Desember 17:03.
     local tanda = Instance.new("TextLabel")
     tanda.Size = UDim2.fromOffset(20, 20)
-    tanda.AnchorPoint = Vector2.new(0, 0.5)
-    tanda.Position = UDim2.new(0, 2, 0.5, 0)
+    tanda.AnchorPoint = Vector2.new(1, 0.5)
+    tanda.Position = UDim2.new(1, 0, 0.5, 0)
     tanda.BackgroundColor3 = T.card2
     tanda.BackgroundTransparency = 0.25
     tanda.Font = Enum.Font.GothamBold
@@ -6070,7 +6072,8 @@ local function judul(page, txt)
     Instance.new("UICorner", tanda).CornerRadius = UDim.new(0, 6)
 
     local pdj = Instance.new("UIPadding", l)
-    pdj.PaddingLeft = UDim.new(0, 26)
+    pdj.PaddingLeft = UDim.new(0, 4)
+    pdj.PaddingRight = UDim.new(0, 4)
 
     l.MouseEnter:Connect(function()
         tanda.BackgroundTransparency = 0
@@ -6738,9 +6741,9 @@ UIX.terapkan = function()
         if b then
             local label = b:GetAttribute("Label") or ""
             if kata == "" then
-                b.Text = "    " .. label
+                b.Text = "       " .. label
             else
-                b.Text = "    " .. label .. "  (" .. tostring(jml) .. ")"
+                b.Text = "       " .. label .. "  (" .. tostring(jml) .. ")"
             end
         end
     end
@@ -8079,7 +8082,7 @@ do
                 if x.Parent and minta then
                     minta = false
                     x.Text = "X"
-                    ver.Text = "v1.0"
+                    ver.Text = "100 Days at Sea  .  B = orb"
                 end
             end)
             return
