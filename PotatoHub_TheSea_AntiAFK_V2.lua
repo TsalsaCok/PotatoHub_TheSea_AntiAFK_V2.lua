@@ -6842,8 +6842,13 @@ do
     UIX.segarPin()
 end
 
-
-
+-- Dua slider ini menulis nilai yang sama dengan slider di tab Player, dan
+-- keduanya ikut daftar segar, jadi menggeser di sini langsung terlihat di sana
+-- dan sebaliknya. Permintaan 30 Desember 17:11.
+geser(pMain, "Movement Speed", "WalkSpeed, bawaan game 16", 16, 200, 2,
+    function() return WALK_SPEED end, function(v) WALK_SPEED = v end, "%d")
+geser(pMain, "Fly Speed", "dipakai fitur Fly, Shift dua kali lipat", 20, 400, 10,
+    function() return FLY_SPEED end, function(v) FLY_SPEED = v end, "%d")
 
 judul(pMain, "Status")
 local statCard = kartu(pMain, 104)
