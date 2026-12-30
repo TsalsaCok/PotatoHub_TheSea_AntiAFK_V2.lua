@@ -2085,8 +2085,9 @@ local HID = {
     -- tanpa membuang waktu mencoba lagi.
     tasRange = 150,
     tasJauhOk = nil,
-    -- Golongan bahan yang disapu Auto Sack: semua, wood, metal, goo, bakar.
-    sackJenis = "semua",
+    -- Golongan bahan yang disapu Auto Sack. Centang ganda, permintaan
+    -- 31 Desember 04:08: pengguna ingin memilih kayu dan logam sekaligus.
+    sackWood = true, sackMetal = true, sackGoo = true, sackFuel = false,
     corruptTahap = "1",   -- tahap awal Corrupt Jalur Penuh -- ambang armor: auto, wooden, bronze, iron, warrior, diamond
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
@@ -5788,26 +5789,35 @@ function MAT.bakarBisa(m)
     return type(f) == "number" and f > 0
 end
 
--- Saringan golongan yang dipilih di panel.
-function MAT.lolos(m, pilih)
+-- Saringan. Tiga bentuk, karena tiap fitur punya batasnya sendiri:
+--
+--   "pilih"  mengikuti centang di panel, dipakai Auto Sack.
+--   "olah"   apa pun ber-Resource, karena cuma itu yang diterima grinder.
+--   "bakar"  apa pun ber-BonfireFuel, karena cuma itu yang diterima campfire.
+--
+-- Dari rekaman: logam tidak punya BonfireFuel sama sekali, dan Gas Drum
+-- maupun Small Gas Can tidak punya Resource. Jadi dua saringan terakhir
+-- memang harus terpisah, tidak bisa disatukan.
+function MAT.lolos(m, mode)
     local r = MAT.jenis(m)
-    if pilih == "bakar" then return MAT.bakarBisa(m) end
-    if not r then return false end
-    if pilih == "semua" then return true end
-    if pilih == "wood" then return r == "Wood" end
-    if pilih == "metal" then return r == "Metal" end
-    if pilih == "goo" then return r == "Goo" end
+    if mode == "bakar" then return MAT.bakarBisa(m) end
+    if mode == "olah" then return r ~= nil end
+    if not r then return HID.sackFuel == true and MAT.bakarBisa(m) end
+    if r == "Wood" and HID.sackWood then return true end
+    if r == "Metal" and HID.sackMetal then return true end
+    if r == "Goo" and HID.sackGoo then return true end
+    if HID.sackFuel and MAT.bakarBisa(m) then return true end
     return false
 end
 
 -- Semua bahan di DebrisField dalam radius, terurut dari yang paling dekat.
-function MAT.daftar(pilih, jangkauan)
+function MAT.daftar(mode, jangkauan)
     local hp = hrp()
     if not hp then return {} end
     local df = Workspace:FindFirstChild("DebrisField")
     local out = {}
     for _, m in ipairs(df and df:GetChildren() or {}) do
-        if MAT.lolos(m, pilih) then
+        if MAT.lolos(m, mode) then
             local p = nil
             local ok = pcall(function() p = m:GetPivot().Position end)
             if not ok or not p then
@@ -5869,27 +5879,35 @@ MAT.tampil = function()
         MAT.golongan.Goo or 0)
 end
 
+-- ---------- sapuan ke tas ----------
+-- Dipakai bertiga: Auto Sack menyapu sesuai centang, Auto Scrap menyapu yang
+-- ber-Resource, Auto Bakar menyapu yang ber-BonfireFuel. Jadi tas terisi
+-- terus sambil dikosongkan, bukan sekali isi lalu habis.
+function MAT.sapu(mode, hidup)
+    local jauh = HID.tasRange or 150
+    local d = MAT.daftar(mode, jauh)
+    local n = 0
+    for _, a in ipairs(d) do
+        if not (alive and hidup()) then break end
+        if a.m.Parent then
+            fire("StoreItem", a.m)
+            n = n + 1
+            task.wait(0.12)
+        end
+    end
+    MAT.masuk = MAT.masuk + n
+    return n
+end
+
 -- ---------- auto sack ----------
 task.spawn(function()
     while alive do
         if S.AutoSack then
-            local pilih = HID.sackJenis or "semua"
-            local jauh = HID.tasRange or 150
-            local d = MAT.daftar(pilih, jauh)
-            if #d == 0 then
+            local n = MAT.sapu("pilih", function() return S.AutoSack end)
+            if n == 0 then
                 MAT.kata("tidak ada bahan dalam jangkauan")
                 task.wait(3)
             else
-                local n = 0
-                for _, a in ipairs(d) do
-                    if not (S.AutoSack and alive) then break end
-                    if a.m.Parent then
-                        fire("StoreItem", a.m)
-                        n = n + 1
-                        task.wait(0.12)
-                    end
-                end
-                MAT.masuk = MAT.masuk + n
                 MAT.kata(string.format("%d bahan dikirim ke tas", n))
                 task.wait(1.5)
             end
@@ -5903,7 +5921,7 @@ end)
 -- Keduanya memakai jalan yang sama: berdiri di mesinnya, lalu DropItem
 -- berulang kali. DropItem tidak punya argumen, jadi urutan barang yang
 -- keluar ditentukan server, bukan kita. Yang bisa kita atur cuma iramanya.
-function MAT.kosongkanKe(nama, jeda, label)
+function MAT.kosongkanKe(nama, jeda, label, mode, hidup)
     local b, titik = MAT.mesin(nama)
     if not titik then
         MAT.kata(nama .. " tidak ketemu di pulau")
@@ -5937,14 +5955,19 @@ function MAT.kosongkanKe(nama, jeda, label)
 
     local n = 0
     local kosong = 0
-    for _ = 1, 60 do
-        if not alive then break end
+    for i = 1, 60 do
+        if not (alive and hidup()) then break end
+        -- Tas diisi ulang tiap lima jatuhan, dan di awal, supaya ia tidak
+        -- pernah benar-benar kosong selama masih ada bahan di sekitar.
+        if i == 1 or (i % 5) == 1 then
+            MAT.sapu(mode, hidup)
+        end
         local sebelum = LP:GetAttribute("GroundItems")
         fire("DropItem")
         task.wait(jeda)
         local sesudah = LP:GetAttribute("GroundItems")
         -- Kalau jumlah barang di tanah tidak berubah dua kali berturut-turut,
-        -- tasnya sudah kosong dan tidak ada gunanya diteruskan.
+        -- tasnya sudah kosong dan tidak ada bahan lagi yang bisa disapu.
         if type(sebelum) == "number" and type(sesudah) == "number"
             and sesudah == sebelum then
             kosong = kosong + 1
@@ -5963,7 +5986,8 @@ task.spawn(function()
         if S.AutoScrap then
             -- Grinder makan tepat 3,0 detik per barang di rekaman, jadi
             -- jedanya 3,2 supaya tidak menumpuk di lantai.
-            MAT.olah = MAT.olah + (MAT.kosongkanKe("Grinder", 3.2, "grinder") or 0)
+            MAT.olah = MAT.olah + (MAT.kosongkanKe("Grinder", 3.2, "grinder",
+                "olah", function() return S.AutoScrap end) or 0)
             task.wait(2)
         else
             task.wait(0.5)
@@ -5976,7 +6000,8 @@ task.spawn(function()
         if S.AutoBakar then
             -- Bonfire melahap dalam 0,28 detik, jadi iramanya bisa jauh
             -- lebih rapat daripada grinder.
-            MAT.bakar = MAT.bakar + (MAT.kosongkanKe("Bonfire", 0.6, "campfire") or 0)
+            MAT.bakar = MAT.bakar + (MAT.kosongkanKe("Bonfire", 0.6, "campfire",
+                "bakar", function() return S.AutoBakar end) or 0)
             task.wait(2)
         else
             task.wait(0.5)
@@ -8774,15 +8799,15 @@ judul(pMaterial, "Bahan")
 saklar(pMaterial, "AutoSack", "Auto Sack Material",
     "sapu bahan dalam jangkauan ke tas tanpa mendekat; StoreItem terbukti tidak memeriksa jarak sampai 265 stud di rekaman 31 Desember")
 dropdown(pMaterial, "Golongan Bahan",
-    "yang disapu Auto Sack; Bahan Bakar berarti apa pun yang bisa dibakar campfire",
-    { { "semua", "Semua" }, { "wood", "Kayu" }, { "metal", "Logam" },
-      { "goo", "Ghost Goo" }, { "bakar", "Bahan Bakar" } },
-    function() return HID.sackJenis or "semua" end,
-    function(v) HID.sackJenis = v end)
+    "centang lebih dari satu kalau mau; Bahan Bakar berarti Gas Drum dan Small Gas Can, yang tidak punya Resource",
+    { { "sackWood", "Kayu" }, { "sackMetal", "Logam" },
+      { "sackGoo", "Ghost Goo" }, { "sackFuel", "Bahan Bakar" } },
+    function(k) return HID[k] == true end,
+    function(k, v) HID[k] = v end, true)
 saklar(pMaterial, "AutoScrap", "Auto Scrap",
-    "berdiri di grinder lalu kosongkan tas ke sana, satu barang tiap 3,2 detik sesuai kecepatan grindernya")
+    "berdiri di grinder, sapu bahan ber-Resource ke tas, lalu keluarkan satu tiap 3,2 detik sesuai kecepatan grindernya. Tas diisi ulang sendiri selama masih ada bahan")
 saklar(pMaterial, "AutoBakar", "Auto Bakar",
-    "berdiri di campfire lalu kosongkan tas ke sana, hanya berguna untuk barang yang bisa dibakar")
+    "berdiri di campfire, sapu bahan ber-BonfireFuel ke tas, lalu keluarkan tiap 0,6 detik. Logam tidak punya BonfireFuel, jadi tidak ikut tersapu")
 
 do
     local f = kartu(pMaterial, 62)
