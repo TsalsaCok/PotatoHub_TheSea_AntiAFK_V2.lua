@@ -4894,7 +4894,7 @@ end
 --   galeon lenyap dari Workspace, barulah lonceng boleh dibunyikan lagi
 local GAL = { on = false, jalan = false, tahap = 0, pesan = "mati",
               sisa = "-", putaran = 0, warna = { "Red", "Green", "Blue" },
-              cocok = {}, dengarCP = nil }
+              cocok = {}, dengarCP = nil, titikTunggu = nil }
 
 function GAL.kata(t)
     GAL.pesan = t
@@ -5069,26 +5069,6 @@ function GAL.semuaBeres()
     return true
 end
 
--- Teleport bertahap, sepuluh stud sekali langkah. Bossnya tidak ter-trigger
--- kalau pemain muncul begitu saja di titiknya, karena pemicunya adalah
--- melewati batas di jalan menuju ke sana, misalnya tangga. Jadi jalannya
--- ditempuh sepotong demi sepotong supaya tiap batas benar-benar dilewati.
-function GAL.rayap(pos, tinggi, henti)
-    local hp = hrp()
-    if not (hp and pos) then return false end
-    local awal = hp.Position
-    local jauh = (pos - awal).Magnitude
-    local n = math.clamp(math.ceil(jauh / 10), 1, 40)
-    for i = 1, n do
-        if not GAL.on then return false end
-        local antara = awal:Lerp(pos, i / n)
-        GAL.ke(antara, tinggi or 5)
-        task.wait(0.25)
-        if henti and henti() then return true end
-    end
-    return true
-end
-
 function GAL.diDalam()
     local hp = hrp()
     return hp ~= nil and hp.Position.Y > 1500
@@ -5137,7 +5117,7 @@ function GAL.tahapLonceng()
         return false
     end
     GAL.kata("menuju lonceng")
-    GAL.ke(GAL.titik(b), 6)
+    GAL.keLonceng()
     task.wait(1)
     GAL.kata("membunyikan lonceng")
     GAL.tekan(pr)
@@ -5423,21 +5403,18 @@ function GAL.tahapBoss()
         pos = hp and hp.Position or nil
     end
     if not pos then return false end
-    GAL.kata("menuju ruang boss lewat pintu")
-    -- Lewat pintu teka-teki dulu, baru turun ke ruang boss. Dua-duanya
-    -- ditempuh bertahap supaya batas pemicunya kelewat.
-    local pd = d and d:FindFirstChild("PuzzleDoor")
-    local pdp = GAL.titik(pd)
+    -- Satu lompatan ke portal keluar. Di petak itulah bossnya ter-trigger,
+    -- dan portalnya memang berdiri di lantai ruang boss, satu tinggi dengan
+    -- titik boss. Jadi tidak perlu ditempuh bertahap sama sekali.
     local sudah = function() return GAL.bossAda() end
-    if pdp then GAL.rayap(pdp, 6, sudah) end
-    if not GAL.bossAda() then GAL.rayap(pos, 10, sudah) end
-
-    -- Kalau bossnya masih belum ter-trigger, jalannya ditempuh sekali lagi
-    -- pulang pergi, karena batasnya bisa saja terlewat di arah sebaliknya.
-    if not GAL.bossAda() then
-        GAL.kata("boss belum muncul, mengulang jalan")
-        if pdp then GAL.rayap(pdp, 6, sudah) end
-        GAL.rayap(pos, 10, sudah)
+    local ex = d and d:FindFirstChild("ExitPortal")
+    local turun = GAL.titik(ex) or pos
+    GAL.kata("teleport ke petak pemicu boss")
+    for _ = 1, 6 do
+        if not GAL.on then return false end
+        if GAL.bossAda() then break end
+        GAL.ke(turun, 4)
+        task.wait(1)
     end
 
     GAL.tunggu(sudah, 20, "boss lahir")
@@ -5498,18 +5475,47 @@ end
 -- Sesudah keluar portal, karakter sempat tertarik balik ke titik boss, jadi
 -- posisinya dijaga: tiap beberapa detik diperiksa dan dikembalikan kalau
 -- sudah melenceng jauh atau naik lagi ke dalam galeon.
-function GAL.keLonceng()
+-- Titik berdiri di depan lonceng. Kalau saat saklar dinyalakan pemain sudah
+-- berdiri di dekat loncengnya, posisi itulah yang direkam dan dipakai
+-- seterusnya, karena pemain sendiri yang tahu petak mana yang enak. Kalau
+-- tidak, titiknya dihitung: enam stud dari lonceng, lalu diturunkan ke lantai
+-- lewat raycast ke bawah supaya tidak mendarat melayang atau di dalam tiang.
+function GAL.rekamTitik()
     local b = GAL.lonceng()
     local pos = GAL.titik(b)
-    if not pos then return false end
     local hp = hrp()
-    local arah = Vector3.new(0, 0, 7)
+    if not (pos and hp) then return end
+    if (hp.Position - pos).Magnitude <= 25 then
+        GAL.titikTunggu = hp.Position
+    end
+end
+
+function GAL.titikDepan()
+    if GAL.titikTunggu then return GAL.titikTunggu end
+    local b = GAL.lonceng()
+    local pos = GAL.titik(b)
+    if not pos then return nil end
+    local hp = hrp()
+    local arah = Vector3.new(0, 0, 6)
     if hp then
         local d = hp.Position - pos
         d = Vector3.new(d.X, 0, d.Z)
-        if d.Magnitude > 1 then arah = d.Unit * 7 end
+        if d.Magnitude > 1 then arah = d.Unit * 6 end
     end
-    return GAL.ke(pos + arah, 5)
+    local calon = pos + arah
+    local prm = RaycastParams.new()
+    prm.FilterType = Enum.RaycastFilterType.Exclude
+    prm.FilterDescendantsInstances = { char() }
+    local kena = Workspace:Raycast(calon + Vector3.new(0, 20, 0),
+        Vector3.new(0, -60, 0), prm)
+    if kena then return kena.Position + Vector3.new(0, 3, 0) end
+    return calon
+end
+
+function GAL.keLonceng()
+    local t = GAL.titikDepan()
+    if not t then return false end
+    return GAL.ke(t, 0)
 end
 
 function GAL.tahapTenggelam()
@@ -5579,6 +5585,7 @@ task.spawn(function()
             if S.GalleonRun and not GAL.jalan then
                 GAL.jalan, GAL.on = true, true
                 GAL.putaran = GAL.putaran + 1
+                GAL.rekamTitik()
                 GAL.kata("larian dimulai")
                 while GAL.on and S.GalleonRun and alive do
                     for i, t in ipairs(GAL.URUT) do
