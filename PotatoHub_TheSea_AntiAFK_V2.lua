@@ -3341,6 +3341,9 @@ do
         -- ditolak server, ketiga baterainya jatuh ke lantai.
         padBatre = Vector3.new(3336, 1702, 1512),
         masuk   = Vector3.new(4107, 1682, 1907),
+        -- Tumpukan drum awal. Di rekaman 30 Desember 07:02 detik 68 sampai
+        -- 70,2 hub lain mengambil empat drum berturut-turut di sekitar sini.
+        drum    = Vector3.new(3837, 1683, 1665),
         jelly   = Vector3.new(3747, 1741, 1397),
         kon1    = Vector3.new(3577, 1737, 1273),
         peti    = Vector3.new(3403, 1705, 1492),
@@ -3358,6 +3361,11 @@ do
     }
 
     local jaTahap, jaPesan, jaLanjut, jaJalan = 0, "mati", false, false
+    -- Bendera dalam. Saklar S.CorruptRun dan S.AutoCorrupt milik pengguna,
+    -- dan larian tidak boleh mengubahnya sendiri, karena yang terlihat di
+    -- panel akan berbeda dengan yang ditekan. Semi dan penuh memakai mesin
+    -- yang sama, bedanya cuma di tahap mana larian itu mulai.
+    local jaOn, jaSemiSelesai = false, false
     local SIG = { warna = 0, puzzle = 0, ledak = 0, ledakPos = nil, boss = 0 }
     local sigPasang = false
 
@@ -3427,13 +3435,13 @@ do
     -- menekan Lanjut Tahap. Alasan berhentinya dikembalikan apa adanya.
     local function tunggu(batas, syarat)
         local mulai = os.clock()
-        while S.CorruptRun and (os.clock() - mulai) < batas do
+        while jaOn and (os.clock() - mulai) < batas do
             if jaLanjut then jaLanjut = false return "ditekan" end
             local ok, jadi = pcall(syarat)
             if ok and jadi then return "beres" end
             task.wait(0.2)
         end
-        if not S.CorruptRun then return "berhenti" end
+        if not jaOn then return "berhenti" end
         return "waktu habis"
     end
 
@@ -3494,6 +3502,52 @@ do
             end
         end
         return n
+    end
+
+    -- Daftar makhluk yang masih hidup di sekitar sebuah titik. Dipakai untuk
+    -- membereskan musuh tanpa menebak koordinatnya: yang dicari makhluknya,
+    -- bukan tempatnya.
+    local function musuhDekat(pos, jangkauan)
+        local out = {}
+        local cc = Workspace:FindFirstChild("CreatureContainer")
+        for _, c in ipairs(cc and cc:GetChildren() or {}) do
+            local h = c:FindFirstChildWhichIsA("Humanoid")
+            local pv = pivotOf(c)
+            if pv and (not h or h.Health > 0)
+                and (pv - pos).Magnitude <= jangkauan then
+                out[#out+1] = { m = c, p = pv }
+            end
+        end
+        return out
+    end
+
+    -- Menunggu sampai tidak ada musuh lagi di sekitar titik itu selama
+    -- beberapa detik berturut-turut, supaya jeda antar gelombang tidak
+    -- disangka sudah bersih.
+    local function bersihkan(pos, jangkauan, batas, sepi, label)
+        local mulai = os.clock()
+        local kosongSejak = nil
+        while jaOn and (os.clock() - mulai) < batas do
+            if jaLanjut then jaLanjut = false return "ditekan" end
+            local m = musuhDekat(pos, jangkauan)
+            if #m == 0 then
+                kosongSejak = kosongSejak or os.clock()
+                if (os.clock() - kosongSejak) >= sepi then
+                    pesan(label .. ": bersih")
+                    return "beres"
+                end
+            else
+                kosongSejak = nil
+                local hp = hrp()
+                -- didekati supaya auto shot sampai jangkauannya
+                if hp and (hp.Position - m[1].p).Magnitude > 120 then
+                    keTitik(m[1].p, 12)
+                end
+            end
+            task.wait(0.4)
+        end
+        if not jaOn then return "berhenti" end
+        return "waktu habis"
     end
 
     local function bendaDF(nama, dari, jangkauan)
@@ -3575,51 +3629,111 @@ do
         return tunggu(20, function() return akar() ~= nil end) ~= "waktu habis"
     end
 
-    -- Pintu batu. Tandanya Object_GasIgnite dengan posisi, jadi berhasil atau
-    -- tidaknya tiap drum terbaca pasti, bukan ditebak dari hilangnya benda.
+    -- Musuh yang menunggu tepat sesudah portal. Pengguna menghitung lima
+    -- sampai enam ekor. Tempatnya tidak dipatok koordinat, melainkan dicari
+    -- dari daftar makhluk yang hidup di dalam dungeon, jadi kalau mereka
+    -- bergeser larian tetap menemukannya.
+    local function tahapAwalMusuh()
+        local hp = hrp()
+        local m = musuhDekat(hp and hp.Position or JA.masuk, 400)
+        if #m == 0 then
+            pesan("tidak ada musuh di pintu masuk")
+            return true
+        end
+        pesan(string.format("membereskan %d musuh di area tengah", #m))
+        keTitik(m[1].p, 12)
+        bersihkan(m[1].p, 250, 180, 4, "musuh pintu masuk")
+        return true
+    end
+
+    -- Pintu batu. Dirombak 30 Desember 09:05 mengikuti cara pengguna sendiri:
+    -- empat drum dimasukkan ke tas sekaligus di tumpukannya, baru dibawa
+    -- pintu per pintu. Sesudah tiap pintu meledak diberi jeda satu detik
+    -- lalu musuh di baliknya dibereskan dulu sebelum maju.
     local function tahapBatu()
         if not S.CorruptDrum then
             pesan("drum dilewati, kerjakan pintu batunya sendiri")
             return true
         end
         pasangSinyal()
-        for i, titik in ipairs(JA.batu) do
-            if not S.CorruptRun then return false end
+
+        -- Mengambil drum ke tas. Sampai empat sekaligus, seperti di rekaman.
+        local function isiTas(jml)
             local hp = hrp()
-            local tank = terdekat(bendaDF("OilTank", hp and hp.Position or titik, 600),
-                hp and hp.Position or titik)
-            if not tank then
-                pesan(string.format("drum ke-%d tidak ketemu", i))
-            else
-                keTitik(tank.Position, 4)
-                task.wait(SETTLE)
-                fire("StoreItem", tank)
-                task.wait(0.8)
-                keTitik(titik, 5)
-                task.wait(SETTLE)
-                fire("DropItem")
-                task.wait(1)
-                local jatuh = terdekat(bendaDF("OilTank", titik, 35), titik)
-                local awal = SIG.ledak
-                if jatuh then
-                    pesan(string.format("meledakkan pintu batu ke-%d", i))
-                    for _ = 1, 14 do
-                        if not S.CorruptRun then return false end
-                        if SIG.ledak > awal then break end
-                        if jatuh.Parent then shootAt(gunOf(char()), jatuh) end
-                        task.wait(0.35)
-                    end
-                else
-                    pesan(string.format("drum ke-%d hilang sesudah dijatuhkan", i))
-                end
-                if SIG.ledak > awal then
-                    pesan(string.format("pintu batu ke-%d terbuka", i))
-                else
-                    pesan(string.format("pintu batu ke-%d belum meledak", i))
+            local dari = hp and hp.Position or JA.drum
+            local tank = bendaDF("OilTank", dari, 600)
+            if #tank == 0 then
+                tank = bendaDF("OilTank", JA.drum, 600)
+            end
+            table.sort(tank, function(x, y)
+                return (x.Position - JA.drum).Magnitude
+                     < (y.Position - JA.drum).Magnitude
+            end)
+            local n = 0
+            for _, t in ipairs(tank) do
+                if n >= jml or not jaOn then break end
+                if t.Parent then
+                    keTitik(t.Position, 4)
+                    task.wait(SETTLE)
+                    fire("StoreItem", t)
+                    task.wait(0.7)
+                    if not t.Parent then n = n + 1 end
                 end
             end
+            pesan(string.format("%d drum masuk tas", n))
+            return n
+        end
+
+        keTitik(JA.drum, 5)
+        task.wait(SETTLE)
+        isiTas(4)
+
+        for i, titik in ipairs(JA.batu) do
+            if not jaOn then return false end
+            local awal = SIG.ledak
+            keTitik(titik, 5)
+            task.wait(SETTLE)
+
+            -- Taruh drum. Kalau tasnya ternyata kosong, ambil drum terdekat
+            -- dulu lalu coba lagi.
+            local jatuh = nil
+            for coba = 1, 3 do
+                if not jaOn then return false end
+                fire("DropItem")
+                task.wait(1)
+                jatuh = terdekat(bendaDF("OilTank", titik, 40), titik)
+                if jatuh then break end
+                pesan(string.format("tas kosong di pintu ke-%d, mengambil drum lagi", i))
+                isiTas(1)
+                keTitik(titik, 5)
+                task.wait(SETTLE)
+                if coba == 3 then
+                    pesan(string.format("drum untuk pintu ke-%d tidak dapat", i))
+                end
+            end
+
+            if jatuh then
+                pesan(string.format("meledakkan pintu batu ke-%d", i))
+                for _ = 1, 16 do
+                    if not jaOn then return false end
+                    if SIG.ledak > awal then break end
+                    if jatuh.Parent then shootAt(gunOf(char()), jatuh) end
+                    task.wait(0.35)
+                end
+            end
+
+            if SIG.ledak > awal then
+                pesan(string.format("pintu batu ke-%d terbuka", i))
+                -- jeda satu detik, lalu musuh di balik pintu dibereskan
+                task.wait(1)
+                bersihkan(titik, 160, 120, 3,
+                    string.format("musuh di balik pintu ke-%d", i))
+            else
+                pesan(string.format("pintu batu ke-%d belum meledak", i))
+            end
+
             if jaLanjut then jaLanjut = false break end
-            task.wait(0.4)
+            task.wait(0.3)
         end
         return true
     end
@@ -3632,8 +3746,12 @@ do
         -- Pintunya yang menentukan, bukan hitungan makhluk: di rekaman
         -- 30 Desember 07:02 WeightDoor terbuka di detik 247,82, 0,2 detik
         -- sesudah tandanya, padahal masih ada makhluk yang terdaftar.
-        local sebab = tunggu(300, function()
-            if pintu and pintuBuka(pintu) then return true end
+        -- Kalau pintunya disebut, hitungan makhluk sama sekali tidak dipakai.
+        -- Jelly datang empat sampai lima gelombang dengan jeda, jadi daftar
+        -- yang kosong sesaat bukan berarti ruangannya sudah bersih; hanya
+        -- gelombang terakhir yang membuka pintunya.
+        local sebab = tunggu(600, function()
+            if pintu then return pintuBuka(pintu) or SIG.puzzle > awal end
             return SIG.puzzle > awal or musuhSisa(pos, 220) == 0
         end)
         pesan(nama .. ": " .. sebab)
@@ -3686,7 +3804,7 @@ do
         end)
         pesan(string.format("membuka %d peti", #daftar))
         for i, c in ipairs(daftar) do
-            if not S.CorruptRun then return false end
+            if not jaOn then return false end
             local p = pivotOf(c)
             if p then
                 keTitik(p, 4)
@@ -3760,7 +3878,7 @@ do
             task.wait(0.45)
             -- lintasan kedua, dari petak berdiri, persis seperti hub lain
             for _ = 1, 3 do
-                if not (b.Parent and S.CorruptRun) then break end
+                if not (b.Parent and jaOn) then break end
                 if diSlot(b) then return true end
                 keTitik(JA.padBatre, 3)
                 task.wait(0.2)
@@ -3779,7 +3897,7 @@ do
         end
 
         for putaran = 1, 6 do
-            if not S.CorruptRun then return false end
+            if not jaOn then return false end
             if SIG.puzzle > awal or pintuBuka("BatteryDoor") then break end
             local semua = bendaDF("Battery", JA.batre, 500)
             if #semua == 0 then
@@ -3795,7 +3913,7 @@ do
             pesan(string.format("baterai terpasang %d dari %d, putaran %d",
                 terpasang, #JA.slot, putaran))
             for i, slot in ipairs(JA.slot) do
-                if not S.CorruptRun then return false end
+                if not jaOn then return false end
                 local isi = false
                 for _, b in ipairs(semua) do
                     if (b.Position - slot).Magnitude <= 4 then isi = true break end
@@ -3887,7 +4005,7 @@ do
         local function naikkan(c, i)
             local w = beratOf(c) or 0
             for coba = 1, 3 do
-                if not (c.Parent and S.CorruptRun) then return false end
+                if not (c.Parent and jaOn) then return false end
                 local sebelum = kg("Current")
                 bawaKe(c, JA.padBerat + Vector3.new(
                     ((i + coba) % 3) - 1, 1.4, ((i + coba + 1) % 3) - 1))
@@ -3899,7 +4017,7 @@ do
         end
 
         for lintasan = 1, 6 do
-            if not S.CorruptRun then return false end
+            if not jaOn then return false end
             if SIG.puzzle > awal or pintuBuka("Console2Door") then break end
 
             local minta, kini = kg("Required"), kg("Current")
@@ -3924,7 +4042,7 @@ do
                         task.wait(0.5)
                     end
                     if lebih <= 0 then break end
-                    if not S.CorruptRun then return false end
+                    if not jaOn then return false end
                 end
             else
                 local kurang = minta - kini
@@ -3946,7 +4064,7 @@ do
                     pesan(string.format("kurang %d kg, mengumpulkan %d crate di samping pad",
                         minta - kini, #pilih))
                     for i, c in ipairs(pilih) do
-                        if not S.CorruptRun then return false end
+                        if not jaOn then return false end
                         bawaKe(c, JA.sisiBerat + Vector3.new(
                             (i % 4) * 2 - 3, 2, (i % 3) * 2 - 2))
                         task.wait(0.35)
@@ -3954,7 +4072,7 @@ do
                     end
                     pesan("menaikkan ke pad, dari yang terberat")
                     for i, c in ipairs(pilih) do
-                        if not S.CorruptRun then return false end
+                        if not jaOn then return false end
                         if SIG.puzzle > awal then break end
                         naikkan(c, i)
                         if jaLanjut then jaLanjut = false break end
@@ -3984,16 +4102,36 @@ do
         -- bosnya naik sendiri 1,3 detik kemudian. Pemicuan BossPortalExit di
         -- versi sebelumnya malah bisa melempar pemain keluar arena.
         tungguTanda("boss", 120, "menunggu boss datang")
+        -- Dua fase, seperti yang pengguna sebutkan 30 Desember 09:01, dan itu
+        -- terbaca juga di rekaman: SetBossHealthbar datang dua kali, detik
+        -- 363,73 dan 370,03. Fase pertama bosnya belum berevolusi dan HP-nya
+        -- tipis, fase kedua berevolusi dan HP-nya tebal. Jadi larian tidak
+        -- boleh berhenti begitu yang pertama mati: baru dianggap selesai
+        -- kalau tidak ada boss hidup DAN tidak ada bilah HP baru selama 20
+        -- detik terakhir.
         pesan("menunggu boss mati, auto shot yang mengerjakan")
-        local sebab = tunggu(900, function()
+        local function bossHidup()
             local cc = Workspace:FindFirstChild("CreatureContainer")
             for _, c in ipairs(cc and cc:GetChildren() or {}) do
-                if string.find(string.lower(c.Name), "boss", 1, true) then
+                if string.find(string.lower(c.Name), "boss", 1, true)
+                    or string.find(string.lower(c.Name), "corruptor", 1, true) then
                     local h = c:FindFirstChildWhichIsA("Humanoid")
-                    if not h or h.Health > 0 then return false end
+                    if not h or h.Health > 0 then return true end
                 end
             end
-            return true
+            return false
+        end
+        local fase = 1
+        local sebab = tunggu(1200, function()
+            if bossHidup() then
+                if (os.clock() - SIG.boss) < 3 and fase == 1 then
+                    fase = 2
+                    pesan("boss fase dua, yang berevolusi")
+                end
+                return false
+            end
+            -- kosong, tapi fase berikutnya bisa menyusul
+            return (os.clock() - SIG.boss) > 20
         end)
         pesan("boss: " .. sebab)
         local api = titikAntar("bonfire")
@@ -4007,6 +4145,7 @@ do
     ---------------------------------------------------------------
     local URUT = {
         { "Portal",         function() return tahapPortal() end },
+        { "Musuh tengah",   function() return tahapAwalMusuh() end },
         { "Pintu batu",     function() return tahapBatu() end },
         { "Musuh jelly",    function()
             return tahapMusuh("jelly", JA.jelly, "Console1Door") end },
@@ -4025,7 +4164,7 @@ do
     }
 
     DUNG.jaKeadaan = function()
-        if not S.CorruptRun then return "mati" end
+        if not jaOn then return "mati" end
         local nm = URUT[jaTahap] and URUT[jaTahap][1] or "-"
         return string.format("%d/%d %s . %s", jaTahap, #URUT, nm, jaPesan)
     end
@@ -4038,35 +4177,49 @@ do
         return out
     end
 
+    -- Tahap tempat larian semi mulai: portal, musuh tengah, drum, dan jelly
+    -- dikerjakan pengguna sendiri, larian mengambil alih di peragaan satu.
+    local SEMI_MULAI = 5
+
     task.spawn(function()
         while alive do
-            if S.CorruptRun and not jaJalan then
+            -- Semi hanya mulai kalau pemainnya memang sudah di dalam dungeon,
+            -- supaya menyalakan Auto Corrupt di base tidak melemparkan siapa
+            -- pun ke konsol.
+            local semi = (not S.CorruptRun) and S.AutoCorrupt
+                and (akar() ~= nil) and not jaSemiSelesai
+            if not S.AutoCorrupt then jaSemiSelesai = false end
+            if (S.CorruptRun or semi) and not jaJalan then
+                local penuh = S.CorruptRun
                 jaJalan = true
+                jaOn = true
                 pasangSinyal()
-                jaTahap = math.max(jaTahap, 1)
+                jaTahap = math.max(jaTahap, penuh and 1 or SEMI_MULAI)
                 pesan("mulai dari tahap " .. jaTahap)
-                while S.CorruptRun and jaTahap <= #URUT do
+                while jaOn and jaTahap <= #URUT do
+                    if penuh and not S.CorruptRun then break end
+                    if (not penuh) and not S.AutoCorrupt then break end
                     local t = URUT[jaTahap]
                     pesan(t[1])
                     local jalanOk, hasil = pcall(t[2])
-                    if not S.CorruptRun then break end
+                    if not jaOn then break end
                     if not jalanOk then
                         pesan(t[1] .. " error: " .. tostring(hasil))
-                        S.CorruptRun = false
                         break
                     end
                     if hasil == false then
                         pesan(t[1] .. " gagal, berhenti di sini")
-                        S.CorruptRun = false
                         break
                     end
                     jaTahap = jaTahap + 1
                     task.wait(0.5)
                 end
-                if S.CorruptRun and jaTahap > #URUT then
+                if jaTahap > #URUT then
                     pesan("larian selesai")
-                    S.CorruptRun = false
+                    if not penuh then jaSemiSelesai = true end
                 end
+                jaOn = false
+                S.CorruptRun = false
                 jaJalan = false
             end
             task.wait(0.4)
@@ -5976,7 +6129,7 @@ geser(pChest, "Jangkauan Collect", "server menyambut sekitar 10 studs saja, lebi
 
 judul(pChest, "Dungeon Corrupt")
 saklar(pChest, "AutoCorrupt", "Auto Corrupt",
-    "semi: pecahkan teka-teki warna di konsol tempat Anda berdiri, jalurnya Anda sendiri")
+    "semi: portal, drum, dan jelly Anda kerjakan sendiri, larian ambil alih dari peragaan 1")
 saklar(pChest, "CorruptESP", "Petunjuk Corrupt",
     "tandai peti yang berisi baterai dan hitung kombinasi crate untuk timbangannya")
 
@@ -5992,11 +6145,12 @@ tombol(pChest, "Ulangi dari Tahap Satu", "mulai larian dari portal lagi", functi
 end)
 -- Pemilih tahap, supaya satu bagian bisa diuji tanpa mengulang seluruh larian.
 dropdown(pChest, "Mulai dari Tahap", "pilih tahap lalu nyalakan Corrupt Jalur Penuh",
-    { { "1", "1 Portal" }, { "2", "2 Pintu batu" }, { "3", "3 Musuh jelly" },
-      { "4", "4 Peragaan 1" }, { "5", "5 Peti baterai" },
-      { "6", "6 Pasang baterai" }, { "7", "7 Peragaan 2" },
-      { "8", "8 Musuh minigun" }, { "9", "9 Timbangan" },
-      { "10", "10 Peragaan 3" }, { "11", "11 Boss" } },
+    { { "1", "1 Portal" }, { "2", "2 Musuh tengah" },
+      { "3", "3 Pintu batu" }, { "4", "4 Musuh jelly" },
+      { "5", "5 Peragaan 1" }, { "6", "6 Peti baterai" },
+      { "7", "7 Pasang baterai" }, { "8", "8 Peragaan 2" },
+      { "9", "9 Musuh minigun" }, { "10", "10 Timbangan" },
+      { "11", "11 Peragaan 3" }, { "12", "12 Boss" } },
     function() return HID.corruptTahap or "1" end,
     function(v)
         HID.corruptTahap = v
