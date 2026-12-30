@@ -29,7 +29,7 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             ColArmorUp=true, ArenaESP=false,
             -- teka-teki dungeon Corrupt
             AutoCorrupt=false, CorruptESP=false,
-            CorruptRun=false, CorruptDrum=true }
+            CorruptRun=false }
 
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
@@ -3722,11 +3722,10 @@ do
     -- empat drum dimasukkan ke tas sekaligus di tumpukannya, baru dibawa
     -- pintu per pintu. Sesudah tiap pintu meledak diberi jeda satu detik
     -- lalu musuh di baliknya dibereskan dulu sebelum maju.
+    -- Saklar "Ikut Kerjakan Drum" dihapus 30 Desember 10:13: jalur penuh
+    -- berarti seluruhnya, jadi drum selalu dikerjakan. Yang mau mengerjakan
+    -- drum sendiri memakai Auto Corrupt semi.
     local function tahapBatu()
-        if not S.CorruptDrum then
-            pesan("drum dilewati, kerjakan pintu batunya sendiri")
-            return true
-        end
         pasangSinyal()
 
         -- Mengambil drum ke tas. Sampai empat sekaligus, seperti di rekaman.
@@ -6271,8 +6270,6 @@ saklar(pCorrupt, "CorruptESP", "Petunjuk Corrupt",
 
 saklar(pCorrupt, "CorruptRun", "Corrupt Jalur Penuh",
     "penuh: portal, pintu batu, peti, baterai, timbangan, tiga peragaan, boss, lalu pulang")
-saklar(pCorrupt, "CorruptDrum", "Ikut Kerjakan Drum",
-    "taruh drum di pintu batu lalu ledakkan, matikan kalau mau mengerjakan sendiri")
 tombol(pCorrupt, "Lanjut Tahap", "paksa pindah ke tahap berikutnya kalau macet", function()
     if DUNG.jaLanjut then DUNG.jaLanjut() end
 end)
