@@ -5176,16 +5176,82 @@ end
 -- 4. Teka-teki kotak warna. Tiap kotak diambil lewat paket Collect, lalu
 -- dipindahkan ke tempatnya, lalu dilepas lewat GiveUpOwnership. Susunan
 -- paketnya persis seperti yang terekam dari tangan pengguna.
+-- Tangan harus benar-benar kosong. Selama ada tool terpegang, klik kiri
+-- dipakai tool itu dan bukan untuk mengangkat kotak.
+function GAL.lepasTool()
+    local c = char()
+    local h = hum()
+    if h then pcall(function() h:UnequipTools() end) end
+    for _, t in ipairs(c and c:GetChildren() or {}) do
+        if t:IsA("Tool") then
+            pcall(function() t.Parent = LP:FindFirstChildOfClass("Backpack") end)
+        end
+    end
+end
+
+-- Seretan kursor sungguhan. Kotaknya dibidik dengan kamera, kursor digeser ke
+-- titik layar kotak itu, lalu klik kiri ditahan sebentar dan dilepas di
+-- tempat. Paket Collect dan GiveUpOwnership tidak menghasilkan seretan nyata,
+-- jadi cara ini yang dipakai lebih dulu.
+function GAL.klikTahan(hc, lamanya)
+    local cam = Workspace.CurrentCamera
+    if not (cam and hc and hc.Parent) then return false end
+    local hp = hrp()
+    if not hp then return false end
+
+    -- Kamera dibidikkan ke kotak dari posisi pemain, supaya kotaknya benar
+    -- benar ada di bawah kursor dan tidak terhalang badan sendiri.
+    pcall(function()
+        cam.CFrame = CFrame.new(hp.Position + Vector3.new(0, 2, 0), hc.Position)
+    end)
+    task.wait(0.15)
+
+    local titik, kelihatan = cam:WorldToViewportPoint(hc.Position)
+    if not kelihatan then return false end
+
+    local mv = rawget(getgenv(), "mousemoveabs")
+    local md = rawget(getgenv(), "mouse1press")
+    local mu = rawget(getgenv(), "mouse1release")
+    if typeof(mv) == "function" then
+        pcall(mv, titik.X, titik.Y)
+        task.wait(0.1)
+    end
+    if typeof(md) == "function" and typeof(mu) == "function" then
+        pcall(md)
+        task.wait(lamanya or 0.5)
+        pcall(mu)
+        return true
+    end
+
+    -- Cadangan kalau executornya tidak punya tiga fungsi di atas.
+    local ok = pcall(function()
+        local vim = game:GetService("VirtualInputManager")
+        vim:SendMouseButtonEvent(titik.X, titik.Y, 0, true, game, 1)
+        task.wait(lamanya or 0.5)
+        vim:SendMouseButtonEvent(titik.X, titik.Y, 0, false, game, 1)
+    end)
+    return ok
+end
+
 -- Sentuhan di tempat. Inilah cara hijau dan biru di rekaman: cuma
 -- GiveUpOwnership dengan geseran mini, tanpa Collect sama sekali, karena
 -- kotaknya sudah berdiri di tempatnya dan tinggal dicatat server.
 function GAL.sentuh(warna, f, hc)
+    GAL.lepasTool()
+    task.wait(0.2)
+    -- Angkat sebentar lalu lepas di tempat, pakai kursor.
+    GAL.klikTahan(hc, 0.5)
+    if GAL.tunggu(function() return GAL.beres(warna) end, 2,
+        "sentuhan " .. warna) then
+        return true
+    end
+    -- Baru paketnya, kalau kursor tidak menghasilkan apa-apa.
     local kunci = "~s" .. tostring(f.Name)
     fire("Collect", kunci)
     task.wait(0.15)
     fire("GiveUpOwnership", hc, "~v-0.0001,-0.0001,0")
     return GAL.tunggu(function() return GAL.beres(warna) end, 2,
-        "sentuhan " .. warna)
+        "paket " .. warna)
 end
 
 -- Seretan penuh. Inilah cara merah di rekaman: Collect diulang sekitar tiga
@@ -5193,6 +5259,17 @@ end
 function GAL.seret(warna, f, hc, tp)
     local kunci = "~s" .. tostring(f.Name)
     GAL.kata("menyeret kotak " .. warna)
+    GAL.lepasTool()
+    task.wait(0.2)
+    -- Tahan lebih lama, lalu lepas sesudah pindah ke tempatnya.
+    GAL.klikTahan(hc, 0.4)
+    GAL.ke(tp + Vector3.new(0, 0, 6), 4)
+    task.wait(0.5)
+    GAL.klikTahan(hc, 0.6)
+    if GAL.tunggu(function() return GAL.beres(warna) end, 3,
+        "seretan kursor " .. warna) then
+        return true
+    end
     for _ = 1, 5 do
         if not GAL.on then return false end
         fire("Collect", kunci)
@@ -5262,8 +5339,15 @@ function GAL.tahapKotak()
             task.wait(1)
         end
     end
-    -- Penentunya bossnya muncul, bukan catatan kita sendiri.
-    return GAL.tunggu(function() return GAL.bossAda() end, 30, "boss")
+    -- Penentunya catatan warna kita sendiri, atau bossnya memang sudah ada.
+    -- Dulu tahap ini menunggu bossnya muncul, tapi bossnya baru lahir setelah
+    -- pemain mendekat, jadi larian diam di tempat. Sekarang begitu tiga warna
+    -- tercatat, tahap ini lulus dan tahap boss yang berangkat ke sana.
+    if GAL.bossAda() then return true end
+    for _, w in ipairs(GAL.warna) do
+        if not GAL.beres(w) then return false end
+    end
+    return true
 end
 
 -- 5. Boss. Senjata terkuat dipegang dulu, sama seperti tahap musuh di
@@ -5279,8 +5363,20 @@ function GAL.tahapBoss()
     end
     if not pos then return false end
     GAL.kata("menuju ruang boss")
-    GAL.ke(pos, 12)
-    task.wait(1.2)
+    -- Teleport langsung ke titik boss, diulang sampai benar-benar mendarat.
+    -- Tidak ada syarat musuh harus sudah kelihatan, karena bossnya justru
+    -- baru lahir sesudah pemain sampai di sana.
+    for _ = 1, 5 do
+        if not GAL.on then return false end
+        GAL.ke(pos, 12)
+        task.wait(0.8)
+        local hp = hrp()
+        if hp and (hp.Position - pos).Magnitude < 40 then break end
+    end
+    task.wait(1.5)
+    -- Bossnya lahir beberapa detik sesudah pemain sampai, jadi ditunggu dulu
+    -- supaya pembersihan tidak menyimpulkan ruangan sudah sepi.
+    GAL.tunggu(function() return GAL.bossAda() end, 20, "boss lahir")
     GAL.bersih(pos, 260, 5, "boss")
     return true
 end
@@ -5334,10 +5430,48 @@ end
 -- 8. Menunggu galeonnya tenggelam. Penandanya benda itu sendiri lenyap dari
 -- Workspace, bukan hitungan waktu dan bukan tulisan notifikasi. Hitungan
 -- mundurnya tetap dibaca, tapi hanya untuk ditampilkan di panel.
+-- Tempat menunggu adalah depan lonceng, 7 stud dari sana, bukan base.
+-- Sesudah keluar portal, karakter sempat tertarik balik ke titik boss, jadi
+-- posisinya dijaga: tiap beberapa detik diperiksa dan dikembalikan kalau
+-- sudah melenceng jauh atau naik lagi ke dalam galeon.
+function GAL.keLonceng()
+    local b = GAL.lonceng()
+    local pos = GAL.titik(b)
+    if not pos then return false end
+    local hp = hrp()
+    local arah = Vector3.new(0, 0, 7)
+    if hp then
+        local d = hp.Position - pos
+        d = Vector3.new(d.X, 0, d.Z)
+        if d.Magnitude > 1 then arah = d.Unit * 7 end
+    end
+    return GAL.ke(pos + arah, 5)
+end
+
 function GAL.tahapTenggelam()
-    GAL.kata("menunggu galeon tenggelam")
-    pcall(returnToBase)
-    return GAL.tunggu(function() return GAL.luar() == nil end, 600, "tenggelam")
+    GAL.kata("menunggu galeon tenggelam di depan lonceng")
+    GAL.keLonceng()
+    local b = GAL.lonceng()
+    local titikB = GAL.titik(b)
+    local cek = 0
+    while GAL.on do
+        if GAL.luar() == nil then return true end
+        local hp = hrp()
+        if hp and titikB then
+            local jauh = (hp.Position - titikB).Magnitude
+            if GAL.diDalam() or jauh > 60 then
+                GAL.kata("kembali ke depan lonceng")
+                GAL.keLonceng()
+            end
+        end
+        cek = cek + 1
+        if cek > 1200 then
+            GAL.kata("tenggelam tidak datang, mencoba ulang")
+            return false
+        end
+        task.wait(0.5)
+    end
+    return false
 end
 
 GAL.URUT = {
