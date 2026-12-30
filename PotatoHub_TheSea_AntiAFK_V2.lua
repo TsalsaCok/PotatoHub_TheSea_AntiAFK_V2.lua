@@ -2078,6 +2078,8 @@ local HID = {
     colArmorMin = "diamond",
     -- Level Boost FPS: ringan atau sedang. Permintaan 30 Desember 20:40.
     boostLevel = "sedang",
+    -- Gamma layar, 1 berarti normal. Permintaan 30 Desember 21:05.
+    gamma = 1,
     corruptTahap = "1",   -- tahap awal Corrupt Jalur Penuh -- ambang armor: auto, wooden, bronze, iron, warrior, diamond
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
@@ -5259,7 +5261,13 @@ function BOOST.ringan()
     L.bayang = Lighting.GlobalShadows
     pcall(function() Lighting.GlobalShadows = false end)
     for _, e in ipairs(Lighting:GetChildren()) do
-        if e:IsA("PostEffect") then
+        -- ColorCorrectionEffect sengaja dilewati. Game laut memakainya untuk
+        -- menurunkan kecerahan dan menaikkan kontras, jadi mematikannya
+        -- membuat layar jadi mentah dan menyilaukan, dilaporkan 30 Desember
+        -- 21:05. Efek ini sendiri hampir tidak makan tenaga, jadi hampir
+        -- tidak ada FPS yang didapat dari mematikannya. Efek gamma milik
+        -- script ikut terlindungi, karena jenisnya sama.
+        if e:IsA("PostEffect") and not e:IsA("ColorCorrectionEffect") then
             if e.Enabled then
                 L.pasca[#L.pasca+1] = e
                 pcall(function() e.Enabled = false end)
@@ -5385,6 +5393,63 @@ task.spawn(function()
                 BOOST.pulih()
             end
         end)
+        task.wait(0.5)
+    end
+end)
+
+
+-- ================= GAMMA =================
+-- Menggelapkan dunia 3D tanpa menyentuh panel, karena panel sebuah ScreenGui
+-- dan ScreenGui tidak kena ColorCorrection. Dua pengungkit dipakai bersama:
+-- ColorCorrectionEffect milik script sendiri, dan ExposureCompensation milik
+-- Lighting. Satu saja jangkauannya terlalu sempit untuk benar-benar terasa.
+function BOOST.gamma()
+    local g = tonumber(HID.gamma) or 1
+    if g < 0.3 then g = 0.3 end
+    if g > 1.5 then g = 1.5 end
+    if BOOST.expAsli == nil then
+        BOOST.expAsli = Lighting.ExposureCompensation
+    end
+
+    -- Tepat 1 berarti normal, dan efeknya dibuang sama sekali, bukan sekadar
+    -- disetel netral, supaya tidak ada sisa yang menempel di Lighting.
+    if math.abs(g - 1) < 0.01 then
+        if BOOST.gam then
+            pcall(function() BOOST.gam:Destroy() end)
+            BOOST.gam = nil
+        end
+        pcall(function() Lighting.ExposureCompensation = BOOST.expAsli end)
+        return
+    end
+
+    local e = BOOST.gam
+    if not (e and e.Parent) then
+        e = Instance.new("ColorCorrectionEffect")
+        e.Name = "ArchGamma"
+        e.Parent = Lighting
+        BOOST.gam = e
+    end
+    pcall(function()
+        e.Enabled = true
+        e.Brightness = (g - 1) * 0.5
+        e.Contrast = (1 - g) * 0.12
+        Lighting.ExposureCompensation = BOOST.expAsli + (g - 1) * 1.2
+    end)
+end
+
+function BOOST.gammaBuang()
+    if BOOST.gam then
+        pcall(function() BOOST.gam:Destroy() end)
+        BOOST.gam = nil
+    end
+    if BOOST.expAsli ~= nil then
+        pcall(function() Lighting.ExposureCompensation = BOOST.expAsli end)
+    end
+end
+
+task.spawn(function()
+    while alive do
+        pcall(BOOST.gamma)
         task.wait(0.5)
     end
 end)
@@ -7727,6 +7792,10 @@ tombol(pVisual, "Teleport ke Terumbu Terdekat", "pindah ke permukaan tepat di at
 judul(pVisual, "Lighting")
 saklar(pVisual, "NoFog", "No Fog", "kabut hilang, texture tetap utuh, jarak pandang terbuka")
 saklar(pVisual, "NoShadow", "No Shadow", "bayangan mati dan ambient naik, area gelap jadi terlihat")
+geser(pVisual, "Gamma",
+    "1,00 berarti normal, di bawahnya layar jadi lebih gelap, panel tidak ikut gelap",
+    0.3, 1.5, 0.05, function() return HID.gamma or 1 end,
+    function(v) HID.gamma = v end, "%.2f")
 
 judul(pVisual, "Boost FPS")
 saklar(pVisual, "BoostFPS", "Boost FPS",
@@ -7757,6 +7826,7 @@ KON.angka = {
     { "RANGE", 100, 5000, function() return RANGE end, function(v) RANGE = v end },
     { "IKAN_RANGE", 500, 20000, function() return IKAN.range end, function(v) IKAN.range = v end },
     { "fishAcak", 0, 1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end },
+    { "gamma", 0.3, 1.5, function() return HID.gamma end, function(v) HID.gamma = v end },
     { "colRange", 5, 200, function() return HID.colRange end, function(v) HID.colRange = v end },
     { "healAt", 30, 100, function() return HID.healAt end, function(v) HID.healAt = v end },
     { "tembus", 0, 0.9, function() return UIX.tembus end,
@@ -8421,6 +8491,7 @@ local function u()
     pcall(stopFly)
     pcall(function() BOOST.on = false end)
     pcall(BOOST.pulih)
+    pcall(BOOST.gammaBuang)
     pcall(fogRestore)
     pcall(shadowRestore)
     pcall(espClear)
