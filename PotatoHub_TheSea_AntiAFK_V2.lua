@@ -3146,10 +3146,12 @@ do
 
             korPapan.tekan = korPapan.tekan + 1
 
-            -- Jeda antar tekanan 0,77 detik, sama dengan hub lain di rekaman
-            -- 30 Desember 07:02. Waktu yang sudah terpakai menunggu umpan
-            -- balik ikut dihitung, jadi temponya tidak melar.
-            task.wait(0.4)
+            -- Jeda antar tekanan 0,9 detik, dipasang pengguna 30 Desember
+            -- 19:52 sesudah mencoba sendiri. Jeda ini dihitung sesudah
+            -- umpan balik tekanan datang, jadi jarak nyata dari tekanan ke
+            -- tekanan sekitar 1 detik, dekat dengan tempo peragaan di
+            -- monitor yang terukur 0,95 detik.
+            task.wait(0.9)
         end
         return true
     end
