@@ -41,6 +41,14 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
 local ALAG = { el = nil, elT = 0, antre = {}, utas = 8, antreMaks = 80,
                jatuh = 0, suaraMaks = 6 }
 
+-- Tombol pintas Fly didaftarkan di sini, di baris paling awal yang mungkin.
+-- Dulu letaknya di kaki file, jadi satu baris yang jatuh saat dimuat membawa
+-- serta tombol C dan B. Dilaporkan 30 Desember 16:00. Fitur Fly sendiri
+-- membaca S.Fly, jadi saklar ini tidak perlu menunggu apa pun lahir.
+bind(UIS.InputBegan, function(i, gp)
+    if not gp and i.KeyCode == Enum.KeyCode.C then S.Fly = not S.Fly end
+end)
+
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
 local ACT_WAIT   = 0.25
@@ -5612,6 +5620,22 @@ do
         TS:Create(orb, halus, { Size = UDim2.fromOffset(KECIL, KECIL) }):Play()
     end
 
+    -- B dan H juga dipindah ke sini, dengan alasan yang sama seperti C.
+    bind(UIS.InputBegan, function(i, gp)
+        if gp then return end
+        if i.KeyCode == Enum.KeyCode.B then
+            if UIX.kecil then
+                UIX.dariOrb()
+            elseif m.Visible then
+                UIX.keOrb()
+            else
+                m.Visible = true
+            end
+        elseif i.KeyCode == Enum.KeyCode.H then
+            hud.Visible = not hud.Visible
+        end
+    end)
+
     hit.MouseButton1Click:Connect(function()
         -- Geseran tidak boleh dihitung sebagai ketukan, jadi klik diabaikan
         -- kalau orbnya baru saja dipindahkan.
@@ -7714,20 +7738,31 @@ teks(infoCard, "ArchHub untuk 100 Days at Sea", 12, T.text, 14, 12, -20, true)
 teks(infoCard, "B menyembunyikan panel, C menyalakan terbang, End unload", 11, T.dim, 14, 32, -20)
 teks(infoCard, "Auto Shot mengirim paket yang bentuknya sama dengan tembakan manual", 11, T.dim, 14, 50, -20)
 
-pilih("main")
+-- Dua baris ini pun dibungkus. Keduanya berdiri di atas pendaftaran tombol
+-- pintas, jadi apa pun yang jatuh di sini ikut membawa tombol B dan C.
+do
+    local okP, errP = pcall(pilih, "main")
+    if not okP then warn("[ArchHub] pilih main: " .. tostring(errP)) end
+end
 if UIX.terapkan then pcall(UIX.terapkan) end
 
 -- Auto load. Dijalankan paling akhir supaya semua saklar dan slider sudah ada,
 -- jadi nilai yang dimuat langsung terlihat di panel.
-do
+-- Dibungkus pcall seluruhnya. Blok ini berdiri tepat di atas pendaftaran
+-- tombol pintas, jadi kalau satu nilai preset membuatnya berhenti, tombol B dan
+-- C ikut tidak pernah terdaftar. Dilaporkan 30 Desember 16:00.
+local okAuto, errAuto = pcall(function()
     local n = KON.autoNama()
     if n then
         KON.nama = n
         local ok, kenapa = KON.muat(n)
         say("auto load: %s", kenapa)
-        KON.segar()
+        pcall(KON.segar)
         for _, f in ipairs(repaints) do pcall(f) end
-        if UIX.lipatAwal then UIX.lipatAwal() end
+        if UIX.lipatAwal then
+            local ok3, err3 = pcall(UIX.lipatAwal)
+            if not ok3 then say("lipat awal gagal: %s", tostring(err3)) end
+        end
         -- laporan keadaan sesudah preset dipasang, supaya tidak perlu menebak
         if ok then
             local function w(b) return b and "ON" or "OFF" end
@@ -7735,7 +7770,8 @@ do
                 n, w(S.AutoShot), w(ROTASI_GUN), w(LAST_HIT), FINISH_NAMA, w(AUTO_EQUIP))
         end
     end
-end
+end)
+if not okAuto then say("auto load gagal: %s", tostring(errAuto)) end
 
 -- ---------- geser panel ----------
 do
@@ -7792,10 +7828,6 @@ do
         end)
     end)
 
-    -- Fly tetap bisa lewat tombol C seperti biasa.
-    bind(UIS.InputBegan, function(i, gp)
-        if not gp and i.KeyCode == Enum.KeyCode.C then S.Fly = not S.Fly end
-    end)
 end
 
 
@@ -7967,18 +7999,8 @@ bind(UIS.InputBegan, function(i, gp)
         if UIX.repaintAll then UIX.repaintAll() end
         say("%d fitur dimatikan", n)
     end
-    -- B sekarang mengecilkan dan membesarkan, bukan menyembunyikan panel.
-    -- Permintaan 30 Desember 03:14: satu tombol untuk alur minimize.
-    if not gp and i.KeyCode == Enum.KeyCode.B then
-        if UIX.kecil then
-            UIX.dariOrb()
-        elseif m.Visible then
-            UIX.keOrb()
-        else
-            m.Visible = true
-        end
-    end
-    if not gp and i.KeyCode == Enum.KeyCode.H then hud.Visible = not hud.Visible end
+    -- B, H, dan C didaftarkan lebih awal di atas. Yang tersisa di sini hanya
+    -- yang memang butuh u(), karena fungsi unload lahir tepat di atas baris ini.
     if not gp and i.KeyCode == Enum.KeyCode.End then u() end
 end)
 
