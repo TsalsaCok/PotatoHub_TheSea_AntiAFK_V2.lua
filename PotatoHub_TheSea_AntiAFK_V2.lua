@@ -6759,6 +6759,15 @@ judul(pMain, "Akses Cepat")
 -- dropdown Isi Akses Cepat di tab Config, jadi panel ikut kebiasaan pemakainya.
 do
     local f = kartu(pMain, 280)
+    -- Kartu ini memakai UIGridLayout, dan layout itu menata SEMUA anak kartu,
+    -- termasuk garis aksen tepi kiri bawaan kartu. Akibatnya garis itu menjadi
+    -- kepingan kuning sebesar satu petak di sudut kiri atas tiap kali kursor
+    -- lewat. Dilaporkan 30 Desember 17:14. Disembunyikan, karena yang hilang
+    -- cuma hiasan tepi untuk satu kartu ini saja.
+    do
+        local te = f:FindFirstChild("TepiAksen")
+        if te then te.Visible = false end
+    end
     local pad = Instance.new("UIPadding", f)
     pad.PaddingTop = UDim.new(0, 12)
     pad.PaddingLeft = UDim.new(0, 12)
@@ -6956,7 +6965,9 @@ gunFrame.Size = UDim2.new(1, 0, 0, 28)
 gunFrame.BackgroundColor3 = T.card
 gunFrame.BorderSizePixel = 0
 gunFrame.LayoutOrder = nextOrd()
-gunFrame.Parent = pCombat
+-- Ikut masuk ke kartu kelompoknya, sama seperti kartu lain, supaya daftar ini
+-- tidak berdiri di luar kotak kelompok.
+gunFrame.Parent = UIX.grup[pCombat] or pCombat
 Instance.new("UICorner", gunFrame).CornerRadius = UDim.new(0, 10)
 do
     local ly = Instance.new("UIListLayout", gunFrame)
@@ -7620,7 +7631,7 @@ KON.frame.Size = UDim2.new(1, 0, 0, 28)
 KON.frame.BackgroundColor3 = T.card
 KON.frame.BorderSizePixel = 0
 KON.frame.LayoutOrder = nextOrd()
-KON.frame.Parent = pConfig
+KON.frame.Parent = UIX.grup[pConfig] or pConfig
 Instance.new("UICorner", KON.frame).CornerRadius = UDim.new(0, 10)
 do
     local ly = Instance.new("UIListLayout", KON.frame)
