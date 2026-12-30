@@ -3751,6 +3751,15 @@ do
         -- yang kosong sesaat bukan berarti ruangannya sudah bersih; hanya
         -- gelombang terakhir yang membuka pintunya.
         local sebab = tunggu(600, function()
+            -- Gelombang berikutnya bisa muncul jauh dari titik tunggu, jadi
+            -- larian mendekat ke makhluk terdekat supaya auto shot sampai.
+            local m = musuhDekat(pos, 400)
+            if #m > 0 then
+                local hp = hrp()
+                if hp and (hp.Position - m[1].p).Magnitude > 120 then
+                    keTitik(m[1].p, 12)
+                end
+            end
             if pintu then return pintuBuka(pintu) or SIG.puzzle > awal end
             return SIG.puzzle > awal or musuhSisa(pos, 220) == 0
         end)
@@ -4189,6 +4198,24 @@ do
             local semi = (not S.CorruptRun) and S.AutoCorrupt
                 and (akar() ~= nil) and not jaSemiSelesai
             if not S.AutoCorrupt then jaSemiSelesai = false end
+            -- Semi menunggu dulu. Permintaan 30 Desember 09:12: pengguna
+            -- menyalakannya begitu masuk dungeon dan langsung terlempar ke
+            -- konsol satu, padahal pintu batunya belum ia ledakkan. Sekarang
+            -- semi baru bergerak kalau pintu ke peragaan satu sudah terbuka,
+            -- atau pemainnya memang sudah berdiri di dekat konsol itu, atau
+            -- tombol Lanjut Tahap ditekan.
+            if semi and jaTahap < SEMI_MULAI then
+                local hp = hrp()
+                local dekat = hp and (hp.Position - JA.kon1).Magnitude <= 130
+                if jaLanjut then
+                    jaLanjut = false
+                elseif not (pintuBuka("Console1Door") or dekat) then
+                    semi = false
+                    if jaPesan ~= "semi menunggu pintu peragaan 1 terbuka" then
+                        pesan("semi menunggu pintu peragaan 1 terbuka")
+                    end
+                end
+            end
             if (S.CorruptRun or semi) and not jaJalan then
                 local penuh = S.CorruptRun
                 jaJalan = true
