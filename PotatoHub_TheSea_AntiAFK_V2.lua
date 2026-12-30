@@ -5056,7 +5056,12 @@ function GAL.bossAda()
     for _, m in ipairs(cc and cc:GetChildren() or {}) do
         local hb = m:FindFirstChild("Hitbox") or m:FindFirstChild("HumanoidRootPart")
         local mp = hb and hb:IsA("BasePart") and hb.Position or GAL.titik(m)
-        if mp and (mp - bp).Magnitude <= 30 then return true end
+        -- Tingginya ikut diperiksa. Isi galeon berada 2000 stud di atas
+        -- dunia luar, jadi makhluk pulau tidak mungkin sejajar dengannya.
+        if mp and (mp - bp).Magnitude <= 30
+            and math.abs(mp.Y - bp.Y) <= 30 then
+            return true
+        end
     end
     return false
 end
@@ -5076,12 +5081,35 @@ end
 
 -- Membersihkan musuh di sekitar satu titik. Auto Shot yang menembak, tahap
 -- ini hanya mendekatkan pemain dan menunggu sampai sepi.
+-- Hanya penghuni galeon yang dihitung musuh. Makhluk pulau dan penyerang
+-- rakit sering ikut terbaca oleh pencari umum, padahal yang harus dihabisi
+-- cuma yang di dalam galeon. Penandanya nama berawalan Ghost, ditambah
+-- bossnya sendiri, yang namanya tidak memakai Ghost tapi berdiri di titik
+-- boss.
+function GAL.hantuDekat(pos, jangkauan)
+    local out = {}
+    local d = GAL.dalam()
+    local r3 = d and d:FindFirstChild("Room3EnemySpawns")
+    local bos = r3 and r3:FindFirstChild("Boss")
+    local bp = bos and GAL.titik(bos) or nil
+    local semua = DUNG.musuhDekat and DUNG.musuhDekat(pos, jangkauan) or {}
+    for _, a in ipairs(semua) do
+        local nm = string.lower(tostring(a.m.Name))
+        local hantu = string.find(nm, "ghost", 1, true) ~= nil
+        if not hantu and bp and (a.p - bp).Magnitude <= 30 then
+            hantu = true
+        end
+        if hantu then out[#out+1] = a end
+    end
+    return out
+end
+
 function GAL.bersih(pos, jangkauan, sepi, label)
     if DUNG.pegangSenjata then pcall(DUNG.pegangSenjata) end
     local kosongSejak = nil
     local mulai = os.clock()
     while GAL.on do
-        local m = DUNG.musuhDekat and DUNG.musuhDekat(pos, jangkauan) or {}
+        local m = GAL.hantuDekat(pos, jangkauan)
         if #m == 0 then
             kosongSejak = kosongSejak or os.clock()
             if (os.clock() - kosongSejak) >= (sepi or 4) then return true end
