@@ -3373,7 +3373,11 @@ do
     -- Sejak kapan larian dinyatakan berhenti padahal putarannya belum keluar.
     -- Dipakai untuk melepaskan larian yang tersangkut, lihat penjaga di bawah.
     local jaMatiSejak, jaPenuhSelesai = nil, false
-    local SIG = { warna = 0, puzzle = 0, ledak = 0, ledakPos = nil, boss = 0 }
+    -- bossN menghitung berapa bilah HP boss yang sudah muncul. Di rekaman
+    -- 30 Desember 07:02 ada tepat dua, detik 363,73 dan 370,03, yaitu fase
+    -- satu yang belum berevolusi dan fase dua yang berevolusi.
+    local SIG = { warna = 0, puzzle = 0, ledak = 0, ledakPos = nil,
+                  boss = 0, bossN = 0 }
     local sigPasang = false
 
     local function pesan(t)
@@ -3408,6 +3412,7 @@ do
                 end
             elseif a == "SetBossHealthbar" then
                 SIG.boss = os.clock()
+                SIG.bossN = SIG.bossN + 1
             elseif a == "ReplicateObject" and string.find(b, "Boss", 1, true) then
                 SIG.boss = os.clock()
             end
@@ -4203,17 +4208,28 @@ do
             end
             return false
         end
+        -- Permintaan 30 Desember 10:06: pulang benar-benar saat fase kedua
+        -- mati, bukan sesudah menunggu dua puluh detik. Jadi bilah HP-nya
+        -- dihitung. Begitu dua bilah sudah muncul dan tidak ada boss yang
+        -- hidup, larian langsung pulang dengan jeda dua detik saja sebagai
+        -- pemastian. Aturan dua puluh detik tetap ada sebagai jaring pengaman
+        -- kalau bilah keduanya tidak pernah terbaca. Jaring itu 8 detik atas
+        -- permintaan pengguna 30 Desember 10:08, masih di atas jarak enam
+        -- detik antara kedua bilah yang terukur di rekaman.
         local fase = 1
+        local awalN = SIG.bossN
         local sebab = tunggu(1200, function()
             if bossHidup() then
-                if (os.clock() - SIG.boss) < 3 and fase == 1 then
+                if SIG.bossN - awalN >= 2 and fase == 1 then
                     fase = 2
                     pesan("boss fase dua, yang berevolusi")
                 end
                 return false
             end
-            -- kosong, tapi fase berikutnya bisa menyusul
-            return (os.clock() - SIG.boss) > 20
+            if SIG.bossN - awalN >= 2 then
+                return (os.clock() - SIG.boss) > 2
+            end
+            return (os.clock() - SIG.boss) > 8
         end)
         pesan("boss: " .. sebab)
         local api = titikAntar("bonfire")
