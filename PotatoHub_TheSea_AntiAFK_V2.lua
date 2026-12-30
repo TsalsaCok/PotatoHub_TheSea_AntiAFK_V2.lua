@@ -30,7 +30,7 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             -- teka-teki dungeon Corrupt
             AutoCorrupt=false, CorruptESP=false,
             CorruptRun=false,
-            AntiLag=false }
+            AntiLag=false, BoostFPS=false }
 
 -- Anti Lag. Permintaan 30 Desember 15:53: saat Auto Shot menyala, musuh terasa
 -- berat. Beratnya datang dari tiga tempat, dan tidak satu pun dari jumlah
@@ -2076,6 +2076,8 @@ local HID = {
     -- ke 15 supaya dekat dengan batas aslinya tanpa terlalu mepet.
     colRange = 15,      -- jangkauan Auto Collect
     colArmorMin = "diamond",
+    -- Level Boost FPS: ringan atau sedang. Permintaan 30 Desember 20:40.
+    boostLevel = "sedang",
     corruptTahap = "1",   -- tahap awal Corrupt Jalur Penuh -- ambang armor: auto, wooden, bronze, iron, warrior, diamond
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
@@ -5213,6 +5215,180 @@ task.spawn(function()
     end
 end)
 
+-- ================= BOOST FPS =================
+-- Berbeda dari Anti Lag, yang cuma hidup selagi Auto Shot menyala dan hanya
+-- memangkas efek yang baru lahir, Boost FPS berlaku kapan saja dan juga
+-- menyentuh yang sudah ada. Permintaan 30 Desember 20:40.
+--
+-- Semua yang diubah dicatat nilai aslinya, jadi mematikan saklarnya
+-- mengembalikan keadaan tanpa perlu rejoin.
+--
+-- Satu hal yang tidak pernah disentuh di level mana pun: isi folder Puzzles
+-- di dungeon Corrupt. Pemecah peragaan membaca kotak di Screen.SurfaceGui.Menu
+-- dan lampunya ikut jadi penanda, jadi mematikannya akan merusak fitur yang
+-- justru baru dibenahi.
+local BOOST = { on = false, lvl = nil, lite = nil, efek = {}, lampu = {},
+                fps = 0, nF = 0, nT = 0 }
+
+function BOOST.puzzle()
+    local ic = Workspace:FindFirstChild("IslandContainer")
+    local cd = ic and ic:FindFirstChild("CorruptDungeon")
+    return cd and cd:FindFirstChild("Puzzles") or nil
+end
+
+function BOOST.matikan(d, pz)
+    if pz and d:IsDescendantOf(pz) then return end
+    if d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam")
+        or d:IsA("Smoke") or d:IsA("Fire") or d:IsA("Sparkles") then
+        if d.Enabled then
+            BOOST.efek[#BOOST.efek+1] = d
+            pcall(function() d.Enabled = false end)
+        end
+    elseif d:IsA("PointLight") or d:IsA("SpotLight") or d:IsA("SurfaceLight") then
+        if d.Enabled then
+            BOOST.lampu[#BOOST.lampu+1] = d
+            pcall(function() d.Enabled = false end)
+        end
+    end
+end
+
+-- Level ringan. Lighting, air, dan kualitas render.
+function BOOST.ringan()
+    if BOOST.lite then return end
+    local L = { pasca = {}, udara = {} }
+    L.bayang = Lighting.GlobalShadows
+    pcall(function() Lighting.GlobalShadows = false end)
+    for _, e in ipairs(Lighting:GetChildren()) do
+        if e:IsA("PostEffect") then
+            if e.Enabled then
+                L.pasca[#L.pasca+1] = e
+                pcall(function() e.Enabled = false end)
+            end
+        elseif e:IsA("Atmosphere") then
+            L.udara[#L.udara+1] = { e = e, d = e.Density, g = e.Glare }
+            pcall(function() e.Density = 0; e.Glare = 0 end)
+        end
+    end
+
+    local tr = Workspace:FindFirstChildOfClass("Terrain")
+    if tr then
+        L.air = { gel = tr.WaterWaveSize, laju = tr.WaterWaveSpeed,
+                  pantul = tr.WaterReflectance, hias = tr.Decoration }
+        pcall(function()
+            tr.WaterWaveSize = 0
+            tr.WaterWaveSpeed = 0
+            tr.WaterReflectance = 0
+            tr.Decoration = false
+        end)
+    end
+
+    pcall(function()
+        local st = settings()
+        local r = st and st.Rendering
+        if r then
+            L.mutu = r.QualityLevel
+            r.QualityLevel = Enum.QualityLevel.Level01
+        end
+    end)
+
+    BOOST.lite = L
+end
+
+function BOOST.pulihRingan()
+    local L = BOOST.lite
+    if not L then return end
+    BOOST.lite = nil
+    pcall(function() Lighting.GlobalShadows = L.bayang end)
+    for _, e in ipairs(L.pasca) do
+        pcall(function() e.Enabled = true end)
+    end
+    for _, u in ipairs(L.udara) do
+        pcall(function() u.e.Density = u.d; u.e.Glare = u.g end)
+    end
+    local tr = Workspace:FindFirstChildOfClass("Terrain")
+    if tr and L.air then
+        pcall(function()
+            tr.WaterWaveSize = L.air.gel
+            tr.WaterWaveSpeed = L.air.laju
+            tr.WaterReflectance = L.air.pantul
+            tr.Decoration = L.air.hias
+        end)
+    end
+    if L.mutu then
+        pcall(function()
+            local st = settings()
+            if st and st.Rendering then st.Rendering.QualityLevel = L.mutu end
+        end)
+    end
+end
+
+-- Level sedang. Satu sapuan ke seluruh Workspace, dicicil per 400 benda
+-- supaya layar tidak membeku saat saklarnya baru dinyalakan.
+function BOOST.sapu()
+    local pz = BOOST.puzzle()
+    local semua = Workspace:GetDescendants()
+    for i = 1, #semua do
+        if not BOOST.on then return end
+        pcall(BOOST.matikan, semua[i], pz)
+        if i % 400 == 0 then task.wait() end
+    end
+end
+
+function BOOST.pulihSapu()
+    for _, d in ipairs(BOOST.efek) do
+        pcall(function() if d.Parent then d.Enabled = true end end)
+    end
+    for _, d in ipairs(BOOST.lampu) do
+        pcall(function() if d.Parent then d.Enabled = true end end)
+    end
+    BOOST.efek, BOOST.lampu = {}, {}
+end
+
+function BOOST.pulih()
+    BOOST.pulihRingan()
+    BOOST.pulihSapu()
+end
+
+-- Yang lahir sesudah sapuan ikut dipangkas, selama level sedang menyala.
+bind(Workspace.DescendantAdded, function(d)
+    if not (BOOST.on and BOOST.lvl == "sedang") then return end
+    pcall(BOOST.matikan, d, BOOST.puzzle())
+end)
+
+-- Penghitung FPS untuk baris kaki panel.
+bind(RunS.Heartbeat, function()
+    BOOST.nF = BOOST.nF + 1
+    local now = os.clock()
+    local lama = now - BOOST.nT
+    if lama >= 1 then
+        BOOST.fps = BOOST.nF / lama
+        BOOST.nF, BOOST.nT = 0, now
+    end
+end)
+
+task.spawn(function()
+    while alive do
+        pcall(function()
+            local mau = S.BoostFPS
+            local lvl = tostring(HID.boostLevel or "sedang")
+            if mau and BOOST.on and lvl ~= BOOST.lvl then
+                -- Level diganti selagi menyala: dipulihkan dulu, lalu
+                -- putaran berikutnya memasangnya lagi dengan level baru.
+                BOOST.on = false
+                BOOST.pulih()
+            elseif mau and not BOOST.on then
+                BOOST.on, BOOST.lvl = true, lvl
+                BOOST.ringan()
+                if lvl == "sedang" then BOOST.sapu() end
+            elseif BOOST.on and not mau then
+                BOOST.on = false
+                BOOST.pulih()
+            end
+        end)
+        task.wait(0.5)
+    end
+end)
+
 -- ================= ANTI LAG, SISI TAMPILAN =================
 -- Tiap paket yang lolos membuat server memunculkan kilatan, suara, dan partikel
 -- di klien. Damage dihitung sepenuhnya di server, jadi memangkas semua ini tidak
@@ -5564,6 +5740,7 @@ UIX.nama = {
     Speed = "Speed", ESP = "Item ESP", PlayerESP = "Player ESP",
     FishESP = "Fish Finder", ReefESP = "ESP Terumbu", NoFog = "No Fog",
     NoShadow = "No Shadow", ExploitWeapon = "Exploit Weapon",
+    BoostFPS = "Boost FPS",
 }
 UIX.modeTampil = function()
     if UIX.diam[mode] then return "siap" end
@@ -7551,6 +7728,15 @@ judul(pVisual, "Lighting")
 saklar(pVisual, "NoFog", "No Fog", "kabut hilang, texture tetap utuh, jarak pandang terbuka")
 saklar(pVisual, "NoShadow", "No Shadow", "bayangan mati dan ambient naik, area gelap jadi terlihat")
 
+judul(pVisual, "Boost FPS")
+saklar(pVisual, "BoostFPS", "Boost FPS",
+    "memangkas yang digambar tiap frame, semuanya kembali begitu saklarnya dimatikan")
+dropdown(pVisual, "Level Boost",
+    "ringan: lighting, air, dan kualitas render. sedang: ditambah semua partikel dan lampu hias",
+    { { "ringan", "Ringan" }, { "sedang", "Sedang" } },
+    function() return HID.boostLevel or "sedang" end,
+    function(v) HID.boostLevel = v end)
+
 -- Config
 -- ================= PRESET CONFIG =================
 -- Semua setelan bisa disimpan ke file lalu dimuat lagi. Isi file di disk adalah
@@ -7957,6 +8143,7 @@ dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di kisi halaman Ma
       { "ESP", "Item ESP" }, { "PlayerESP", "Player ESP" },
       { "FishESP", "Fish Finder" }, { "ReefESP", "ESP Terumbu" },
       { "NoFog", "No Fog" }, { "NoShadow", "No Shadow" },
+      { "BoostFPS", "Boost FPS" },
       { "ExploitWeapon", "Exploit Weapon" } },
     function(k) return UIX.pin[k] == true end,
     function(k, v)
@@ -8206,7 +8393,8 @@ bind(RunS.Heartbeat, function()
         UIX.kakiTxt.Text = string.format(
             '%sHP</font> %s/%s   %sFOOD</font> %d   %sO2</font> %d'
             .. '   %sJALAN</font> %d   %sTERBANG</font> %d%s'
-            .. '   %sLOMPAT</font> %d   %sSTREAK</font> %d   %sAKTIF</font> %d',
+            .. '   %sLOMPAT</font> %d   %sSTREAK</font> %d'
+            .. '   %sFPS</font> %d   %sAKTIF</font> %d',
             abu, h and tostring(math.floor(h.Health)) or "-",
             h and tostring(math.floor(h.MaxHealth)) or "-",
             abu, math.floor(tonumber(att("Food")) or 0),
@@ -8216,6 +8404,7 @@ bind(RunS.Heartbeat, function()
             S.Fly and " ON" or "",
             abu, lompat,
             abu, math.floor(tonumber(att("Streak")) or 0),
+            abu, math.floor(BOOST.fps or 0),
             abu, nyala)
         UIX.kakiTitik.BackgroundColor3 = (nyala > 0) and T.acc or T.off
     end
@@ -8230,6 +8419,8 @@ local function u()
     alive = false
     for k in pairs(S) do S[k] = false end
     pcall(stopFly)
+    pcall(function() BOOST.on = false end)
+    pcall(BOOST.pulih)
     pcall(fogRestore)
     pcall(shadowRestore)
     pcall(espClear)
