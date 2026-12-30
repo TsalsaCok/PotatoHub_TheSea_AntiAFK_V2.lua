@@ -7384,11 +7384,46 @@ local function teks(parent, txt, size, warna, x, y, w, tebal)
     return l
 end
 
+-- Keterangan fitur. Dulu dipotong di ujung kartu karena satu baris dan
+-- TextTruncate, jadi kalimat panjang hilang separuh. Sekarang ia membungkus
+-- ke beberapa baris, kartunya ikut bertambah tinggi, dan benda yang berdiri
+-- di bawah keterangan digeser turun sebanyak tambahannya. Lebar kartu bisa
+-- berubah, jadi perhitungannya diulang tiap kali tinggi teksnya berubah.
+local function ketTeks(f, txt, x, y, w)
+    local l = teks(f, txt, 11, T.dim, x, y, w)
+    l.TextTruncate = Enum.TextTruncate.None
+    l.TextWrapped = true
+    l.TextYAlignment = Enum.TextYAlignment.Top
+    l.AutomaticSize = Enum.AutomaticSize.Y
+    local satu = l.Size.Y.Offset
+    local lalu = 0
+    local batas = y + satu
+    local function atur()
+        local tambah = math.max(0, l.AbsoluteSize.Y - satu)
+        local beda = tambah - lalu
+        if math.abs(beda) < 1 then return end
+        lalu = tambah
+        f.Size = UDim2.new(1, 0, 0, f.Size.Y.Offset + beda)
+        for _, b in ipairs(f:GetChildren()) do
+            if b ~= l and b:IsA("GuiObject")
+                and b.Position.Y.Scale == 0
+                and b.Position.Y.Offset >= batas then
+                b.Position = b.Position + UDim2.fromOffset(0, beda)
+            end
+        end
+    end
+    bind(l:GetPropertyChangedSignal("AbsoluteSize"), atur)
+    -- Ditunda satu giliran, supaya benda lain di kartu itu sudah lahir dan
+    -- ikut tergeser.
+    task.defer(atur)
+    return l
+end
+
 -- saklar on/off, sama gayanya dengan yang di gambar
 local function saklar(page, key, nama, ket)
     local f = kartu(page, ket and 58 or 44)
     local judulTxt = teks(f, nama, 13, T.text, 14, ket and 10 or 14, -80, true)
-    if ket then teks(f, ket, 11, T.dim, 14, 30, -80) end
+    if ket then ketTeks(f, ket, 14, 30, -80) end
 
     local track = Instance.new("Frame")
     track.Size = UDim2.fromOffset(42, 22)
@@ -7470,7 +7505,7 @@ end
 local function saklarVar(page, nama, ket, ambil, pasang)
     local f = kartu(page, ket and 58 or 44)
     local judulTxt = teks(f, nama, 13, T.text, 14, ket and 10 or 14, -80, true)
-    if ket then teks(f, ket, 11, T.dim, 14, 30, -80) end
+    if ket then ketTeks(f, ket, 14, 30, -80) end
 
     local track = Instance.new("Frame")
     track.Size = UDim2.fromOffset(42, 22)
@@ -7523,7 +7558,7 @@ local function dropdown(page, nama, ket, opsi, ambil, pasang, banyak)
     local f = kartu(page, tinggiTutup)
     local dasar = f.Size.Y.Offset
     teks(f, nama, 13, T.text, 14, 10, -150, true)
-    if ket then teks(f, ket, 11, T.dim, 14, 30, -150) end
+    if ket then ketTeks(f, ket, 14, 30, -150) end
 
     local tombolPilih = Instance.new("TextButton")
     tombolPilih.Size = UDim2.fromOffset(132, 28)
@@ -7676,7 +7711,7 @@ end
 local function geser(page, nama, ket, minV, maxV, langkah, ambil, pasang, format)
     local f = kartu(page, ket and 72 or 58)
     teks(f, nama, 13, T.text, 14, ket and 10 or 10, -190, true)
-    if ket then teks(f, ket, 11, T.dim, 14, 28, -190) end
+    if ket then ketTeks(f, ket, 14, 28, -190) end
 
     -- Nilai ditaruh di kepingan sendiri, diapit tombol minus dan plus. Menyeret
     -- rel bagus untuk perubahan besar, tapi untuk menggeser satu langkah saja
@@ -7809,7 +7844,7 @@ local function tombol(page, nama, ket, fn)
     if ket then
         b.TextYAlignment = Enum.TextYAlignment.Top
         local pd = Instance.new("UIPadding", b); pd.PaddingTop = UDim.new(0, 10)
-        teks(f, ket, 11, T.dim, 14, 32, -20)
+        ketTeks(f, ket, 14, 32, -20)
     end
     b.MouseEnter:Connect(function() f.BackgroundColor3 = T.card2 end)
     b.MouseLeave:Connect(function() f.BackgroundColor3 = T.card end)
