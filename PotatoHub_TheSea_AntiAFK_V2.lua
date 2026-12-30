@@ -4894,7 +4894,7 @@ end
 --   galeon lenyap dari Workspace, barulah lonceng boleh dibunyikan lagi
 local GAL = { on = false, jalan = false, tahap = 0, pesan = "mati",
               sisa = "-", putaran = 0, warna = { "Red", "Green", "Blue" },
-              cocok = {}, dengarCP = nil, titikTunggu = nil }
+              cocok = {}, dengarCP = nil, titikTunggu = nil, geserBoss = nil }
 
 function GAL.kata(t)
     GAL.pesan = t
@@ -5393,6 +5393,64 @@ end
 
 -- 5. Boss. Senjata terkuat dipegang dulu, sama seperti tahap musuh di
 -- larian Corrupt.
+GAL.BERKAS = "ArchHub/galeon_titik_boss.txt"
+
+function GAL.simpanBoss()
+    if not (typeof(writefile) == "function") then return end
+    local g = GAL.geserBoss
+    if not g then return end
+    pcall(function()
+        if typeof(isfolder) == "function" and typeof(makefolder) == "function"
+            and not isfolder("ArchHub") then
+            makefolder("ArchHub")
+        end
+        writefile(GAL.BERKAS,
+            string.format("%.3f,%.3f,%.3f", g.X, g.Y, g.Z))
+    end)
+end
+
+function GAL.muatBoss()
+    if GAL.geserBoss then return GAL.geserBoss end
+    if not (typeof(readfile) == "function" and typeof(isfile) == "function") then
+        return nil
+    end
+    local ok, isi = pcall(function()
+        if isfile(GAL.BERKAS) then return readfile(GAL.BERKAS) end
+        return nil
+    end)
+    if not (ok and isi) then return nil end
+    local x, y, z = string.match(tostring(isi),
+        "(-?[%d%.]+),(-?[%d%.]+),(-?[%d%.]+)")
+    if not x then return nil end
+    GAL.geserBoss = Vector3.new(tonumber(x), tonumber(y), tonumber(z))
+    return GAL.geserBoss
+end
+
+-- Petaknya disimpan sebagai geseran dari pangkal GhostGalleonInterior, bukan
+-- koordinat mentah, supaya tetap benar kalau suatu saat galeonnya lahir di
+-- tempat lain.
+function GAL.rekamBoss()
+    local hp = hrp()
+    local d = GAL.dalam()
+    local pangkal = GAL.titik(d)
+    if not (hp and pangkal) then
+        say("galeon: berdirilah di dalam galeon dulu")
+        return false
+    end
+    GAL.geserBoss = hp.Position - pangkal
+    GAL.simpanBoss()
+    say("galeon: petak pemicu boss direkam")
+    return true
+end
+
+function GAL.titikBoss()
+    local g = GAL.geserBoss or GAL.muatBoss()
+    local d = GAL.dalam()
+    local pangkal = GAL.titik(d)
+    if g and pangkal then return pangkal + g end
+    return nil
+end
+
 function GAL.tahapBoss()
     local d = GAL.dalam()
     local r3 = d and d:FindFirstChild("Room3EnemySpawns")
@@ -5408,7 +5466,7 @@ function GAL.tahapBoss()
     -- titik boss. Jadi tidak perlu ditempuh bertahap sama sekali.
     local sudah = function() return GAL.bossAda() end
     local ex = d and d:FindFirstChild("ExitPortal")
-    local turun = GAL.titik(ex) or pos
+    local turun = GAL.titikBoss() or GAL.titik(ex) or pos
     GAL.kata("teleport ke petak pemicu boss")
     for _ = 1, 6 do
         if not GAL.on then return false end
@@ -8256,6 +8314,9 @@ end
 judul(pCorrupt, "Galeon Hantu")
 saklar(pCorrupt, "GalleonRun", "Galeon Jalur Penuh",
     "lonceng, geladak, penjaga, kotak warna, boss, hadiah, keluar, lalu menunggu tenggelam, berputar sendiri")
+tombol(pCorrupt, "    Rekam Petak Pemicu Boss",
+    "berdirilah di petak tempat boss ter-trigger, lalu tekan ini sekali; petaknya diingat sampai seterusnya",
+    function() GAL.rekamBoss() end)
 
 -- Kartu tahap galeon. Lariannya berputar jauh dari pandangan pemain, jadi
 -- tahap keberapa dan sisa hitungan mundurnya harus kelihatan.
