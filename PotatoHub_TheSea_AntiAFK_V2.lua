@@ -3087,7 +3087,8 @@ do
     -- Papan baca untuk panel. Pemecahnya bekerja jauh dari pandangan
     -- pemain, jadi apa yang dibacanya dan sudah berapa tombol ditekan
     -- harus kelihatan, seperti permintaan 30 Desember 19:15.
-    local korPapan = { konsol = "-", warna = "-", tekan = 0, total = 0 }
+    local korPapan = { konsol = "-", warna = "-", tekan = 0, total = 0,
+                       tempo = 0 }
 
     local function korAkar()
         local ic = Workspace:FindFirstChild("IslandContainer")
@@ -3116,6 +3117,16 @@ do
         local k = korKonsol[p]
         korPapan.tekan = 0
         korPapan.total = #urut
+
+        -- Tempo tekanan disamakan dengan tempo peragaan di monitor,
+        -- permintaan 30 Desember 19:32. Jaraknya diukur sendiri dari
+        -- peragaan yang baru saja dibaca, jadi kalau game melambat atau
+        -- mempercepat temponya ikut. Kalau belum ada ukuran, dipakai 0,95
+        -- detik, jarak dari mulai ke mulai yang terekam di dump_console.
+        local tempo = k and k.tempo or 0.95
+        if tempo < 0.6 then tempo = 0.6 end
+        if tempo > 1.6 then tempo = 1.6 end
+        korPapan.tempo = tempo
         for _, n in ipairs(urut) do
             if not S.AutoCorrupt then return false end
             local pr = korPrompt(p, n)
@@ -3129,6 +3140,7 @@ do
             end
 
             local sebelum = k and k.umpan[n] or 0
+            local mulaiTekan = os.clock()
             pcall(fireproximityprompt, pr)
 
             -- Tunggu kedipan pendek sebagai tanda tekanan diterima. Kalau
@@ -3146,10 +3158,11 @@ do
 
             korPapan.tekan = korPapan.tekan + 1
 
-            -- Jeda antar tekanan 0,77 detik, sama dengan hub lain di rekaman
-            -- 30 Desember 07:02. Waktu yang sudah terpakai menunggu umpan
-            -- balik ikut dihitung, jadi temponya tidak melar.
-            task.wait(0.4)
+            -- Waktu yang sudah terpakai menunggu umpan balik ikut dihitung,
+            -- jadi jarak dari tekanan ke tekanan persis setempo peragaan,
+            -- tidak melar dan tidak menumpuk.
+            local sisa = tempo - (os.clock() - mulaiTekan)
+            if sisa > 0 then task.wait(sisa) end
         end
         return true
     end
@@ -3234,6 +3247,17 @@ do
                     local lama = kini - mulai
                     if lama >= 0.32 then
                         if not k.sibuk then
+                            -- Jarak dari padam ke padam sama dengan jarak
+                            -- dari nyala ke nyala, jadi ini tempo peragaan.
+                            local lalu = k.akhir
+                            if lalu > 0 then
+                                local jarak = kini - lalu
+                                if jarak > 0.5 and jarak < 2 then
+                                    k.tempo = k.tempo
+                                        and (k.tempo * 0.6 + jarak * 0.4)
+                                        or jarak
+                                end
+                            end
                             k.urut[#k.urut+1] = n
                             k.akhir = kini
                             korPesan = string.format("membaca urutan, %d warna", #k.urut)
@@ -3291,24 +3315,48 @@ do
         local k = korDengar(p)
         if k.sibuk or #k.urut == 0 then return end
 
-        -- Peragaan dianggap selesai kalau 1,2 detik tidak ada nyala baru.
-        -- Jarak antar nyala yang terekam 0,9 sampai 1,0 detik dari mulai ke
-        -- mulai, jadi angka ini longgar tanpa ikut menunggu babak berikutnya.
-        if (os.clock() - k.akhir) <= 1.2 then return end
+        -- Tiap babak mengulang urutan yang sudah terbukti benar lalu menambah
+        -- satu warna. Terbaca jelas di dump_console: 2, lalu 2-4, lalu
+        -- 2-4-4, lalu 2-4-4-2. Jadi panjang peragaan babak ini sudah
+        -- diketahui sebelum dibaca, dan itu dipakai sebagai penentu kapan
+        -- menekan.
+        local harus = #k.benar + 1
+        local diam = os.clock() - k.akhir
+
+        if #k.urut >= harus then
+            -- Jumlahnya sudah lengkap. Cukup menunggu 0,6 detik sunyi untuk
+            -- memastikan peragaannya memang habis, karena jarak antar nyala
+            -- di dalam satu peragaan cuma sekitar 0,35 detik dari padam ke
+            -- nyala berikutnya.
+            if diam <= 0.6 then return end
+        else
+            -- Belum lengkap. Dulu bacaan dibuang setelah 1,2 detik sunyi,
+            -- dan itulah sebab panel sempat melaporkan bacaan cuma 3 dari 7
+            -- warna pada 30 Desember 19:32. Peragaan tujuh warna makan waktu
+            -- sekitar tujuh detik, dan satu sendatan di tengahnya memotong
+            -- bacaan di situ juga. Sekarang ditunggu 2,5 detik, jauh di atas
+            -- jarak antar nyala, jadi sendatan biasa tidak lagi memotong.
+            if diam <= 2.5 then return end
+            korPesan = string.format("bacaan cuma %d dari %d warna, menunggu peragaan ulang",
+                #k.urut, harus)
+            k.urut = {}
+            k.akhir = 0
+            korPapan.warna = "-"
+            korPapan.total = 0
+            return
+        end
 
         local urut = k.urut
         k.urut = {}
 
-        -- Tiap babak mengulang urutan yang sudah terbukti benar lalu menambah
-        -- satu warna. Terbaca jelas di dump_console: 2, lalu 2-4, lalu
-        -- 2-4-4, lalu 2-4-4-2. Jadi bacaan yang lebih pendek dari yang
-        -- seharusnya berarti ada yang terlewat, dan lebih baik tidak menekan
-        -- apa pun daripada menekan urutan cacat. Teka-tekinya akan mengulang
-        -- peragaan, paling lama satu babak terbuang.
-        local harus = #k.benar + 1
-        if #urut < harus then
-            korPesan = string.format("bacaan cuma %d dari %d warna, menunggu peragaan ulang",
+        -- Kelebihan warna berarti ada yang ikut terbaca dari luar peragaan.
+        -- Lebih baik menunggu peragaan ulang daripada menekan urutan cacat.
+        if #urut > harus then
+            korPesan = string.format("bacaan %d warna, seharusnya %d, menunggu peragaan ulang",
                 #urut, harus)
+            k.akhir = 0
+            korPapan.warna = "-"
+            korPapan.total = 0
             return
         end
 
@@ -3419,6 +3467,7 @@ do
                     korPapan.warna = "-"
                     korPapan.tekan = 0
                     korPapan.total = 0
+                    korPapan.tempo = 0
                     task.wait(0.6)
                     return
                 end
@@ -7255,7 +7304,8 @@ do
         end
         lk.Text = "Konsol : " .. tostring(d.konsol)
         lw.Text = "Warna : " .. tostring(d.warna)
-        lt.Text = string.format("Tekan : %d dari %d", d.tekan or 0, d.total or 0)
+        lt.Text = string.format("Tekan : %d dari %d . jeda %.2f d",
+            d.tekan or 0, d.total or 0, d.tempo or 0)
         lw.TextColor3 = (d.warna ~= "-") and T.acc or T.dim
     end
 end
