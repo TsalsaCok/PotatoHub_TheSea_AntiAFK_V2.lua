@@ -3102,11 +3102,13 @@ do
         return b and b:FindFirstChildWhichIsA("ProximityPrompt", true)
     end
 
-    -- Menekan urutan yang sudah dibaca. Jeda antar tekanan 0,77 detik, sama
-    -- persis dengan hub lain di rekaman 30 Desember 07:02, yang jaraknya
-    -- tetap 0,76 sampai 0,77 detik dari tekanan pertama sampai kesembilan.
-    -- Sebelumnya 0,55 detik, dan itu kadang mendahului server.
+    -- Menekan urutan yang sudah dibaca, satu tombol satu tekanan, lalu
+    -- menunggu umpan baliknya. Terukur di dump_console 30 Desember 18:44:
+    -- tiap tombol yang benar-benar tertekan membuat kotaknya di layar
+    -- berkedip pendek, 0,05 sampai 0,15 detik. Jadi tekanan yang hilang
+    -- karena jarak atau lag bisa dikenali, dan diulang sekali.
     local function korTekan(p, urut)
+        local k = korKonsol[p]
         for _, n in ipairs(urut) do
             if not S.AutoCorrupt then return false end
             local pr = korPrompt(p, n)
@@ -3118,71 +3120,162 @@ do
                 korPesan = "executor ini tidak punya fireproximityprompt"
                 return false
             end
+
+            local sebelum = k and k.umpan[n] or 0
             pcall(fireproximityprompt, pr)
-            task.wait(0.77)
+
+            -- Tunggu kedipan pendek sebagai tanda tekanan diterima. Kalau
+            -- tidak datang dalam 0,4 detik, tekan sekali lagi.
+            local sampai = os.clock() + 0.4
+            while os.clock() < sampai do
+                if k and k.umpan[n] > sebelum then break end
+                task.wait(0.03)
+            end
+            if k and k.umpan[n] <= sebelum then
+                korPesan = "tekanan " .. tostring(n) .. " tidak terbaca, diulang"
+                pcall(fireproximityprompt, pr)
+                task.wait(0.3)
+            end
+
+            -- Jeda antar tekanan 0,77 detik, sama dengan hub lain di rekaman
+            -- 30 Desember 07:02. Waktu yang sudah terpakai menunggu umpan
+            -- balik ikut dihitung, jadi temponya tidak melar.
+            task.wait(0.4)
         end
         return true
     end
 
-    local function korJaga(p)
+    -- Pembaca peragaan. Dulu keadaan layar diintip tiap 0,06 detik, dan satu
+    -- sendatan klien saja membuat satu warna hilang tanpa ketahuan. Sekarang
+    -- tiap kotak dipasangi pendengar perubahan, jadi tiap nyala pasti sampai.
+    --
+    -- Dua hal lain yang terbaca di dump_console dan dipakai di sini:
+    --   Nyala peragaan 0,58 sampai 0,67 detik, nyala umpan balik tekanan
+    --   cuma 0,05 sampai 0,15 detik. Jadi tekanan sendiri tidak lagi
+    --   mencemari bacaan, dan pembekuan bacaan yang dulu bisa dibuang.
+    --
+    --   Hasil tiap babak diumumkan: keempat kotak berkedip serempak dengan
+    --   satu warna, hijau murni berarti benar dan merah berarti salah. Kotak
+    --   nomor 2 yang dibaca, karena warna aslinya kuning, jadi berubah jadi
+    --   merah maupun hijau sama-sama berarti pengumuman.
+    local function korDengar(p)
         local k = korKonsol[p]
         if not k then
-            k = { nyala = {}, urut = {}, akhir = 0, sibuk = false, abai = 0 }
+            k = { on = {}, umpan = { 0, 0, 0, 0 }, urut = {}, benar = {},
+                  akhir = 0, sibuk = false, dengar = false, kirim = nil }
             korKonsol[p] = k
         end
+        if k.dengar then return k end
         local menu = korMenu(p)
-        if not menu then return end
+        if not menu then return k end
 
-        local kini = os.clock()
-        local baru = {}
         for n = 1, 4 do
             local sel = menu:FindFirstChild(tostring(n))
             if sel and sel:IsA("GuiObject") then
-                local hidup = sel.BackgroundTransparency <= 0.2
-                if hidup and not k.nyala[n] then baru[#baru+1] = n end
-                k.nyala[n] = hidup
+                bind(sel:GetPropertyChangedSignal("BackgroundTransparency"), function()
+                    local kini = os.clock()
+                    if sel.BackgroundTransparency <= 0.2 then
+                        k.on[n] = kini
+                        return
+                    end
+                    local mulai = k.on[n]
+                    k.on[n] = nil
+                    if not mulai then return end
+                    local lama = kini - mulai
+                    if lama >= 0.35 then
+                        if not k.sibuk then
+                            k.urut[#k.urut+1] = n
+                            k.akhir = kini
+                            korPesan = string.format("membaca urutan, %d warna", #k.urut)
+                        end
+                    else
+                        k.umpan[n] = kini
+                    end
+                end)
+
+                if n == 2 then
+                    bind(sel:GetPropertyChangedSignal("BackgroundColor3"), function()
+                        local c = sel.BackgroundColor3
+                        local hijau = (c.G > 0.7 and c.R < 0.3)
+                        local merah = (c.R > 0.7 and c.G < 0.3)
+                        if not (hijau or merah) then return end
+                        -- Babak baru dimulai sesudah pengumuman, jadi bacaan
+                        -- apa pun yang tersisa dibuang.
+                        k.urut = {}
+                        k.akhir = 0
+                        for i = 1, 4 do k.on[i] = nil end
+                        if hijau then
+                            if k.kirim then
+                                k.benar = k.kirim
+                                k.kirim = nil
+                            end
+                            korPesan = string.format("benar, %d warna terkunci", #k.benar)
+                        else
+                            k.benar = {}
+                            k.kirim = nil
+                            korPesan = "salah, teka-tekinya mulai dari awal"
+                        end
+                    end)
+                end
             end
         end
 
-        if k.sibuk or kini < k.abai then return end
+        k.dengar = true
+        return k
+    end
 
-        if #baru >= 2 then
-            -- Dua sel atau lebih menyala bersamaan. Itu penanda babak, bukan
-            -- bagian urutan, jadi bacaan dibuang dan dimulai dari bersih.
+    -- Memutuskan kapan menekan. Dipanggil dari putaran utama, tapi bacaannya
+    -- sendiri tidak lagi bergantung pada seberapa sering ini dipanggil.
+    local function korPeriksa(p)
+        local k = korDengar(p)
+        if k.sibuk or #k.urut == 0 then return end
+
+        -- Peragaan dianggap selesai kalau 1,2 detik tidak ada nyala baru.
+        -- Jarak antar nyala yang terekam 0,9 sampai 1,0 detik dari mulai ke
+        -- mulai, jadi angka ini longgar tanpa ikut menunggu babak berikutnya.
+        if (os.clock() - k.akhir) <= 1.2 then return end
+
+        local urut = k.urut
+        k.urut = {}
+
+        -- Tiap babak mengulang urutan yang sudah terbukti benar lalu menambah
+        -- satu warna. Terbaca jelas di dump_console: 2, lalu 2-4, lalu
+        -- 2-4-4, lalu 2-4-4-2. Jadi bacaan yang lebih pendek dari yang
+        -- seharusnya berarti ada yang terlewat, dan lebih baik tidak menekan
+        -- apa pun daripada menekan urutan cacat. Teka-tekinya akan mengulang
+        -- peragaan, paling lama satu babak terbuang.
+        local harus = #k.benar + 1
+        if #urut < harus then
+            korPesan = string.format("bacaan cuma %d dari %d warna, menunggu peragaan ulang",
+                #urut, harus)
+            return
+        end
+
+        -- Awalannya harus sama dengan urutan yang sudah terbukti benar.
+        for i = 1, #k.benar do
+            if urut[i] ~= k.benar[i] then
+                korPesan = "bacaan tidak cocok dengan urutan sebelumnya, diulang"
+                k.benar = {}
+                return
+            end
+        end
+
+        k.sibuk = true
+        local nama = {}
+        for _, n in ipairs(urut) do nama[#nama+1] = KOR_NAMA[n] or n end
+        korPesan = "menekan " .. table.concat(nama, ", ")
+        task.spawn(function()
+            local ok = korTekan(p, urut)
+            if ok then
+                k.kirim = urut
+                korPesan = "urutan dikirim, menunggu pengumuman"
+            end
+            -- Kedipan umpan balik tekanan sendiri sudah tersaring oleh lama
+            -- nyalanya, jadi tidak ada lagi pembekuan bacaan di sini.
             k.urut = {}
             k.akhir = 0
-            return
-        end
-
-        if #baru == 1 then
-            k.urut[#k.urut+1] = baru[1]
-            k.akhir = kini
-            korPesan = string.format("membaca urutan, %d warna", #k.urut)
-            return
-        end
-
-        -- Peragaan dianggap selesai kalau sudah 1,6 detik tidak ada sel baru
-        -- yang menyala. Jarak antar peragaan yang terekam 0,8 detik, jadi
-        -- angka ini cukup longgar tanpa ikut menunggu giliran berikutnya.
-        if #k.urut > 0 and (kini - k.akhir) > 1.6 then
-            local urut = k.urut
-            k.urut = {}
-            k.sibuk = true
-            local nama = {}
-            for _, n in ipairs(urut) do nama[#nama+1] = KOR_NAMA[n] or n end
-            korPesan = "menekan " .. table.concat(nama, ", ")
-            task.spawn(function()
-                local ok = korTekan(p, urut)
-                -- Tekanan kita sendiri ikut menyalakan selnya. Kalau bacaan
-                -- itu tidak diabaikan, umpan balik tekanan akan terbaca
-                -- sebagai peragaan babak berikutnya dan urutannya jadi kacau.
-                k.abai = os.clock() + 1.6
-                for n = 1, 4 do k.nyala[n] = false end
-                k.urut = {}
-                k.sibuk = false
-                if ok then korPesan = "urutan dikirim, menunggu peragaan berikutnya" end
-            end)
-        end
+            k.sibuk = false
+        end)
     end
 
     local function korBuang(inst)
@@ -3291,7 +3384,7 @@ do
                                 and p:FindFirstChildWhichIsA("BasePart", true)
                             if part and (part.Position - hp.Position).Magnitude <= 60 then
                                 adaDekat = true
-                                korJaga(p)
+                                korPeriksa(p)
                             end
                         end
                     end
@@ -3779,7 +3872,29 @@ do
     -- Menunggu sampai tidak ada musuh lagi di sekitar titik itu selama
     -- beberapa detik berturut-turut, supaya jeda antar gelombang tidak
     -- disangka sudah bersih.
+    -- Memegang senjata ber-damage tertinggi yang dimiliki. Dulu fungsi ini
+    -- memegang senjata mana pun yang kebetulan ketemu duluan, dan letaknya di
+    -- bawah sini sehingga tahap-tahap pembersihan tidak bisa memanggilnya sama
+    -- sekali. Akibatnya tiap teleport ke area musuh tangan bisa saja masih
+    -- kosong atau masih memegang tas. Dilaporkan 30 Desember 18:50.
+    local function pegangSenjata()
+        local daftar = daftarGun()
+        local pilihan = daftar[1]
+        if pilihan then
+            if pilihan.Parent ~= char() then
+                pakaiTool(pilihan)
+                task.wait(0.25)
+            end
+            return gunOf(char()) or pilihan
+        end
+        return gunOf(char())
+    end
+
     local function bersihkan(pos, jangkauan, batas, sepi, label)
+        -- Tiap tahap yang membunuh musuh dimulai dengan senjata terkuat di
+        -- tangan, karena auto shot tidak menembak apa pun kalau tangannya
+        -- berisi tas atau kosong.
+        pegangSenjata()
         local mulai = os.clock()
         local kosongSejak = nil
         while jaOn and (os.clock() - mulai) < batas do
@@ -3931,19 +4046,6 @@ do
     -- Sesudah tasnya dipakai, tangan masih memegang tas, jadi tembakan tidak
     -- jadi apa-apa. Dilaporkan 30 Desember 09:52. Senjata dipegang lagi tepat
     -- sebelum menembak drum.
-    local function pegangSenjata()
-        local g = gunOf(char())
-        if g then return g end
-        local bp = LP:FindFirstChildOfClass("Backpack")
-        local b = gunOf(bp)
-        if b then
-            pakaiTool(b)
-            task.wait(0.25)
-            return gunOf(char())
-        end
-        return nil
-    end
-
     -- Musuh yang menunggu tepat sesudah portal. Pengguna menghitung lima
     -- sampai enam ekor. Tempatnya tidak dipatok koordinat, melainkan dicari
     -- dari daftar makhluk yang hidup di dalam dungeon, jadi kalau mereka
@@ -4061,6 +4163,7 @@ do
 
     local function tahapMusuh(nama, pos, pintu)
         pasangSinyal()
+        pegangSenjata()
         keTitik(pos, 6)
         pesan("menunggu " .. nama .. " habis, auto shot yang mengerjakan")
         local awal = SIG.puzzle
@@ -4428,6 +4531,7 @@ do
 
     local function tahapBoss()
         pasangSinyal()
+        pegangSenjata()
         keTitik(titikBoss(), 6)
         task.wait(SETTLE)
         -- Tidak ada prompt yang perlu ditekan. Di rekaman 30 Desember 07:02
