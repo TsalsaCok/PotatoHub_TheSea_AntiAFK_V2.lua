@@ -2574,6 +2574,21 @@ do
 
     local function promptBoleh(p)
         if p.Name == "GatePrompt" then return false end
+        -- Tombol warna di dungeon Corrupt. Prompt-nya tanpa ActionText, jadi
+        -- tidak tersaring oleh daftar kata di bawah, dan kalau dipicu oleh
+        -- tekan E di sekitar urutan Simon-nya langsung kacau. Permintaan
+        -- 30 Desember 07:23. Jalurnya Puzzles.ConsolePuzzle<N>.Buttons.<n>,
+        -- jadi cukup ditelusuri induknya beberapa tingkat ke atas.
+        do
+            local ind = p.Parent
+            for _ = 1, 5 do
+                if not ind then break end
+                if string.find(ind.Name, "ConsolePuzzle", 1, true) then
+                    return false
+                end
+                ind = ind.Parent
+            end
+        end
         local aksi = string.lower(tostring(p.ActionText or ""))
         local obj  = string.lower(tostring(p.ObjectText or ""))
         if aksi == "gate" then return false end
@@ -3019,9 +3034,10 @@ do
         return b and b:FindFirstChildWhichIsA("ProximityPrompt", true)
     end
 
-    -- Menekan urutan yang sudah dibaca. Jeda antar tekanan 0,55 detik, lebih
-    -- cepat sedikit dari hub lain yang terekam di 0,76, tapi masih jauh dari
-    -- batas peragaannya.
+    -- Menekan urutan yang sudah dibaca. Jeda antar tekanan 0,77 detik, sama
+    -- persis dengan hub lain di rekaman 30 Desember 07:02, yang jaraknya
+    -- tetap 0,76 sampai 0,77 detik dari tekanan pertama sampai kesembilan.
+    -- Sebelumnya 0,55 detik, dan itu kadang mendahului server.
     local function korTekan(p, urut)
         for _, n in ipairs(urut) do
             if not S.AutoCorrupt then return false end
@@ -3035,7 +3051,7 @@ do
                 return false
             end
             pcall(fireproximityprompt, pr)
-            task.wait(0.55)
+            task.wait(0.77)
         end
         return true
     end
@@ -3319,6 +3335,11 @@ do
             Vector3.new(3335, 1712, 1515),
             Vector3.new(3338, 1711, 1521),
         },
+        -- Titik berdiri saat memasang baterai. Terbaca di rekaman 30 Desember
+        -- 07:02 detik 198,9 sampai 204,3: hub lain turun ke lantai di bawah
+        -- slot dan memasang dari situ. Lemparan dari jauh di detik 190,9
+        -- ditolak server, ketiga baterainya jatuh ke lantai.
+        padBatre = Vector3.new(3336, 1702, 1512),
         masuk   = Vector3.new(4107, 1682, 1907),
         jelly   = Vector3.new(3747, 1741, 1397),
         kon1    = Vector3.new(3577, 1737, 1273),
@@ -3380,6 +3401,20 @@ do
         return ic and ic:FindFirstChild("CorruptDungeon")
     end
 
+    -- Pintu besi punya attribute Open yang berubah false ke true persis saat
+    -- pintunya terbuka. Terbaca di rekaman 30 Desember 07:02: BatteryDoor di
+    -- detik 204,61, WeightDoor 247,82, Console2Door 259,02, FinalDoor 360,83,
+    -- BossDoor 361,87. Ini patokan yang lebih tepat daripada suara, karena
+    -- suara bisa datang dari teka-teki lain di ruangan yang sama.
+    local function pintuBuka(nama)
+        local cd = akar()
+        local d = cd and cd:FindFirstChild("Doors")
+        local pintu = d and d:FindFirstChild(nama)
+        if not pintu then return false end
+        local ok, nilai = pcall(function() return pintu:GetAttribute("Open") end)
+        return ok and nilai == true
+    end
+
     local function keTitik(pos, tinggi)
         return warp(CFrame.new(pos + Vector3.new(0, tinggi or 4, 0)))
     end
@@ -3406,6 +3441,23 @@ do
         pesan(nama .. ", menunggu tanda dari server")
         local sebab = tunggu(batas, function() return SIG[kunci] > awal end)
         pesan(nama .. ": " .. sebab)
+        return sebab
+    end
+
+    -- Menunggu sebuah pintu terbuka, dengan tanda suara sebagai cadangan
+    -- kalau attributnya ternyata tidak terbaca.
+    local function tungguPintu(nama, kunci, batas, label)
+        pasangSinyal()
+        local awal = SIG[kunci] or 0
+        if pintuBuka(nama) then
+            pesan(label .. ": pintunya sudah terbuka")
+            return "beres"
+        end
+        pesan(label .. ", menunggu " .. nama .. " terbuka")
+        local sebab = tunggu(batas, function()
+            return pintuBuka(nama) or (SIG[kunci] or 0) > awal
+        end)
+        pesan(label .. ": " .. sebab)
         return sebab
     end
 
@@ -3568,12 +3620,16 @@ do
         return true
     end
 
-    local function tahapMusuh(nama, pos)
+    local function tahapMusuh(nama, pos, pintu)
         pasangSinyal()
         keTitik(pos, 6)
         pesan("menunggu " .. nama .. " habis, auto shot yang mengerjakan")
         local awal = SIG.puzzle
+        -- Pintunya yang menentukan, bukan hitungan makhluk: di rekaman
+        -- 30 Desember 07:02 WeightDoor terbuka di detik 247,82, 0,2 detik
+        -- sesudah tandanya, padahal masih ada makhluk yang terdaftar.
         local sebab = tunggu(300, function()
+            if pintu and pintuBuka(pintu) then return true end
             return SIG.puzzle > awal or musuhSisa(pos, 220) == 0
         end)
         pesan(nama .. ": " .. sebab)
@@ -3582,10 +3638,20 @@ do
 
     -- Peragaan warna. Selesainya ditandai World_ColorPuzzleComplete, jadi tidak
     -- perlu lagi menebak dari layar yang diam seperti versi pertama.
-    local function tahapKonsol(nomor, pos)
+    local function tahapKonsol(nomor, pos, pintu)
         keTitik(pos, 4)
+        -- Hub lain berdiri di satu titik dan menekan keempat tombol dari
+        -- situ, tanpa pindah sama sekali. Terbaca di rekaman: detik 204,56
+        -- sampai 236,57 posisinya tetap 3348, 1705, 1592.
         S.AutoCorrupt = true
-        tungguTanda("warna", 900, "peragaan " .. nomor)
+        pasangSinyal()
+        local awal = SIG.warna
+        pesan("peragaan " .. nomor .. ", menunggu urutannya beres")
+        local sebab = tunggu(900, function()
+            if pintu and pintuBuka(pintu) then return true end
+            return SIG.warna > awal
+        end)
+        pesan("peragaan " .. nomor .. ": " .. sebab)
         return true
     end
 
@@ -3636,90 +3702,166 @@ do
         return true
     end
 
-    -- Baterai. Tiga buah, dipasang satu per satu, dan selesainya ditandai
-    -- UI_PuzzleComplete dari server.
+    -- Baterai. Dirombak 30 Desember 07:40 sesudah rekaman memperlihatkan
+    -- bahwa hub lain mengerjakannya dua lintasan, dan lintasan pertamanya
+    -- memang gagal. Detik 190,9 sampai 192,3 ia melempar ketiga baterai ke
+    -- slot dari tempatnya berdiri, dan ketiganya jatuh ke lantai, terdengar
+    -- dari suara ObjectLandCloth. Detik 198,9 sampai 204,3 ia berdiri di
+    -- lantai di bawah slot dan menaikkan tiap baterai cuma sepuluh studs,
+    -- dan baru itu diterima. Jadi syaratnya bukan jarak baterai ke slot,
+    -- melainkan jarak pemain ke slot saat baterai dilepas.
+    --
+    -- Baterainya empat, slotnya tiga. Yang keempat dibiarkan, seperti di
+    -- rekaman.
     local function tahapBatre()
         pasangSinyal()
         local awal = SIG.puzzle
-        for putaran = 1, 8 do
+
+        local function diSlot(b)
+            for _, s2 in ipairs(JA.slot) do
+                if (b.Position - s2).Magnitude <= 4 then return true end
+            end
+            return false
+        end
+
+        -- Satu baterai, satu slot. Diantar dulu ke dekat slot, lalu dinaikkan
+        -- dari petak berdirinya, dan kalau meleset diulang dari petak itu juga
+        -- tanpa perlu pergi lagi.
+        local function pasang(b, slot)
+            if not (b and b.Parent) then return false end
+            keTitik(b.Position, 4)
+            task.wait(SETTLE)
+            local ok, boleh = invoke("AttemptDrag", b)
+            if not (ok and boleh == true) then return false end
+            keTitik(JA.padBatre, 3)
+            task.wait(0.25)
+            pcall(function()
+                b.CFrame = CFrame.new(slot)
+                b.AssemblyLinearVelocity = Vector3.new()
+            end)
+            task.wait(0.15)
+            fire("GiveUpOwnership", b, Vector3.new())
+            task.wait(0.45)
+            -- lintasan kedua, dari petak berdiri, persis seperti hub lain
+            for _ = 1, 3 do
+                if not (b.Parent and S.CorruptRun) then break end
+                if diSlot(b) then return true end
+                keTitik(JA.padBatre, 3)
+                task.wait(0.2)
+                local ok2, boleh2 = invoke("AttemptDrag", b)
+                if not (ok2 and boleh2 == true) then break end
+                task.wait(0.15)
+                pcall(function()
+                    b.CFrame = CFrame.new(slot)
+                    b.AssemblyLinearVelocity = Vector3.new()
+                end)
+                task.wait(0.15)
+                fire("GiveUpOwnership", b, Vector3.new())
+                task.wait(0.5)
+            end
+            return diSlot(b)
+        end
+
+        for putaran = 1, 6 do
             if not S.CorruptRun then return false end
-            if SIG.puzzle > awal then break end
-            local batre = bendaDF("Battery", JA.batre, 500)
-            if #batre == 0 then
+            if SIG.puzzle > awal or pintuBuka("BatteryDoor") then break end
+            local semua = bendaDF("Battery", JA.batre, 500)
+            if #semua == 0 then
                 pesan("baterai belum ada, buka petinya dulu")
                 break
             end
-            local hp = hrp()
-            local b = terdekat(batre, hp and hp.Position or JA.batre)
-            local slot = JA.slot[((putaran - 1) % #JA.slot) + 1]
-            pesan(string.format("memasang baterai, sisa %d di lantai", #batre))
-            if not bawaKe(b, slot) then
-                pesan("baterai gagal diambil, dicoba lagi")
+            local kosong = {}
+            for _, b in ipairs(semua) do
+                if not diSlot(b) then kosong[#kosong+1] = b end
             end
-            task.wait(1)
+            local terpasang = #semua - #kosong
+            if terpasang >= #JA.slot or #kosong == 0 then break end
+            pesan(string.format("baterai terpasang %d dari %d, putaran %d",
+                terpasang, #JA.slot, putaran))
+            for i, slot in ipairs(JA.slot) do
+                if not S.CorruptRun then return false end
+                local isi = false
+                for _, b in ipairs(semua) do
+                    if (b.Position - slot).Magnitude <= 4 then isi = true break end
+                end
+                if not isi then
+                    local b = terdekat(kosong, slot)
+                    if b then
+                        pesan(string.format("memasang baterai ke slot %d", i))
+                        pasang(b, slot)
+                        local sisa = {}
+                        for _, x in ipairs(kosong) do
+                            if x ~= b then sisa[#sisa+1] = x end
+                        end
+                        kosong = sisa
+                    end
+                end
+                if jaLanjut then jaLanjut = false break end
+            end
+            task.wait(0.8)
         end
-        if SIG.puzzle <= awal then
-            tungguTanda("puzzle", 90, "pasang baterai")
+
+        if SIG.puzzle <= awal and not pintuBuka("BatteryDoor") then
+            tungguPintu("BatteryDoor", "puzzle", 90, "pasang baterai")
         else
             pesan("baterai beres")
         end
         return true
     end
 
+    -- Timbangan. Dirombak 30 Desember 07:40. Rekaman memperlihatkan hub lain
+    -- tidak menghitung berat sama sekali: detik 248 sampai 258 ia mengumpulkan
+    -- delapan crate di 3841, 1698, 2284 di samping pad, lalu berdiri di pad
+    -- dan mendorongnya satu per satu sampai UI_PuzzleComplete berbunyi. Cara
+    -- lama memilih crate terberat yang masih muat, dan itu gagal begitu ada
+    -- crate yang hilang atau beratnya tidak terbaca.
     local function tahapBerat()
         pasangSinyal()
         keTitik(JA.berat, 5)
         task.wait(SETTLE)
-        local pz = akar() and akar():FindFirstChild("Puzzles")
-        local wp = pz and pz:FindFirstChild("WeightPuzzle")
-        local disp = wp and wp:FindFirstChild("Display")
-        local sg = disp and disp:FindFirstChildWhichIsA("SurfaceGui")
-        if not sg then
-            pesan("layar timbangan tidak ketemu")
-            return true
-        end
-        local function kg(n)
-            local l = sg:FindFirstChild(n)
-            return l and tonumber(string.match(tostring(l.Text or ""), "(-?%d+)")) or 0
-        end
         local awal = SIG.puzzle
-        for _ = 1, 30 do
-            if not S.CorruptRun then return false end
-            if SIG.puzzle > awal then break end
-            local minta = kg("Required")
-            local sisa = minta - kg("Current")
-            if minta <= 0 then
-                pesan("timbangan belum meminta apa-apa")
-                task.wait(1)
-            elseif sisa <= 0 then
-                break
-            else
-                local mau = (sisa >= 50) and 50 or ((sisa >= 10) and 10 or 1)
-                local pilih, jd = nil, 600
-                local df = Workspace:FindFirstChild("DebrisField")
-                for _, m in ipairs(df and df:GetChildren() or {}) do
-                    for _, d in ipairs(m:GetChildren()) do
-                        if d:IsA("BasePart") then
-                            local w = m:GetAttribute("Weight") or d:GetAttribute("Weight")
-                            if w == mau then
-                                local dd = (d.Position - JA.padBerat).Magnitude
-                                if dd < jd and dd > 6 then pilih, jd = d, dd end
-                            end
-                        end
+
+        -- semua crate yang bisa ditimbang, yang terdekat ke pad lebih dulu
+        local function crateSisa()
+            local out = {}
+            local df = Workspace:FindFirstChild("DebrisField")
+            for _, m in ipairs(df and df:GetChildren() or {}) do
+                for _, d in ipairs(m:GetChildren()) do
+                    if d:IsA("BasePart") then
+                        local w = m:GetAttribute("Weight") or d:GetAttribute("Weight")
+                        local jd = (d.Position - JA.padBerat).Magnitude
+                        if w and jd > 7 and jd < 450 then out[#out+1] = d end
                     end
                 end
-                if not pilih then
-                    pesan(string.format("crate %d kg tidak ketemu, kurang %d kg", mau, sisa))
-                    break
-                end
-                pesan(string.format("crate %d kg, kurang %d kg", mau, sisa))
-                bawaKe(pilih, JA.padBerat)
-                task.wait(0.6)
+            end
+            table.sort(out, function(x, y)
+                return (x.Position - JA.padBerat).Magnitude
+                     < (y.Position - JA.padBerat).Magnitude
+            end)
+            return out
+        end
+
+        local daftar = crateSisa()
+        if #daftar == 0 then
+            pesan("crate tidak ketemu di sekitar timbangan")
+            return true
+        end
+        pesan(string.format("%d crate di sekitar pad, ditumpuk satu per satu",
+            #daftar))
+        for i, c in ipairs(daftar) do
+            if not S.CorruptRun then return false end
+            if SIG.puzzle > awal or pintuBuka("Console2Door") then break end
+            if c.Parent then
+                bawaKe(c, JA.padBerat + Vector3.new(
+                    (i % 3) - 1, 1.2, ((i + 1) % 3) - 1))
+                task.wait(0.55)
+                pesan(string.format("crate ke-%d dari %d ditaruh", i, #daftar))
             end
             if jaLanjut then jaLanjut = false break end
         end
-        if SIG.puzzle <= awal then
-            tungguTanda("puzzle", 60, "timbangan")
+
+        if SIG.puzzle <= awal and not pintuBuka("Console2Door") then
+            tungguPintu("Console2Door", "puzzle", 60, "timbangan")
         else
             pesan("timbangan beres")
         end
@@ -3730,15 +3872,10 @@ do
         pasangSinyal()
         keTitik(JA.boss, 6)
         task.wait(SETTLE)
-        local cd = akar()
-        local pintu = cd and cd:FindFirstChild("BossPortalExit")
-        if pintu then
-            local pp = partOf(pintu)
-            if pp then keTitik(pp.Position, 4) end
-            task.wait(SETTLE)
-            picu(promptDi(pintu))
-            pesan("pintu boss dibuka")
-        end
+        -- Tidak ada prompt yang perlu ditekan. Di rekaman 30 Desember 07:02
+        -- hub lain cuma teleport ke 3536, 1696, 1587 di detik 362,38 dan
+        -- bosnya naik sendiri 1,3 detik kemudian. Pemicuan BossPortalExit di
+        -- versi sebelumnya malah bisa melempar pemain keluar arena.
         tungguTanda("boss", 120, "menunggu boss datang")
         pesan("menunggu boss mati, auto shot yang mengerjakan")
         local sebab = tunggu(900, function()
@@ -3764,14 +3901,19 @@ do
     local URUT = {
         { "Portal",         function() return tahapPortal() end },
         { "Pintu batu",     function() return tahapBatu() end },
-        { "Musuh jelly",    function() return tahapMusuh("jelly", JA.jelly) end },
-        { "Peragaan 1",     function() return tahapKonsol(1, JA.kon1) end },
+        { "Musuh jelly",    function()
+            return tahapMusuh("jelly", JA.jelly, "Console1Door") end },
+        { "Peragaan 1",     function()
+            return tahapKonsol(1, JA.kon1, "MimicDoor") end },
         { "Peti baterai",   function() return tahapPeti() end },
         { "Pasang baterai", function() return tahapBatre() end },
-        { "Peragaan 2",     function() return tahapKonsol(2, JA.kon2) end },
-        { "Musuh minigun",  function() return tahapMusuh("minigunner", JA.minigun) end },
+        { "Peragaan 2",     function()
+            return tahapKonsol(2, JA.kon2, "MinigunDoor") end },
+        { "Musuh minigun",  function()
+            return tahapMusuh("minigunner", JA.minigun, "WeightDoor") end },
         { "Timbangan",      function() return tahapBerat() end },
-        { "Peragaan 3",     function() return tahapKonsol(3, JA.kon3) end },
+        { "Peragaan 3",     function()
+            return tahapKonsol(3, JA.kon3, "BossDoor") end },
         { "Boss",           function() return tahapBoss() end },
     }
 
@@ -5727,12 +5869,12 @@ geser(pChest, "Jangkauan Collect", "server menyambut sekitar 10 studs saja, lebi
 
 judul(pChest, "Dungeon Corrupt")
 saklar(pChest, "AutoCorrupt", "Auto Corrupt",
-    "baca urutan warna di monitor konsol lalu tekan tombolnya sendiri, berdirilah di depan konsolnya")
+    "semi: pecahkan teka-teki warna di konsol tempat Anda berdiri, jalurnya Anda sendiri")
 saklar(pChest, "CorruptESP", "Petunjuk Corrupt",
     "tandai peti yang berisi baterai dan hitung kombinasi crate untuk timbangannya")
 
 saklar(pChest, "CorruptRun", "Corrupt Jalur Penuh",
-    "jalankan seluruh larian dari portal sampai boss, lalu pulang ke api unggun")
+    "penuh: portal, pintu batu, peti, baterai, timbangan, tiga peragaan, boss, lalu pulang")
 saklar(pChest, "CorruptDrum", "Ikut Kerjakan Drum",
     "taruh drum di pintu batu lalu ledakkan, matikan kalau mau mengerjakan sendiri")
 tombol(pChest, "Lanjut Tahap", "paksa pindah ke tahap berikutnya kalau macet", function()
