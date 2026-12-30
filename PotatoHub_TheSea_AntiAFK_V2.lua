@@ -3306,9 +3306,20 @@ do
         local diam = os.clock() - k.akhir
 
         if #k.urut >= harus then
-            -- Jumlahnya sudah lengkap. Cukup menunggu 0,6 detik sunyi untuk
-            -- memastikan peragaannya memang habis.
-            if diam <= 0.6 then return end
+            -- Jumlahnya sudah lengkap, tapi lengkap menurut hitungan
+            -- jumlah benar ditambah satu, dan hitungan itu bisa tertinggal
+            -- satu babak kalau pengumuman hijau sempat terlewat. Jadi yang
+            -- menentukan tetap peragaannya sendiri: ditunggu sampai benar
+            -- benar tidak ada nyala baru.
+            --
+            -- Sunyinya 1,5 detik. Dilaporkan 30 Desember 20:25: warna
+            -- terakhir sering belum terbaca waktu pemecahnya sudah beralih
+            -- menekan. Sebabnya sunyi penutup yang lama cuma 0,6 detik,
+            -- padahal jarak antar nyala 0,95 detik dari nyala ke nyala, dan
+            -- hitungannya dimulai dari saat kotak menyala, bukan saat padam.
+            -- Dengan 1,5 detik, nyala berikutnya yang seharusnya datang di
+            -- 0,95 detik pasti sudah lewat lebih dulu.
+            if diam <= 1.5 then return end
         else
             -- Belum lengkap. Dulu bacaan dibuang setelah 1,2 detik sunyi,
             -- padahal jarak antar nyala sendiri 0,95 detik, jadi satu
@@ -3327,14 +3338,14 @@ do
         local urut = k.urut
         k.urut = {}
 
-        -- Kelebihan warna berarti ada yang ikut terbaca dari luar peragaan.
+        -- Bacaan yang lebih panjang dari hitungan tidak lagi dibuang.
+        -- Peragaannya sendiri yang benar, dan hitungan jumlah benar hanya
+        -- dipakai sebagai batas bawah, supaya bacaan yang jelas kurang tidak
+        -- ikut ditekan. Pemeriksaan awalan di bawah tetap menjaga
+        -- kebenarannya.
         if #urut > harus then
-            korPesan = string.format("bacaan %d warna, seharusnya %d, menunggu peragaan ulang",
+            korPesan = string.format("bacaan %d warna, lebih panjang dari hitungan %d, dipakai apa adanya",
                 #urut, harus)
-            k.akhir = 0
-            korPapan.warna = "-"
-            korPapan.total = 0
-            return
         end
 
         -- Awalannya harus sama dengan urutan yang sudah terbukti benar.
@@ -3350,10 +3361,14 @@ do
         local nama = {}
         for _, n in ipairs(urut) do nama[#nama+1] = KOR_NAMA[n] or n end
         korPesan = "menekan " .. table.concat(nama, ", ")
+        -- Dicatat sebelum menekan, bukan sesudah. Kalau korTekan berhenti
+        -- di tengah karena satu prompt tidak ada, dulu k.kirim tertinggal
+        -- kosong, lalu pengumuman hijau tidak mengunci apa pun dan hitungan
+        -- jumlah benar tertinggal satu babak di belakang.
+        k.kirim = urut
         task.spawn(function()
             local ok = korTekan(p, urut)
             if ok then
-                k.kirim = urut
                 korPesan = "urutan dikirim, menunggu pengumuman"
             end
             -- Kedipan umpan balik tekanan sendiri sudah tersaring oleh
