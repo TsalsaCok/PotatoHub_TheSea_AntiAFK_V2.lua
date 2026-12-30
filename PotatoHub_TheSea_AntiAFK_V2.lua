@@ -6091,89 +6091,92 @@ function MAT.jauhTerus(nama, label, mode, hidup)
         return 0
     end
 
+    -- Permintaan 31 Desember 06:50: tarik lebih banyak, dan jangan ada jeda
+    -- diam. Jadi babak tarik dan babak lepas tidak lagi bergantian, melainkan
+    -- berjalan bersamaan sebagai dua utas. Penarik terus menyisir peta dan
+    -- memasukkan barang ke antrean; pelepas terus menyapu antrean itu dan
+    -- melepas yang kepemilikannya sudah cukup umur. Tidak ada lagi saat
+    -- kosong di antara keduanya.
     local n = 0
-    local hampa = 0
+    local jalan = true
+    MAT.antre = {}
+    MAT.antreN = 0
+
+    -- Umur minimal sebelum dilepas. Inilah pengganti jeda satu detik yang
+    -- dulu menghentikan semuanya: sekarang yang menunggu hanya barang itu
+    -- sendiri, bukan seluruh putaran.
+    local UMUR = 0.8
+    local BATAS = 150
+
+    task.spawn(function()
+        while alive and hidup() and jalan do
+            local daftar = MAT.daftar(mode, HID.tasRange or 2000)
+            if #daftar == 0 then
+                task.wait(1)
+            else
+                for _, it in ipairs(daftar) do
+                    if not (alive and hidup() and jalan) then break end
+                    if MAT.antreN < BATAS and not MAT.antre[it.m] then
+                        MAT.tandai(it.m)
+                        MAT.tarik(it.m)
+                        MAT.antre[it.m] = os.clock()
+                        MAT.antreN = MAT.antreN + 1
+                        task.wait(0.06)
+                    end
+                end
+            end
+            task.wait(0.05)
+        end
+    end)
+
     while alive and hidup() do
         local _, titikKini = MAT.mesin(nama)
         titik = titikKini or titik
-        local daftar = MAT.daftar(mode, HID.tasRange or 2000)
-        local kena = 0
 
-        -- Laporan 31 Desember 06:40: dekat mesin barangnya terkirim mulus,
-        -- agak jauh ia cuma berkedip di tempat. Berkedip berarti kita sudah
-        -- memindahkannya di layar sendiri tapi server menolak posisinya dan
-        -- menariknya balik, jadi kepemilikannya belum benar-benar berpindah
-        -- saat kita melepasnya.
-        --
-        -- Di rekaman script pembanding, iramanya memang bukan satu per satu.
-        -- Ia menarik 28 barang berturut-turut berjarak 0,10 detik pada detik
-        -- 12,97 sampai 15,98, diam beberapa detik, lalu melepas semuanya
-        -- sekaligus pada detik 20,18. Jadi penarikan dan pelepasan dipisah,
-        -- dan server diberi waktu memindahkan kepemilikannya lebih dulu.
-        -- Itu yang ditiru di sini.
-        local bawa = {}
-        for i, it in ipairs(daftar) do
-            if not (alive and hidup()) then break end
-            if i > 40 then break end
-            MAT.tandai(it.m)
-            MAT.tarik(it.m)
-            bawa[#bawa+1] = it.m
-            MAT.pesan = string.format("%s jauh, %d di peta, %d ditarik, %d terkirim",
-                label, #daftar, #bawa, n)
-            task.wait(0.1)
-        end
-
-        if #bawa > 0 then
-            -- Jeda sebelum melepas. Inilah bagian yang hilang sebelumnya.
-            task.wait(1)
-            for ronde = 1, 24 do
-                if not (alive and hidup()) then break end
-                local sisa = 0
-                for _, m in ipairs(bawa) do
-                    if m.Parent then
-                        sisa = sisa + 1
-                        local part = partUtama(m)
-                        if part then
-                            pcall(function()
-                                m:PivotTo(CFrame.new(titik))
-                                part.AssemblyLinearVelocity = Vector3.new()
-                                part.AssemblyAngularVelocity = Vector3.new()
-                            end)
-                            fire("GiveUpOwnership", part)
-                        end
-                    end
+        local sisa, muda = 0, 0
+        for m, t in pairs(MAT.antre) do
+            local umur = os.clock() - t
+            if not m.Parent then
+                MAT.antre[m] = nil
+                MAT.antreN = MAT.antreN - 1
+                n = n + 1
+                MAT.antar = (MAT.antar or 0) + 1
+            elseif umur >= UMUR then
+                sisa = sisa + 1
+                local part = partUtama(m)
+                if part then
+                    pcall(function()
+                        m:PivotTo(CFrame.new(titik))
+                        part.AssemblyLinearVelocity = Vector3.new()
+                        part.AssemblyAngularVelocity = Vector3.new()
+                    end)
+                    fire("GiveUpOwnership", part)
                 end
-                if sisa == 0 then break end
-                -- Ditarik ulang berkala, seperti script pembanding yang
-                -- mengulang Grab sampai belasan kali untuk satu barang.
-                if (ronde % 6) == 0 then
-                    for _, m in ipairs(bawa) do
-                        if m.Parent then MAT.tarik(m) end
-                    end
+                -- Yang membandel ditarik ulang, umurnya disetel mundur supaya
+                -- ia dapat jeda kepemilikan lagi. Kalau sudah terlalu lama
+                -- juga tidak masuk, ia dilepas dari antrean supaya tidak
+                -- menyumbat tempat barang lain.
+                if umur > 20 then
+                    MAT.antre[m] = nil
+                    MAT.antreN = MAT.antreN - 1
+                elseif umur > 4 then
+                    MAT.tarik(m)
+                    MAT.antre[m] = os.clock() - UMUR * 0.5
                 end
-                MAT.pesan = string.format("%s jauh, %d dibawa, %d belum masuk, %d terkirim",
-                    label, #bawa, sisa, n)
-                if (os.clock() - (MAT.lapor or 0)) > 2 then
-                    MAT.lapor = os.clock()
-                    say("bahan: %s", MAT.pesan)
-                end
-                task.wait(0.1)
-            end
-            for _, m in ipairs(bawa) do
-                if not m.Parent then
-                    kena = kena + 1
-                    n = n + 1
-                    MAT.antar = (MAT.antar or 0) + 1
-                end
+            else
+                muda = muda + 1
             end
         end
+
         if nama == "Grinder" then MAT.bukaPeti(HID.tasRange or 2000) end
-        -- Dilaporkan juga saat daftarnya kosong, supaya putaran yang diam
-        -- tidak pernah lagi tampak seperti fitur yang mati.
-        MAT.pesan = string.format("%s jauh, %d di peta, %d terkirim",
-            label, #daftar, n)
-        if kena == 0 then hampa = hampa + 1 else hampa = 0 end
-        if hampa >= 5 then task.wait(3) else task.wait(0.2) end
+
+        MAT.pesan = string.format("%s jauh, %d ditarik, %d siap, %d terkirim",
+            label, muda + sisa, sisa, n)
+        if (os.clock() - (MAT.lapor or 0)) > 2 then
+            MAT.lapor = os.clock()
+            say("bahan: %s", MAT.pesan)
+        end
+
         -- Harpoon bisa terlepas sendiri kalau pemain mati atau berganti tool.
         if not select(2, MAT.cariHarpoon()) then
             if not MAT.pegangHarpoon() then
@@ -6181,7 +6184,11 @@ function MAT.jauhTerus(nama, label, mode, hidup)
                 task.wait(2)
             end
         end
+        task.wait(0.1)
     end
+    jalan = false
+    MAT.antre = {}
+    MAT.antreN = 0
     MAT.kembalikanTool()
     return n
 end
