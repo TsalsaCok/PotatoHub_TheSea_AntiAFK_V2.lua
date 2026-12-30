@@ -2089,6 +2089,7 @@ local HID = {
     -- 05:36: barang yang keluar dari tas langsung diantar ke mesin, dan
     -- picunya jatuhan itu sendiri, siapa pun yang menjatuhkannya.
     antarKe = "mati",
+    antarJauh = true,
     -- Golongan bahan yang disapu Auto Sack. Centang ganda, permintaan
     -- 31 Desember 04:08: pengguna ingin memilih kayu dan logam sekaligus.
     sackWood = true, sackMetal = true, sackGoo = true, sackFuel = false,
@@ -5771,7 +5772,8 @@ end)
 --     3,0 detik. Titik masuknya folder Grinder.Grinding.
 --   * Bonfire menerima apa pun ber-BonfireFuel, dan melahapnya dalam 0,28
 --     detik, jadi jauh lebih cepat daripada grinder.
-local MAT = { pesan = "mati", masuk = 0, olah = 0, bakar = 0,
+local MAT = { NAIK = 2.5, toolLama = nil,
+              pesan = "mati", masuk = 0, olah = 0, bakar = 0,
               golongan = { Wood = 0, Metal = 0, Goo = 0 },
               -- Barang yang baru dijatuhkan, beserta kapan. Selama masih di
               -- daftar ini ia tidak disapu lagi. Laporan 31 Desember 05:49:
@@ -5910,19 +5912,12 @@ function MAT.mesin(nama)
     pcall(function() p = b:GetPivot().Position end)
     if not p then return b, nil end
 
-    -- Mulut grinder dicari dari barang yang memang sedang berada di dalam
-    -- folder Grinding, kalau ada. Itu titik yang benar-benar diterima mesin,
-    -- bukan tebakan. Di rekaman 31 Desember 03:54, barang di sana selalu
-    -- berdiri di (274.9, 153.1, -246.4) sementara pivot grindernya
-    -- (274.9, 150.5, -246.4), jadi selisihnya 2,6 stud ke atas.
-    if nama == "Grinder" then
-        local g = b:FindFirstChild("Grinding")
-        for _, d in ipairs(g and g:GetDescendants() or {}) do
-            if d:IsA("BasePart") then return b, d.Position end
-        end
-    end
-
-    local naik = (nama == "Grinder") and 2.6 or 6
+    -- Tinggi jatuhnya satu angka saja, supaya gampang disetel saat uji coba.
+    -- Rekaman 31 Desember 03:54 menunjukkan barang di dalam folder Grinding
+    -- berdiri 2,6 stud di atas pivot, dan rekaman script pembanding 06:11
+    -- melepas barangnya 3,6 stud di atasnya. Permintaan pengguna 06:15:
+    -- pakai 2,5 dulu untuk pengujian.
+    local naik = (nama == "Grinder") and MAT.NAIK or 6
     return b, p + Vector3.new(0, naik, 0)
 end
 
@@ -5966,6 +5961,166 @@ end
 --   InvokeServer("AttemptDrag", part)   membalas true, part jadi milik kita
 --   <CFrame part diubah ke titik mesin> murni di client, tanpa paket
 --   FireServer("GiveUpOwnership", part, ~v0,0,0)
+-- ---------- jalur Harpoon ----------
+-- Temuan 31 Desember 06:11, dari rekaman script pembanding. AttemptDrag yang
+-- dipakai di atas punya batas jarak, jadi barang yang jauh ditarik balik
+-- server dan cuma meninggalkan jejak berbaris. Harpoon tidak punya batas itu.
+-- Paketnya terekam apa adanya:
+--
+--   InvokeServer("ToolReplicator", "Harpoon", "Grab", <Model>, <Vector3 posisi
+--   barang saat itu>)
+--
+-- Yang dikirim modelnya, bukan part, dan vektornya posisi barang itu sendiri,
+-- bukan tujuan. Terbukti berhasil pada barang 520 stud jauhnya tanpa pemain
+-- bergerak. Pelepasannya memakai GiveUpOwnership berargumen satu, tanpa
+-- Vector3 kedua: dari 2247 paket di rekaman itu tidak ada satu pun yang
+-- berargumen dua.
+
+function MAT.cariHarpoon()
+    local c = char()
+    for _, t in ipairs(c and c:GetChildren() or {}) do
+        if t:IsA("Tool") and t.Name == "Harpoon" then return t, true end
+    end
+    local bp = LP:FindFirstChildOfClass("Backpack")
+    for _, t in ipairs(bp and bp:GetChildren() or {}) do
+        if t:IsA("Tool") and t.Name == "Harpoon" then return t, false end
+    end
+    return nil, false
+end
+
+-- Harpoon harus benar-benar di tangan. Di rekaman, pegangan jarak jauh hanya
+-- berhasil selama tool itu ada di dalam karakter, detik 5,63 sampai 26,91.
+function MAT.pegangHarpoon()
+    local t, ditangan = MAT.cariHarpoon()
+    if not t then return false end
+    if ditangan then return true end
+    local c = char()
+    if not c then return false end
+    -- Tool yang sedang dipegang diingat, supaya bisa dikembalikan nanti.
+    if MAT.toolLama == nil then
+        for _, lain in ipairs(c:GetChildren()) do
+            if lain:IsA("Tool") then MAT.toolLama = lain.Name break end
+        end
+    end
+    pcall(function() t.Parent = c end)
+    task.wait(0.15)
+    local _, kini = MAT.cariHarpoon()
+    return kini == true
+end
+
+function MAT.kembalikanTool()
+    local nama = MAT.toolLama
+    MAT.toolLama = nil
+    if not nama then return end
+    local c = char()
+    local bp = LP:FindFirstChildOfClass("Backpack")
+    if not (c and bp) then return end
+    for _, t in ipairs(c:GetChildren()) do
+        if t:IsA("Tool") and t.Name == "Harpoon" then
+            pcall(function() t.Parent = bp end)
+        end
+    end
+    for _, t in ipairs(bp:GetChildren()) do
+        if t:IsA("Tool") and t.Name == nama then
+            pcall(function() t.Parent = c end)
+            return
+        end
+    end
+end
+
+function MAT.tarik(m)
+    local pos = nil
+    pcall(function() pos = m:GetPivot().Position end)
+    if not pos then return false end
+    local ok, hasil = invoke("ToolReplicator", "Harpoon", "Grab", m, pos)
+    return ok and hasil ~= false
+end
+
+-- Satu barang diantar ke mulut mesin dari jarak berapa pun. Script pembanding
+-- menembakkan sampai 189 paket per barang tanpa memeriksa hasilnya; di sini
+-- cukup diulang sampai barangnya benar-benar lenyap dari DebrisField.
+function MAT.antarJauh(m, titik)
+    if not (m and m.Parent and titik) then return false end
+    MAT.tandai(m)
+    for coba = 1, 6 do
+        if not (alive and m.Parent) then break end
+        if coba == 1 or (coba % 2) == 1 then MAT.tarik(m) end
+        local part = partUtama(m)
+        if not part then break end
+        for _ = 1, 4 do
+            if not m.Parent then break end
+            pcall(function()
+                m:PivotTo(CFrame.new(titik))
+                part.AssemblyLinearVelocity = Vector3.new()
+                part.AssemblyAngularVelocity = Vector3.new()
+            end)
+            task.wait()
+        end
+        fire("GiveUpOwnership", part)
+        task.wait(0.12)
+        if not m.Parent then
+            MAT.antar = (MAT.antar or 0) + 1
+            return true
+        end
+    end
+    if not m.Parent then
+        MAT.antar = (MAT.antar or 0) + 1
+        return true
+    end
+    return false
+end
+
+-- Putaran jarak jauh. Tidak memakai tas sama sekali, dan pemain tidak perlu
+-- pindah ke mesinnya. Barang diambil dari seluruh peta lalu diantar satu per
+-- satu.
+function MAT.jauhTerus(nama, label, mode, hidup)
+    local _, titik = MAT.mesin(nama)
+    if not titik then
+        MAT.kata(nama .. " tidak ketemu di pulau")
+        task.wait(3)
+        return 0
+    end
+    if not MAT.pegangHarpoon() then
+        MAT.kata("Harpoon tidak ada di tangan maupun di ransel")
+        task.wait(3)
+        return 0
+    end
+
+    local n = 0
+    local hampa = 0
+    while alive and hidup() do
+        local _, titikKini = MAT.mesin(nama)
+        titik = titikKini or titik
+        local daftar = MAT.daftar(mode, HID.tasRange or 2000)
+        local kena = 0
+        for _, m in ipairs(daftar) do
+            if not (alive and hidup()) then break end
+            if MAT.antarJauh(m, titik) then
+                kena = kena + 1
+                n = n + 1
+            end
+            MAT.pesan = string.format("%s jauh, %d di peta, %d terkirim",
+                label, #daftar, n)
+            if (os.clock() - (MAT.lapor or 0)) > 2 then
+                MAT.lapor = os.clock()
+                say("bahan: %s", MAT.pesan)
+            end
+        end
+        if nama == "Grinder" then MAT.bukaPeti(HID.tasRange or 2000) end
+        if kena == 0 then hampa = hampa + 1 else hampa = 0 end
+        if hampa >= 5 then task.wait(3) else task.wait(0.2) end
+        -- Harpoon bisa terlepas sendiri kalau pemain mati atau berganti tool.
+        if not select(2, MAT.cariHarpoon()) then
+            if not MAT.pegangHarpoon() then
+                MAT.kata("Harpoon lepas dari tangan")
+                task.wait(2)
+            end
+        end
+    end
+    MAT.kembalikanTool()
+    return n
+end
+
 function MAT.titikMesin()
     local pilih = HID.antarKe or "mati"
     if pilih == "mati" then return nil end
@@ -5984,43 +6139,10 @@ function MAT.antarSatu(m)
     else
         if MAT.jenis(m) == nil then return false end
     end
-    local part = partUtama(m)
-    if not part then return false end
-
-    -- Pengamatan pengguna 31 Desember 05:47: kalau barangnya muncul tepat di
-    -- mulut grinder dan tidak sempat jatuh, ia langsung tergenggam dan
-    -- terproses. Kalau sempat memantul sedikit, mesinnya meleset. Jadi
-    -- barangnya tidak cuma dipindahkan sekali lalu dilepas, melainkan
-    -- ditahan di titik itu beberapa bingkai dengan kecepatan nol dulu.
-    local ok = false
-    for coba = 1, 3 do
-        if not (alive and m.Parent and part.Parent) then break end
-        local boleh, hasil = invoke("AttemptDrag", part)
-        if boleh and hasil == true then
-            for _ = 1, 6 do
-                if not part.Parent then break end
-                pcall(function()
-                    part.CFrame = CFrame.new(titik)
-                    part.AssemblyLinearVelocity = Vector3.new()
-                    part.AssemblyAngularVelocity = Vector3.new()
-                end)
-                task.wait()
-            end
-            fire("GiveUpOwnership", part, Vector3.new())
-            ok = true
-        end
-        task.wait(0.3)
-        -- Kalau barangnya sudah lenyap, mesin sudah menelannya.
-        if not m.Parent then
-            MAT.antar = (MAT.antar or 0) + 1
-            return true
-        end
-        -- Masih ada tapi sudah jauh dari mulutnya, berarti memantul. Ulangi.
-        local jauh = (part.Parent and (part.Position - titik).Magnitude) or 0
-        if part.Parent and jauh < 4 and coba >= 2 then break end
-    end
-    if ok then MAT.antar = (MAT.antar or 0) + 1 end
-    return ok
+    -- Sejak 31 Desember 06:15 pengantarannya satu jalur saja, lewat Harpoon,
+    -- karena jalur AttemptDrag punya batas jarak dan jalur ini tidak.
+    if not MAT.pegangHarpoon() then return false end
+    return MAT.antarJauh(m, titik)
 end
 
 do
@@ -6158,6 +6280,12 @@ function MAT.pegangTas()
 end
 
 function MAT.jalanTerus(nama, label, mode, hidup)
+    -- Permintaan 31 Desember 06:15: Auto Scrap dan Auto Bakar ikut memakai
+    -- jalur Harpoon, jadi bisa bekerja dari mana saja di peta tanpa pemain
+    -- perlu berdiri di dekat mesinnya.
+    if HID.antarJauh then
+        return MAT.jauhTerus(nama, label, mode, hidup)
+    end
     local b, titik = MAT.mesin(nama)
     if not titik then
         MAT.kata(nama .. " tidak ketemu di pulau")
@@ -9070,6 +9198,11 @@ dropdown(pMaterial, "Tujuan Jatuhan",
     function() return HID.antarKe or "mati" end,
     function(v) HID.antarKe = v end)
 
+saklarVar(pMaterial, "Antar Jarak Jauh",
+    "Auto Scrap dan Auto Bakar memakai Harpoon, jadi bahan diantar dari "
+        .. "seluruh peta tanpa perlu berdiri di dekat mesinnya. Harpoon "
+        .. "dipegang sendiri selama fiturnya hidup, lalu dikembalikan.",
+    function() return HID.antarJauh end, function(v) HID.antarJauh = v end)
 saklar(pMaterial, "AutoScrap", "Auto Scrap",
     "berdiri di grinder, sapu bahan ber-Resource dan peti jarahan dari seluruh peta, keluarkan tanpa jeda, lalu buka petinya di tempat supaya isinya ikut tersapu. Grinder melahap satu tiap 3 detik, jadi sisanya menumpuk dan ditarik masuk belakangan")
 saklar(pMaterial, "AutoBakar", "Auto Bakar",
