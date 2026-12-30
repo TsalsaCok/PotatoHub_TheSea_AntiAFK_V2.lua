@@ -3443,6 +3443,159 @@ do
         return warp(CFrame.new(pos + Vector3.new(0, tinggi or 4, 0)))
     end
 
+    -- ---------- denah yang berpindah ----------
+    -- Pengguna memberi tahu 30 Desember 11:13 bahwa denah dungeonnya berbeda
+    -- tiap larian. Koordinat tetap dari rekaman tidak lagi bisa dipercaya
+    -- apa adanya, jadi dipakai dua lapis.
+    --
+    -- Lapis pertama, benda yang punya nama dicari langsung: konsol, slot
+    -- baterai, pad timbangan, portal keluar boss.
+    --
+    -- Lapis kedua, untuk titik yang tidak punya benda bernama, yaitu pintu
+    -- batu dan beberapa titik berdiri: seluruh koordinat rekaman digeser
+    -- memakai selisih posisi pintu-pintu besi sekarang terhadap posisi
+    -- pintu yang sama saat direkam. Kalau dungeonnya memang bangunan yang
+    -- sama tapi diletakkan di tempat lain, satu geseran ini membetulkan
+    -- semuanya sekaligus.
+    local PINTU_REF = {
+        Console1Door = Vector3.new(3614, 1744, 1301),
+        MimicDoor    = Vector3.new(3558, 1745, 1342),
+        BatteryDoor  = Vector3.new(3388, 1713, 1566),
+        MinigunDoor  = Vector3.new(3382, 1713, 1648),
+        WeightDoor   = Vector3.new(3657, 1694, 2162),
+        Console2Door = Vector3.new(3912, 1694, 2078),
+        FinalDoor    = Vector3.new(3901, 1694, 1866),
+        BossDoor     = Vector3.new(3755, 1694, 1705),
+    }
+    local jaGeser, jaGeserT, jaDenahPesan = Vector3.new(), 0, false
+
+    local function posOf(inst)
+        if not inst then return nil end
+        if inst:IsA("BasePart") then return inst.Position end
+        local ok, pv = pcall(function() return pivotOf(inst) end)
+        if ok and pv then return pv end
+        local b = inst:FindFirstChildWhichIsA("BasePart", true)
+        return b and b.Position or nil
+    end
+
+    local function hitungGeser()
+        if (os.clock() - jaGeserT) < 5 then return jaGeser end
+        jaGeserT = os.clock()
+        local cd = akar()
+        local d = cd and cd:FindFirstChild("Doors")
+        if not d then return jaGeser end
+        local jml, total = 0, Vector3.new()
+        local beda = {}
+        for nama, ref in pairs(PINTU_REF) do
+            local pintu = d:FindFirstChild(nama)
+            local p = posOf(pintu)
+            if p then
+                jml = jml + 1
+                beda[#beda+1] = p - ref
+                total = total + (p - ref)
+            end
+        end
+        if jml == 0 then return jaGeser end
+        local rata = total / jml
+        jaGeser = rata
+        -- Kalau selisih tiap pintu tidak seragam, berarti denahnya memang
+        -- diacak, bukan sekadar dipindah. Dikatakan sekali saja.
+        local jauh = 0
+        for _, b in ipairs(beda) do
+            jauh = math.max(jauh, (b - rata).Magnitude)
+        end
+        if jauh > 30 and not jaDenahPesan then
+            jaDenahPesan = true
+            pesan(string.format(
+                "denah dungeon berbeda dari rekaman, selisih %d studs, titik tetap dipakai sebagai perkiraan",
+                math.floor(jauh)))
+        end
+        return jaGeser
+    end
+
+    -- titik rekaman yang sudah digeser ke denah sekarang
+    local function TT(v)
+        return v + hitungGeser()
+    end
+    local function TTL(list)
+        local g = hitungGeser()
+        local out = {}
+        for i, v in ipairs(list) do out[i] = v + g end
+        return out
+    end
+
+    local function cariPuzzle(nama)
+        local cd = akar()
+        local pz = cd and cd:FindFirstChild("Puzzles")
+        return pz and pz:FindFirstChild(nama) or nil
+    end
+
+    -- Titik berdiri di konsol. Dibaca dari bendanya, dan koordinat rekaman
+    -- yang sudah digeser hanya dipakai kalau bendanya tidak ketemu.
+    local function titikKonsol(n)
+        local p = posOf(cariPuzzle("ConsolePuzzle" .. n))
+        local cadangan = TT(n == 1 and JA.kon1 or (n == 2 and JA.kon2 or JA.kon3))
+        if not p then return cadangan end
+        -- sedikit di depan konsolnya, setinggi lantai
+        return Vector3.new(p.X, p.Y - 2, p.Z)
+    end
+
+    -- Slot baterai. Dicari dari benda yang namanya mengandung slot di dalam
+    -- dungeon; kalau tidak ketemu, tiga titik rekaman yang sudah digeser.
+    local function slotBatre()
+        local cd = akar()
+        local out = {}
+        if cd then
+            for _, d in ipairs(cd:GetDescendants()) do
+                local nm = string.lower(d.Name)
+                if d:IsA("BasePart") and (string.find(nm, "slot", 1, true)
+                    or string.find(nm, "batteryslot", 1, true)) then
+                    out[#out+1] = d.Position
+                end
+            end
+        end
+        if #out >= 2 then
+            table.sort(out, function(a, b) return a.X < b.X end)
+            return out
+        end
+        return TTL(JA.slot)
+    end
+
+    -- Titik berdiri saat memasang baterai: lantai di bawah slot tengah.
+    local function titikPadBatre()
+        local sl = slotBatre()
+        if #sl == 0 then return TT(JA.padBatre) end
+        local t = Vector3.new()
+        for _, v in ipairs(sl) do t = t + v end
+        t = t / #sl
+        return Vector3.new(t.X, t.Y - 10, t.Z + 5)
+    end
+
+    -- Pad timbangan, dicari dari WeightPuzzle.
+    local function titikPad()
+        local wp = cariPuzzle("WeightPuzzle")
+        if wp then
+            for _, d in ipairs(wp:GetDescendants()) do
+                if d:IsA("BasePart") and (d:GetAttribute("WeightRequired")
+                    or string.lower(d.Name) == "pad") then
+                    return d.Position + Vector3.new(0, 2, 0)
+                end
+            end
+        end
+        return TT(JA.padBerat)
+    end
+    local function titikSisi()
+        return titikPad() + Vector3.new(14, 0, -2)
+    end
+
+    -- Titik boss, dari portal keluarnya.
+    local function titikBoss()
+        local cd = akar()
+        local p = posOf(cd and cd:FindFirstChild("BossPortalExit"))
+        if p then return p + Vector3.new(0, 4, 0) end
+        return TT(JA.boss)
+    end
+
     -- Menunggu sampai syarat terpenuhi, batas waktu habis, atau pengguna
     -- menekan Lanjut Tahap. Alasan berhentinya dikembalikan apa adanya.
     local function tunggu(batas, syarat)
@@ -3611,7 +3764,7 @@ do
     local function tahapPortal()
         local cd = akar()
         local hp = hrp()
-        if cd and hp and (hp.Position - JA.masuk).Magnitude < 1500 then
+        if cd and hp and (hp.Position - TT(JA.masuk)).Magnitude < 1500 then
             pesan("sudah di dalam dungeon")
             return true
         end
@@ -3707,7 +3860,7 @@ do
     -- bergeser larian tetap menemukannya.
     local function tahapAwalMusuh()
         local hp = hrp()
-        local m = musuhDekat(hp and hp.Position or JA.masuk, 400)
+        local m = musuhDekat(hp and hp.Position or TT(JA.masuk), 400)
         if #m == 0 then
             pesan("tidak ada musuh di pintu masuk")
             return true
@@ -3731,14 +3884,15 @@ do
         -- Mengambil drum ke tas. Sampai empat sekaligus, seperti di rekaman.
         local function isiTas(jml)
             local hp = hrp()
-            local dari = hp and hp.Position or JA.drum
+            local dari = hp and hp.Position or TT(JA.drum)
             local tank = bendaDF("OilTank", dari, 600)
             if #tank == 0 then
-                tank = bendaDF("OilTank", JA.drum, 600)
+                tank = bendaDF("OilTank", TT(JA.drum), 600)
             end
             table.sort(tank, function(x, y)
-                return (x.Position - JA.drum).Magnitude
-                     < (y.Position - JA.drum).Magnitude
+                local g = TT(JA.drum)
+                return (x.Position - g).Magnitude
+                     < (y.Position - g).Magnitude
             end)
             local n = 0
             for _, t in ipairs(tank) do
@@ -3759,11 +3913,11 @@ do
             return n
         end
 
-        keTitik(JA.drum, 5)
+        keTitik(TT(JA.drum), 5)
         task.wait(SETTLE)
         isiTas(4)
 
-        for i, titik in ipairs(JA.batu) do
+        for i, titik in ipairs(TTL(JA.batu)) do
             if not jaOn then return false end
             local awal = SIG.ledak
             keTitik(titik, 5)
@@ -3879,7 +4033,7 @@ do
         end
         if #daftar == 0 then
             pesan("peti tidak ketemu")
-            keTitik(JA.peti, 4)
+            keTitik(TT(JA.peti), 4)
             return true
         end
         -- yang berisi didahulukan, sisanya tetap dibuka
@@ -3938,7 +4092,7 @@ do
         local awal = SIG.puzzle
 
         local function diSlot(b)
-            for _, s2 in ipairs(JA.slot) do
+            for _, s2 in ipairs(slotBatre()) do
                 if (b.Position - s2).Magnitude <= 4 then return true end
             end
             return false
@@ -3953,7 +4107,7 @@ do
             task.wait(SETTLE)
             local ok, boleh = invoke("AttemptDrag", b)
             if not (ok and boleh == true) then return false end
-            keTitik(JA.padBatre, 3)
+            keTitik(titikPadBatre(), 3)
             task.wait(0.25)
             pcall(function()
                 b.CFrame = CFrame.new(slot)
@@ -3966,7 +4120,7 @@ do
             for _ = 1, 3 do
                 if not (b.Parent and jaOn) then break end
                 if diSlot(b) then return true end
-                keTitik(JA.padBatre, 3)
+                keTitik(titikPadBatre(), 3)
                 task.wait(0.2)
                 local ok2, boleh2 = invoke("AttemptDrag", b)
                 if not (ok2 and boleh2 == true) then break end
@@ -3985,7 +4139,7 @@ do
         for putaran = 1, 6 do
             if not jaOn then return false end
             if SIG.puzzle > awal or pintuBuka("BatteryDoor") then break end
-            local semua = bendaDF("Battery", JA.batre, 500)
+            local semua = bendaDF("Battery", TT(JA.batre), 500)
             if #semua == 0 then
                 pesan("baterai belum ada, buka petinya dulu")
                 break
@@ -3995,10 +4149,10 @@ do
                 if not diSlot(b) then kosong[#kosong+1] = b end
             end
             local terpasang = #semua - #kosong
-            if terpasang >= #JA.slot or #kosong == 0 then break end
+            if terpasang >= #slotBatre() or #kosong == 0 then break end
             pesan(string.format("baterai terpasang %d dari %d, putaran %d",
-                terpasang, #JA.slot, putaran))
-            for i, slot in ipairs(JA.slot) do
+                terpasang, #slotBatre(), putaran))
+            for i, slot in ipairs(slotBatre()) do
                 if not jaOn then return false end
                 local isi = false
                 for _, b in ipairs(semua) do
@@ -4043,7 +4197,7 @@ do
     -- diulang. Sesudah satu lintasan, kekurangannya dihitung ulang.
     local function tahapBerat()
         pasangSinyal()
-        keTitik(JA.berat, 5)
+        keTitik(titikPad(), 5)
         task.wait(SETTLE)
         local awal = SIG.puzzle
 
@@ -4073,7 +4227,7 @@ do
             for _, m in ipairs(df and df:GetChildren() or {}) do
                 for _, d in ipairs(m:GetChildren()) do
                     if d:IsA("BasePart") and beratOf(d) then
-                        local jd = (d.Position - JA.padBerat).Magnitude
+                        local jd = (d.Position - titikPad()).Magnitude
                         local atas = jd <= 8
                         if atas == diAtas and jd < 450 then out[#out+1] = d end
                     end
@@ -4093,7 +4247,7 @@ do
             for coba = 1, 3 do
                 if not (c.Parent and jaOn) then return false end
                 local sebelum = kg("Current")
-                bawaKe(c, JA.padBerat + Vector3.new(
+                bawaKe(c, titikPad() + Vector3.new(
                     ((i + coba) % 3) - 1, 1.4, ((i + coba + 1) % 3) - 1))
                 task.wait(0.7)
                 if kg("Current") >= sebelum + w - 1 then return true end
@@ -4122,7 +4276,7 @@ do
                 for i = #atas, 1, -1 do
                     local w = beratOf(atas[i]) or 0
                     if w <= lebih then
-                        bawaKe(atas[i], JA.sisiBerat + Vector3.new(
+                        bawaKe(atas[i], titikSisi() + Vector3.new(
                             (i % 4) * 2 - 3, 2, (i % 3) * 2 - 2))
                         lebih = lebih - w
                         task.wait(0.5)
@@ -4151,7 +4305,7 @@ do
                         minta - kini, #pilih))
                     for i, c in ipairs(pilih) do
                         if not jaOn then return false end
-                        bawaKe(c, JA.sisiBerat + Vector3.new(
+                        bawaKe(c, titikSisi() + Vector3.new(
                             (i % 4) * 2 - 3, 2, (i % 3) * 2 - 2))
                         task.wait(0.35)
                         if jaLanjut then jaLanjut = false break end
@@ -4181,7 +4335,7 @@ do
 
     local function tahapBoss()
         pasangSinyal()
-        keTitik(JA.boss, 6)
+        keTitik(titikBoss(), 6)
         task.wait(SETTLE)
         -- Tidak ada prompt yang perlu ditekan. Di rekaman 30 Desember 07:02
         -- hub lain cuma teleport ke 3536, 1696, 1587 di detik 362,38 dan
@@ -4245,18 +4399,18 @@ do
         { "Musuh tengah",   function() return tahapAwalMusuh() end },
         { "Pintu batu",     function() return tahapBatu() end },
         { "Musuh jelly",    function()
-            return tahapMusuh("jelly", JA.jelly, "Console1Door") end },
+            return tahapMusuh("jelly", TT(JA.jelly), "Console1Door") end },
         { "Peragaan 1",     function()
-            return tahapKonsol(1, JA.kon1, "MimicDoor") end },
+            return tahapKonsol(1, titikKonsol(1), "MimicDoor") end },
         { "Peti baterai",   function() return tahapPeti() end },
         { "Pasang baterai", function() return tahapBatre() end },
         { "Peragaan 2",     function()
-            return tahapKonsol(2, JA.kon2, "MinigunDoor") end },
+            return tahapKonsol(2, titikKonsol(2), "MinigunDoor") end },
         { "Musuh minigun",  function()
-            return tahapMusuh("minigunner", JA.minigun, "WeightDoor") end },
+            return tahapMusuh("minigunner", TT(JA.minigun), "WeightDoor") end },
         { "Timbangan",      function() return tahapBerat() end },
         { "Peragaan 3",     function()
-            return tahapKonsol(3, JA.kon3, "BossDoor") end },
+            return tahapKonsol(3, titikKonsol(3), "BossDoor") end },
         { "Boss",           function() return tahapBoss() end },
     }
 
