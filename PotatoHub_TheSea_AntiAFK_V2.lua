@@ -5513,6 +5513,10 @@ do
     -- ditekan lagi membuka, sama dengan tombol B. Permintaan 30 Desember 10:23.
     orb.Visible = true
     orb.Active = true
+    -- Urutan gambar dipatok tinggi. Sejak daftar pilihan yang mengambang
+    -- dipasang, ScreenGui memakai ZIndexBehavior Sibling, dan di situ panel
+    -- bisa menutupi orb kalau keduanya sama-sama memakai urutan bawaan.
+    orb.ZIndex = 100
     orb.Parent = sg
     Instance.new("UICorner", orb).CornerRadius = UDim.new(1, 0)
 
@@ -5712,9 +5716,12 @@ do
     end
 
     -- animasi: cincin berputar, inti bernapas, denyut mengikuti fitur aktif
+    -- Dibungkus pcall. Tanpa itu satu galat sekali saja menghentikan utasnya
+    -- untuk selamanya, dan orbnya berhenti bernapas sampai script dimuat ulang.
     task.spawn(function()
         local sudut = 0
         while alive do
+            pcall(function()
             if orb.Visible then
                 sudut = (sudut + 4) % 360
                 grad.Rotation = sudut
@@ -5755,6 +5762,7 @@ do
                         or (0.15 + 0.35 * (0.5 + 0.5 * math.sin(jam * 3 + i)))
                 end
             end
+            end)
             task.wait(0.05)
         end
     end)
@@ -7947,6 +7955,12 @@ local function u()
     getgenv().__ARCH_HUB = nil
 end
 
+-- Didaftarkan tepat sesudah u() lahir, bukan di baris terakhir file. Kalau ada
+-- satu baris di bawah yang jatuh, pintu unload tetap terpasang, jadi memuat
+-- ulang script tidak pernah meninggalkan dua panel sekaligus.
+getgenv().__POTATO_SEA = { S=S, u=u, net=network, stats=stats, base=returnToBase }
+getgenv().__ARCH_HUB = getgenv().__POTATO_SEA
+
 -- ---------- close button on the title bar ----------
 -- Dibuat sesudah u() supaya tombolnya memanggil fungsi unload yang asli,
 -- bukan variabel global kosong.
@@ -8008,6 +8022,4 @@ do
     local hp = hrp()
     baseCF = hp and hp.CFrame or nil
 end
-getgenv().__POTATO_SEA = { S=S, u=u, net=network, stats=stats, base=returnToBase }
-getgenv().__ARCH_HUB = getgenv().__POTATO_SEA
 warn("[ArchHub] siap. C terbang, B sembunyikan panel, H sembunyikan HUD, X atau End unload.")
