@@ -6093,9 +6093,12 @@ function MAT.jauhTerus(nama, label, mode, hidup)
         titik = titikKini or titik
         local daftar = MAT.daftar(mode, HID.tasRange or 2000)
         local kena = 0
-        for _, m in ipairs(daftar) do
+        -- MAT.daftar mengembalikan tabel { m = model, p = posisi, d = jarak },
+        -- bukan modelnya langsung. Salah baca di sini membuat seluruh putaran
+        -- diam tanpa pesan apa pun, laporan 31 Desember 06:31.
+        for _, it in ipairs(daftar) do
             if not (alive and hidup()) then break end
-            if MAT.antarJauh(m, titik) then
+            if MAT.antarJauh(it.m, titik) then
                 kena = kena + 1
                 n = n + 1
             end
@@ -6107,6 +6110,10 @@ function MAT.jauhTerus(nama, label, mode, hidup)
             end
         end
         if nama == "Grinder" then MAT.bukaPeti(HID.tasRange or 2000) end
+        -- Dilaporkan juga saat daftarnya kosong, supaya putaran yang diam
+        -- tidak pernah lagi tampak seperti fitur yang mati.
+        MAT.pesan = string.format("%s jauh, %d di peta, %d terkirim",
+            label, #daftar, n)
         if kena == 0 then hampa = hampa + 1 else hampa = 0 end
         if hampa >= 5 then task.wait(3) else task.wait(0.2) end
         -- Harpoon bisa terlepas sendiri kalau pemain mati atau berganti tool.
