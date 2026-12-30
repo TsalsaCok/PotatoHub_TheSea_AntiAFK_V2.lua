@@ -3351,6 +3351,10 @@ do
         kon3    = Vector3.new(3959, 1686, 1898),
         boss    = Vector3.new(3536, 1696, 1587),
         padBerat = Vector3.new(3827, 1698, 2285),
+        -- Titik kumpul di samping pad, dari rekaman 30 Desember 07:02 detik
+        -- 249 sampai 253: hub lain menumpuk crate di sini dulu sebelum
+        -- menaikkannya ke pad.
+        sisiBerat = Vector3.new(3841, 1698, 2284),
     }
 
     local jaTahap, jaPesan, jaLanjut, jaJalan = 0, "mati", false, false
@@ -3687,10 +3691,22 @@ do
             if p then
                 keTitik(p, 4)
                 task.wait(SETTLE)
-                for _ = 1, 8 do
+                -- Rekaman 30 Desember 07:02 detik 180,8: hub lain tidak
+                -- memicu prompt sama sekali, melainkan mengirim paket
+                -- InvokeServer("OpenChest", <model petinya>) dua kali
+                -- berturut-turut dengan jeda 0,3 detik. Promptnya memang
+                -- tidak mau dipicu dari jarak teleport, dan itulah sebabnya
+                -- versi sebelumnya berpindah ke semua peti tanpa satu pun
+                -- terbuka.
+                for _ = 1, 2 do
                     if not c.Parent then break end
+                    invoke("OpenChest", c)
+                    task.wait(0.3)
+                end
+                -- prompt tetap dicoba sebagai cadangan
+                if c.Parent then
                     local pr = promptDi(c)
-                    if pr then picu(pr) task.wait(0.3) else task.wait(0.2) end
+                    if pr then picu(pr) task.wait(0.15) end
                 end
             end
             if i % 4 == 0 then
@@ -3809,55 +3825,146 @@ do
         return true
     end
 
-    -- Timbangan. Dirombak 30 Desember 07:40. Rekaman memperlihatkan hub lain
-    -- tidak menghitung berat sama sekali: detik 248 sampai 258 ia mengumpulkan
-    -- delapan crate di 3841, 1698, 2284 di samping pad, lalu berdiri di pad
-    -- dan mendorongnya satu per satu sampai UI_PuzzleComplete berbunyi. Cara
-    -- lama memilih crate terberat yang masih muat, dan itu gagal begitu ada
-    -- crate yang hilang atau beratnya tidak terbaca.
+    -- Timbangan. Dirombak lagi 30 Desember 08:05 atas uraian pengguna, dan
+    -- kali ini memang menghitung. Yang merah di layar itu Current dan yang
+    -- putih Required, jadi kelebihan berat pun mungkin terjadi dan harus bisa
+    -- dikembalikan. Angkanya dibaca dari label bernama Required dan Current,
+    -- bukan dari posisinya di layar, dan berat tiap crate dibaca dari
+    -- attribute Weight bendanya sendiri, bukan ditebak dari warnanya.
+    --
+    -- Alurnya: baca kurang berapa, susun daftar crate dari yang terberat yang
+    -- masih muat sampai sisanya nol, kumpulkan semuanya di samping pad dulu,
+    -- lalu naikkan satu per satu dari yang terberat. Sesudah tiap crate naik,
+    -- Current dibaca lagi; kalau tidak naik berarti crate-nya meleset dan
+    -- diulang. Sesudah satu lintasan, kekurangannya dihitung ulang.
     local function tahapBerat()
         pasangSinyal()
         keTitik(JA.berat, 5)
         task.wait(SETTLE)
         local awal = SIG.puzzle
 
-        -- semua crate yang bisa ditimbang, yang terdekat ke pad lebih dulu
-        local function crateSisa()
+        local pz = akar() and akar():FindFirstChild("Puzzles")
+        local wp = pz and pz:FindFirstChild("WeightPuzzle")
+        local disp = wp and wp:FindFirstChild("Display")
+        local sg = disp and disp:FindFirstChildWhichIsA("SurfaceGui")
+        if not sg then
+            pesan("layar timbangan tidak ketemu")
+            return true
+        end
+        local function kg(n)
+            local l = sg:FindFirstChild(n, true)
+            return l and tonumber(string.match(tostring(l.Text or ""), "(%d+)")) or 0
+        end
+
+        local function beratOf(d)
+            local w = d:GetAttribute("Weight")
+            if not w and d.Parent then w = d.Parent:GetAttribute("Weight") end
+            return tonumber(w)
+        end
+
+        -- semua crate, dipisah yang sudah di atas pad dan yang masih di luar
+        local function crate(diAtas)
             local out = {}
             local df = Workspace:FindFirstChild("DebrisField")
             for _, m in ipairs(df and df:GetChildren() or {}) do
                 for _, d in ipairs(m:GetChildren()) do
-                    if d:IsA("BasePart") then
-                        local w = m:GetAttribute("Weight") or d:GetAttribute("Weight")
+                    if d:IsA("BasePart") and beratOf(d) then
                         local jd = (d.Position - JA.padBerat).Magnitude
-                        if w and jd > 7 and jd < 450 then out[#out+1] = d end
+                        local atas = jd <= 8
+                        if atas == diAtas and jd < 450 then out[#out+1] = d end
                     end
                 end
             end
             table.sort(out, function(x, y)
-                return (x.Position - JA.padBerat).Magnitude
-                     < (y.Position - JA.padBerat).Magnitude
+                return (beratOf(x) or 0) > (beratOf(y) or 0)
             end)
             return out
         end
 
-        local daftar = crateSisa()
-        if #daftar == 0 then
-            pesan("crate tidak ketemu di sekitar timbangan")
-            return true
+        -- Menaikkan satu crate ke pad lalu memastikan angkanya ikut naik.
+        -- Kalau tidak naik berarti crate-nya jatuh atau meleset, dan itu
+        -- ketahuan di crate yang bersangkutan, bukan baru di akhir.
+        local function naikkan(c, i)
+            local w = beratOf(c) or 0
+            for coba = 1, 3 do
+                if not (c.Parent and S.CorruptRun) then return false end
+                local sebelum = kg("Current")
+                bawaKe(c, JA.padBerat + Vector3.new(
+                    ((i + coba) % 3) - 1, 1.4, ((i + coba + 1) % 3) - 1))
+                task.wait(0.7)
+                if kg("Current") >= sebelum + w - 1 then return true end
+                pesan(string.format("crate %d kg meleset, diulang", w))
+            end
+            return false
         end
-        pesan(string.format("%d crate di sekitar pad, ditumpuk satu per satu",
-            #daftar))
-        for i, c in ipairs(daftar) do
+
+        for lintasan = 1, 6 do
             if not S.CorruptRun then return false end
             if SIG.puzzle > awal or pintuBuka("Console2Door") then break end
-            if c.Parent then
-                bawaKe(c, JA.padBerat + Vector3.new(
-                    (i % 3) - 1, 1.2, ((i + 1) % 3) - 1))
-                task.wait(0.55)
-                pesan(string.format("crate ke-%d dari %d ditaruh", i, #daftar))
+
+            local minta, kini = kg("Required"), kg("Current")
+            if minta <= 0 then
+                pesan("layar timbangan belum terbaca")
+                task.wait(1.5)
+            elseif kini == minta then
+                pesan(string.format("timbangan pas di %d kg", minta))
+                break
+            elseif kini > minta then
+                -- Kelebihan. Diturunkan dari yang paling kecil dulu supaya
+                -- tidak malah kebablasan ke bawah.
+                local lebih = kini - minta
+                pesan(string.format("kelebihan %d kg, menurunkan crate", lebih))
+                local atas = crate(true)
+                for i = #atas, 1, -1 do
+                    local w = beratOf(atas[i]) or 0
+                    if w <= lebih then
+                        bawaKe(atas[i], JA.sisiBerat + Vector3.new(
+                            (i % 4) * 2 - 3, 2, (i % 3) * 2 - 2))
+                        lebih = lebih - w
+                        task.wait(0.5)
+                    end
+                    if lebih <= 0 then break end
+                    if not S.CorruptRun then return false end
+                end
+            else
+                local kurang = minta - kini
+                local luar = crate(false)
+                local pilih = {}
+                for _, c in ipairs(luar) do
+                    local w = beratOf(c) or 0
+                    if w > 0 and w <= kurang then
+                        pilih[#pilih+1] = c
+                        kurang = kurang - w
+                    end
+                    if kurang <= 0 then break end
+                end
+                if #pilih == 0 then
+                    pesan(string.format("kurang %d kg tapi tidak ada crate yang muat",
+                        minta - kini))
+                    task.wait(1.5)
+                else
+                    pesan(string.format("kurang %d kg, mengumpulkan %d crate di samping pad",
+                        minta - kini, #pilih))
+                    for i, c in ipairs(pilih) do
+                        if not S.CorruptRun then return false end
+                        bawaKe(c, JA.sisiBerat + Vector3.new(
+                            (i % 4) * 2 - 3, 2, (i % 3) * 2 - 2))
+                        task.wait(0.35)
+                        if jaLanjut then jaLanjut = false break end
+                    end
+                    pesan("menaikkan ke pad, dari yang terberat")
+                    for i, c in ipairs(pilih) do
+                        if not S.CorruptRun then return false end
+                        if SIG.puzzle > awal then break end
+                        naikkan(c, i)
+                        if jaLanjut then jaLanjut = false break end
+                    end
+                    if kurang > 0 then
+                        pesan(string.format("masih kurang %d kg, dihitung ulang", kurang))
+                    end
+                end
             end
-            if jaLanjut then jaLanjut = false break end
+            task.wait(0.6)
         end
 
         if SIG.puzzle <= awal and not pintuBuka("Console2Door") then
