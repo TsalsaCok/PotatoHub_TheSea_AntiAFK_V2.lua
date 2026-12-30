@@ -30,7 +30,8 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             -- teka-teki dungeon Corrupt
             AutoCorrupt=false, CorruptESP=false,
             CorruptRun=false,
-            AntiLag=false, BoostFPS=false, GalleonRun=false, AntiAFK=false }
+            AntiLag=false, BoostFPS=false, GalleonRun=false, AntiAFK=false,
+            AutoSack=false, AutoScrap=false, AutoBakar=false }
 
 -- Anti Lag. Permintaan 30 Desember 15:53: saat Auto Shot menyala, musuh terasa
 -- berat. Beratnya datang dari tiga tempat, dan tidak satu pun dari jumlah
@@ -2084,6 +2085,8 @@ local HID = {
     -- tanpa membuang waktu mencoba lagi.
     tasRange = 150,
     tasJauhOk = nil,
+    -- Golongan bahan yang disapu Auto Sack: semua, wood, metal, goo, bakar.
+    sackJenis = "semua",
     corruptTahap = "1",   -- tahap awal Corrupt Jalur Penuh -- ambang armor: auto, wooden, bronze, iron, warrior, diamond
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
@@ -5747,6 +5750,247 @@ task.spawn(function()
 end)
 
 
+-- ================= BAHAN =================
+-- Dibangun dari rekaman 31 Desember 03:54, 8.365 baris. Temuan intinya:
+--
+--   * Tiap benda di DebrisField membawa atribut Item, Resource, dan Value.
+--     Resource cuma ada tiga: "Wood", "Metal", dan "Goo" untuk Ghost Goo.
+--     BonfireFuel menentukan ia bisa dibakar, Food menentukan ia bisa dimakan.
+--   * StoreItem tidak memeriksa jarak. Di rekaman, barang di 265 stud masuk
+--     tas 0,06 detik sesudah paketnya dikirim, dan jeda antar paket cuma
+--     0,1 detik, jadi tidak mungkin didatangi. Karena itu seluruh fitur ini
+--     berbasis radius, tanpa teleport sama sekali.
+--   * DropItem tidak punya argumen. Ia menjatuhkan satu barang di posisi
+--     pemain, jadi untuk mengolah, pemainnya yang harus berdiri di mesin.
+--   * Grinder menerima apa pun ber-Resource, satu barang sekali jalan, tepat
+--     3,0 detik. Titik masuknya folder Grinder.Grinding.
+--   * Bonfire menerima apa pun ber-BonfireFuel, dan melahapnya dalam 0,28
+--     detik, jadi jauh lebih cepat daripada grinder.
+local MAT = { pesan = "mati", masuk = 0, olah = 0, bakar = 0,
+              golongan = { Wood = 0, Metal = 0, Goo = 0 } }
+
+function MAT.kata(t)
+    MAT.pesan = t
+    say("bahan: %s", t)
+    return nil
+end
+
+-- Golongan satu benda, dibaca dari atributnya sendiri. Model dan part sama
+-- saja, karena atributnya menurun ke part di dalamnya.
+function MAT.jenis(m)
+    local r = m:GetAttribute("Resource")
+    if type(r) == "string" and r ~= "" then return r end
+    return nil
+end
+
+function MAT.bakarBisa(m)
+    local f = m:GetAttribute("BonfireFuel")
+    return type(f) == "number" and f > 0
+end
+
+-- Saringan golongan yang dipilih di panel.
+function MAT.lolos(m, pilih)
+    local r = MAT.jenis(m)
+    if pilih == "bakar" then return MAT.bakarBisa(m) end
+    if not r then return false end
+    if pilih == "semua" then return true end
+    if pilih == "wood" then return r == "Wood" end
+    if pilih == "metal" then return r == "Metal" end
+    if pilih == "goo" then return r == "Goo" end
+    return false
+end
+
+-- Semua bahan di DebrisField dalam radius, terurut dari yang paling dekat.
+function MAT.daftar(pilih, jangkauan)
+    local hp = hrp()
+    if not hp then return {} end
+    local df = Workspace:FindFirstChild("DebrisField")
+    local out = {}
+    for _, m in ipairs(df and df:GetChildren() or {}) do
+        if MAT.lolos(m, pilih) then
+            local p = nil
+            local ok = pcall(function() p = m:GetPivot().Position end)
+            if not ok or not p then
+                local b = m:FindFirstChildWhichIsA("BasePart", true)
+                p = b and b.Position or nil
+            end
+            if p and (p - hp.Position).Magnitude <= jangkauan then
+                out[#out+1] = { m = m, p = p,
+                    d = (p - hp.Position).Magnitude }
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.d < b.d end)
+    return out
+end
+
+-- Hitungan bahan dibaca dari buku catatan, bukan dihitung sendiri, supaya
+-- angkanya selalu sama dengan yang dilihat pemain.
+function MAT.bacaJumlah()
+    local pg = LP:FindFirstChildOfClass("PlayerGui")
+    local ui = pg and pg:FindFirstChild("JournalUI")
+    if not ui then return end
+    for _, nama in ipairs({ "Wood", "Metal", "Goo" }) do
+        local lbl = nil
+        pcall(function()
+            for _, d in ipairs(ui:GetDescendants()) do
+                if d:IsA("TextLabel") and d.Name == "Count"
+                    and d.Parent and d.Parent.Name == nama then
+                    lbl = d
+                    break
+                end
+            end
+        end)
+        if lbl then
+            local n = tonumber(string.match(tostring(lbl.Text), "%d+"))
+            if n then MAT.golongan[nama] = n end
+        end
+    end
+end
+
+-- Mesin olah. Titik jatuhnya diambil dari bendanya sendiri, bukan dipatok
+-- koordinat, supaya tetap benar kalau pulaunya berubah.
+function MAT.mesin(nama)
+    local si = Workspace:FindFirstChild("SpawnIsland")
+    local b = si and si:FindFirstChild(nama)
+    if not b then return nil, nil end
+    local p = nil
+    pcall(function() p = b:GetPivot().Position end)
+    if not p then return b, nil end
+    -- Di rekaman, barang yang masuk grinder mendarat 2,6 stud di atas pivot,
+    -- dan yang masuk bonfire 6 stud di atasnya.
+    local naik = (nama == "Grinder") and 2.6 or 6
+    return b, p + Vector3.new(0, naik, 0)
+end
+
+MAT.tampil = function()
+    return string.format("%s . kayu %d, logam %d, goo %d", MAT.pesan,
+        MAT.golongan.Wood or 0, MAT.golongan.Metal or 0,
+        MAT.golongan.Goo or 0)
+end
+
+-- ---------- auto sack ----------
+task.spawn(function()
+    while alive do
+        if S.AutoSack then
+            local pilih = HID.sackJenis or "semua"
+            local jauh = HID.tasRange or 150
+            local d = MAT.daftar(pilih, jauh)
+            if #d == 0 then
+                MAT.kata("tidak ada bahan dalam jangkauan")
+                task.wait(3)
+            else
+                local n = 0
+                for _, a in ipairs(d) do
+                    if not (S.AutoSack and alive) then break end
+                    if a.m.Parent then
+                        fire("StoreItem", a.m)
+                        n = n + 1
+                        task.wait(0.12)
+                    end
+                end
+                MAT.masuk = MAT.masuk + n
+                MAT.kata(string.format("%d bahan dikirim ke tas", n))
+                task.wait(1.5)
+            end
+        else
+            task.wait(0.5)
+        end
+    end
+end)
+
+-- ---------- auto scrap dan auto bakar ----------
+-- Keduanya memakai jalan yang sama: berdiri di mesinnya, lalu DropItem
+-- berulang kali. DropItem tidak punya argumen, jadi urutan barang yang
+-- keluar ditentukan server, bukan kita. Yang bisa kita atur cuma iramanya.
+function MAT.kosongkanKe(nama, jeda, label)
+    local b, titik = MAT.mesin(nama)
+    if not titik then
+        MAT.kata(nama .. " tidak ketemu di pulau")
+        return false
+    end
+    if DUNG.keTitik then DUNG.keTitik(titik, 3) end
+    task.wait(0.8)
+
+    -- Tas harus di tangan, sama seperti di larian Corrupt.
+    local c = char()
+    local ada = false
+    for _, t in ipairs(c and c:GetChildren() or {}) do
+        if t:IsA("Tool") and string.find(string.lower(t.Name), "sack", 1, true) then
+            ada = true
+        end
+    end
+    if not ada then
+        local bp = LP:FindFirstChildOfClass("Backpack")
+        for _, t in ipairs(bp and bp:GetChildren() or {}) do
+            if t:IsA("Tool") and string.find(string.lower(t.Name), "sack", 1, true) then
+                pcall(function() t.Parent = c end)
+                ada = true
+                break
+            end
+        end
+    end
+    if not ada then
+        MAT.kata("tas tidak ada di tangan maupun di ransel")
+        return false
+    end
+
+    local n = 0
+    local kosong = 0
+    for _ = 1, 60 do
+        if not alive then break end
+        local sebelum = LP:GetAttribute("GroundItems")
+        fire("DropItem")
+        task.wait(jeda)
+        local sesudah = LP:GetAttribute("GroundItems")
+        -- Kalau jumlah barang di tanah tidak berubah dua kali berturut-turut,
+        -- tasnya sudah kosong dan tidak ada gunanya diteruskan.
+        if type(sebelum) == "number" and type(sesudah) == "number"
+            and sesudah == sebelum then
+            kosong = kosong + 1
+            if kosong >= 2 then break end
+        else
+            kosong = 0
+            n = n + 1
+        end
+    end
+    MAT.kata(string.format("%d barang masuk %s", n, label))
+    return n
+end
+
+task.spawn(function()
+    while alive do
+        if S.AutoScrap then
+            -- Grinder makan tepat 3,0 detik per barang di rekaman, jadi
+            -- jedanya 3,2 supaya tidak menumpuk di lantai.
+            MAT.olah = MAT.olah + (MAT.kosongkanKe("Grinder", 3.2, "grinder") or 0)
+            task.wait(2)
+        else
+            task.wait(0.5)
+        end
+    end
+end)
+
+task.spawn(function()
+    while alive do
+        if S.AutoBakar then
+            -- Bonfire melahap dalam 0,28 detik, jadi iramanya bisa jauh
+            -- lebih rapat daripada grinder.
+            MAT.bakar = MAT.bakar + (MAT.kosongkanKe("Bonfire", 0.6, "campfire") or 0)
+            task.wait(2)
+        else
+            task.wait(0.5)
+        end
+    end
+end)
+
+task.spawn(function()
+    while alive do
+        pcall(MAT.bacaJumlah)
+        task.wait(2)
+    end
+end)
+
 -- ================= ANTI AFK =================
 -- Roblox menendang pemain yang 20 menit tidak menyentuh apa pun. Larian
 -- panjang seperti Galeon Jalur Penuh berjalan tanpa tangan di papan ketik,
@@ -6699,7 +6943,8 @@ UIX.nama = {
     FishESP = "Fish Finder", ReefESP = "ESP Terumbu", NoFog = "No Fog",
     NoShadow = "No Shadow", ExploitWeapon = "Exploit Weapon",
     BoostFPS = "Boost FPS", GalleonRun = "Galeon Jalur Penuh",
-    AntiAFK = "Anti AFK",
+    AntiAFK = "Anti AFK", AutoSack = "Auto Sack Material",
+    AutoScrap = "Auto Scrap", AutoBakar = "Auto Bakar",
 }
 UIX.modeTampil = function()
     if UIX.diam[mode] then return "siap" end
@@ -8525,6 +8770,32 @@ geser(pMaterial, "Jangkauan Tas",
     function(v) HID.tasRange = v; HID.tasJauhOk = nil end,
     "%d stud")
 
+judul(pMaterial, "Bahan")
+saklar(pMaterial, "AutoSack", "Auto Sack Material",
+    "sapu bahan dalam jangkauan ke tas tanpa mendekat; StoreItem terbukti tidak memeriksa jarak sampai 265 stud di rekaman 31 Desember")
+dropdown(pMaterial, "Golongan Bahan",
+    "yang disapu Auto Sack; Bahan Bakar berarti apa pun yang bisa dibakar campfire",
+    { { "semua", "Semua" }, { "wood", "Kayu" }, { "metal", "Logam" },
+      { "goo", "Ghost Goo" }, { "bakar", "Bahan Bakar" } },
+    function() return HID.sackJenis or "semua" end,
+    function(v) HID.sackJenis = v end)
+saklar(pMaterial, "AutoScrap", "Auto Scrap",
+    "berdiri di grinder lalu kosongkan tas ke sana, satu barang tiap 3,2 detik sesuai kecepatan grindernya")
+saklar(pMaterial, "AutoBakar", "Auto Bakar",
+    "berdiri di campfire lalu kosongkan tas ke sana, hanya berguna untuk barang yang bisa dibakar")
+
+do
+    local f = kartu(pMaterial, 62)
+    teks(f, "Keadaan Bahan", 12, T.dim, 14, 8, -20)
+    local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
+    local hit = teks(f, "tas 0, grinder 0, campfire 0", 11, T.dim, 14, 42, -20)
+    repaints[#repaints+1] = function()
+        lbl.Text = MAT.tampil and MAT.tampil() or "mati"
+        hit.Text = string.format("tas %d, grinder %d, campfire %d",
+            MAT.masuk or 0, MAT.olah or 0, MAT.bakar or 0)
+    end
+end
+
 do
     local f = kartu(pMaterial, 46)
     teks(f, "Hasil Uji Jarak Jauh", 12, T.dim, 14, 8, -20)
@@ -9202,6 +9473,9 @@ dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di kisi halaman Ma
       { "BoostFPS", "Boost FPS" },
       { "GalleonRun", "Galeon Jalur Penuh" },
       { "AntiAFK", "Anti AFK" },
+      { "AutoSack", "Auto Sack Material" },
+      { "AutoScrap", "Auto Scrap" },
+      { "AutoBakar", "Auto Bakar" },
       { "ExploitWeapon", "Exploit Weapon" } },
     function(k) return UIX.pin[k] == true end,
     function(k, v)
