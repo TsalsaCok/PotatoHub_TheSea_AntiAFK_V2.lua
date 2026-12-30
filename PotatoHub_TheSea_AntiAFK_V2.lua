@@ -5784,6 +5784,20 @@ function MAT.jenis(m)
     return nil
 end
 
+-- Peti jarahan. Di rekaman 31 Desember 04:47 ada 11 Small Crate dan 7 Big
+-- Crate di dunia. Atributnya cuma Item, tanpa Resource dan tanpa
+-- BonfireFuel, jadi ia bukan bahan melainkan wadah yang harus dibuka.
+-- Dikenali dari ketiadaan dua atribut itu, bukan dari daftar nama, supaya
+-- peti jenis baru ikut terbaca.
+function MAT.petiKah(m)
+    if m:GetAttribute("Resource") ~= nil then return false end
+    local f = m:GetAttribute("BonfireFuel")
+    if type(f) == "number" and f > 0 then return false end
+    local nm = string.lower(tostring(m:GetAttribute("Item") or m.Name))
+    return string.find(nm, "crate", 1, true) ~= nil
+        or string.find(nm, "chest", 1, true) ~= nil
+end
+
 function MAT.bakarBisa(m)
     local f = m:GetAttribute("BonfireFuel")
     return type(f) == "number" and f > 0
@@ -5801,7 +5815,10 @@ end
 function MAT.lolos(m, mode)
     local r = MAT.jenis(m)
     if mode == "bakar" then return MAT.bakarBisa(m) end
-    if mode == "olah" then return r ~= nil end
+    -- Auto Scrap juga mengangkut peti, permintaan 31 Desember 04:52. Grinder
+    -- menolaknya, tapi itu justru tidak masalah: ia dijatuhkan di lantai lalu
+    -- dibuka, dan isinya yang berupa bahan ikut tersapu di putaran berikutnya.
+    if mode == "olah" then return r ~= nil or MAT.petiKah(m) end
     if not r then return HID.sackFuel == true and MAT.bakarBisa(m) end
     if r == "Wood" and HID.sackWood then return true end
     if r == "Metal" and HID.sackMetal then return true end
@@ -5871,6 +5888,35 @@ function MAT.mesin(nama)
     -- dan yang masuk bonfire 6 stud di atasnya.
     local naik = (nama == "Grinder") and 2.6 or 6
     return b, p + Vector3.new(0, naik, 0)
+end
+
+-- Membuka peti yang baru dijatuhkan. Catatan 29 Desember 20:15 sudah
+-- memastikan yang benar-benar membuka peti adalah picuan ProximityPrompt-nya,
+-- dan OpenChest cuma pemeriksaan di sisi client. Jadi promptnya dulu, paket
+-- itu cadangan.
+function MAT.bukaPeti(jangkauan)
+    local hp = hrp()
+    if not hp then return 0 end
+    local df = Workspace:FindFirstChild("DebrisField")
+    local n = 0
+    for _, m in ipairs(df and df:GetChildren() or {}) do
+        if not alive then break end
+        if MAT.petiKah(m) then
+            local b = m:FindFirstChildWhichIsA("BasePart", true)
+            if b and (b.Position - hp.Position).Magnitude <= (jangkauan or 30) then
+                local pr = m:FindFirstChildWhichIsA("ProximityPrompt", true)
+                if pr and type(fireproximityprompt) == "function" then
+                    pcall(fireproximityprompt, pr)
+                else
+                    pcall(function() invoke("OpenChest", m) end)
+                end
+                n = n + 1
+                task.wait(0.1)
+            end
+        end
+    end
+    if n > 0 then MAT.peti = (MAT.peti or 0) + n end
+    return n
 end
 
 MAT.tampil = function()
@@ -5980,6 +6026,13 @@ function MAT.jalanTerus(nama, label, mode, hidup)
             n = n + 1
             task.wait()
         end
+        -- Peti yang baru jatuh dibuka di tempat, supaya isinya ikut tersapu
+        -- di putaran berikutnya. Hanya untuk grinder, karena campfire tidak
+        -- pernah mengangkut peti.
+        if nama == "Grinder" then
+            MAT.bukaPeti(30)
+        end
+
         -- Putarannya cepat, jadi pesannya cuma ditaruh di panel. say()
         -- dipanggil paling sering tiap dua detik, supaya log tidak banjir.
         MAT.pesan = string.format("%s, %d masuk tas, %d dikeluarkan", label,
@@ -8832,7 +8885,7 @@ dropdown(pMaterial, "Golongan Bahan",
     function(k) return HID[k] == true end,
     function(k, v) HID[k] = v end, true)
 saklar(pMaterial, "AutoScrap", "Auto Scrap",
-    "berdiri di grinder, sapu bahan ber-Resource dari seluruh peta, lalu keluarkan tanpa jeda, terus-menerus sampai dimatikan. Grinder melahap satu tiap 3 detik, jadi sisanya menumpuk di lantai dan ditarik masuk belakangan")
+    "berdiri di grinder, sapu bahan ber-Resource dan peti jarahan dari seluruh peta, keluarkan tanpa jeda, lalu buka petinya di tempat supaya isinya ikut tersapu. Grinder melahap satu tiap 3 detik, jadi sisanya menumpuk dan ditarik masuk belakangan")
 saklar(pMaterial, "AutoBakar", "Auto Bakar",
     "sama, tapi di campfire dan hanya barang ber-BonfireFuel. Campfire melahap tiap 0,28 detik, jadi hampir tidak ada tumpukan. Logam tidak punya BonfireFuel, jadi tidak ikut tersapu")
 
@@ -8843,8 +8896,8 @@ do
     local hit = teks(f, "tas 0, grinder 0, campfire 0", 11, T.dim, 14, 42, -20)
     repaints[#repaints+1] = function()
         lbl.Text = MAT.tampil and MAT.tampil() or "mati"
-        hit.Text = string.format("tas %d, grinder %d, campfire %d",
-            MAT.masuk or 0, MAT.olah or 0, MAT.bakar or 0)
+        hit.Text = string.format("tas %d, grinder %d, campfire %d, peti %d",
+            MAT.masuk or 0, MAT.olah or 0, MAT.bakar or 0, MAT.peti or 0)
     end
 end
 
