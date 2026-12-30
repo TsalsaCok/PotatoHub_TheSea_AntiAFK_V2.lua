@@ -3366,6 +3366,9 @@ do
     -- panel akan berbeda dengan yang ditekan. Semi dan penuh memakai mesin
     -- yang sama, bedanya cuma di tahap mana larian itu mulai.
     local jaOn, jaSemiSelesai = false, false
+    -- Sejak kapan larian dinyatakan berhenti padahal putarannya belum keluar.
+    -- Dipakai untuk melepaskan larian yang tersangkut, lihat penjaga di bawah.
+    local jaMatiSejak, jaPenuhSelesai = nil, false
     local SIG = { warna = 0, puzzle = 0, ledak = 0, ledakPos = nil, boss = 0 }
     local sigPasang = false
 
@@ -3645,6 +3648,31 @@ do
         return tunggu(20, function() return akar() ~= nil end) ~= "waktu habis"
     end
 
+    -- Tas harus dipegang. Inilah sebab drum tidak mau masuk, dilaporkan
+    -- 30 Desember 09:48: paket StoreItem dan DropItem hanya dilayani server
+    -- kalau tasnya sedang di tangan. Di rekaman pun begitu: "ALAT Old Sack"
+    -- di detik 66,09 lalu StoreItem di 68,00, dan tasnya tetap dipegang
+    -- sampai DropItem di 72,31. Rotasi senjata auto shot bisa menukar alat
+    -- kapan saja, jadi tasnya dipegang ulang tepat sebelum tiap paket.
+    local function pegangTas()
+        local c = char()
+        local h = c and c:FindFirstChildWhichIsA("Humanoid")
+        if not (c and h) then return false end
+        for _, t in ipairs(c:GetChildren()) do
+            if t:IsA("Tool") and string.find(string.lower(t.Name), "sack", 1, true) then
+                return true
+            end
+        end
+        local bp = LP:FindFirstChildOfClass("Backpack")
+        for _, t in ipairs(bp and bp:GetChildren() or {}) do
+            if t:IsA("Tool") and string.find(string.lower(t.Name), "sack", 1, true) then
+                local ok = pcall(function() h:EquipTool(t) end)
+                if ok then task.wait(0.25) return true end
+            end
+        end
+        return false
+    end
+
     -- Musuh yang menunggu tepat sesudah portal. Pengguna menghitung lima
     -- sampai enam ekor. Tempatnya tidak dipatok koordinat, melainkan dicari
     -- dari daftar makhluk yang hidup di dalam dungeon, jadi kalau mereka
@@ -3691,6 +3719,10 @@ do
                 if t.Parent then
                     keTitik(t.Position, 4)
                     task.wait(SETTLE)
+                    if not pegangTas() then
+                        pesan("tas tidak ada di tangan maupun di ransel")
+                        return n
+                    end
                     fire("StoreItem", t)
                     task.wait(0.7)
                     if not t.Parent then n = n + 1 end
@@ -3715,6 +3747,7 @@ do
             local jatuh = nil
             for coba = 1, 3 do
                 if not jaOn then return false end
+                pegangTas()
                 fire("DropItem")
                 task.wait(1)
                 jatuh = terdekat(bendaDF("OilTank", titik, 40), titik)
@@ -4192,10 +4225,13 @@ do
         -- Alasan berhentinya tetap ditampilkan walau lariannya sudah mati,
         -- supaya pengguna tahu kenapa saklarnya mati sendiri.
         if not jaOn then
-            if jaPesan ~= "mati" and jaPesan ~= "" then
-                return "mati . " .. jaPesan
+            local ekor = (jaPesan ~= "mati" and jaPesan ~= "")
+                and (" . " .. jaPesan) or ""
+            if jaJalan then return "berhenti, menutup tahap" .. ekor end
+            if jaPenuhSelesai or jaSemiSelesai then
+                return "selesai, matikan saklarnya" .. ekor
             end
-            return "mati"
+            return "mati" .. ekor
         end
         local nm = URUT[jaTahap] and URUT[jaTahap][1] or "-"
         return string.format("%d/%d %s . %s", jaTahap, #URUT, nm, jaPesan)
@@ -4220,8 +4256,22 @@ do
         while alive do
             if jaOn and not (S.CorruptRun or S.AutoCorrupt) then
                 jaOn = false
+                jaMatiSejak = os.clock()
                 pesan("dihentikan")
             end
+            -- Kalau lariannya sudah dinyatakan mati tapi putarannya belum juga
+            -- keluar sesudah 6 detik, berarti ada tahap yang tersangkut di
+            -- panggilan yang tidak memeriksa jaOn. Dilepaskan paksa, supaya
+            -- saklar yang dinyalakan lagi tidak diam saja. Dilaporkan
+            -- 30 Desember 09:39: panel menunjukkan "mati . dihentikan"
+            -- padahal saklarnya menyala.
+            if (not jaOn) and jaJalan and jaMatiSejak
+                and (os.clock() - jaMatiSejak) > 6 then
+                jaJalan = false
+                jaMatiSejak = nil
+                pesan("dilepaskan dari tahap yang tersangkut")
+            end
+            if not S.CorruptRun then jaPenuhSelesai = false end
             task.wait(0.3)
         end
     end)
@@ -4256,7 +4306,9 @@ do
                     end
                 end
             end
-            if (S.CorruptRun or semi) and not jaJalan then
+            if S.CorruptRun and jaPenuhSelesai then
+                -- sudah selesai sekali, tunggu saklarnya dimatikan dulu
+            elseif (S.CorruptRun or semi) and not jaJalan then
                 local penuh = S.CorruptRun
                 jaJalan = true
                 jaOn = true
@@ -4282,12 +4334,19 @@ do
                     task.wait(0.5)
                 end
                 if jaTahap > #URUT then
-                    pesan("larian selesai")
+                    pesan("larian selesai, matikan saklarnya kalau sudah")
+                    if penuh then jaPenuhSelesai = true end
                     if not penuh then jaSemiSelesai = true end
                 end
+                -- Saklar pengguna tidak pernah ditulis dari sini. Dulu
+                -- larian mematikannya sendiri, dan itu bertabrakan dengan
+                -- klik pengguna: klik yang masuk sepersekian detik sebelum
+                -- baris ini langsung terhapus, dan panel jadi tidak nyambung
+                -- dengan keadaan sebenarnya.
                 jaOn = false
-                S.CorruptRun = false
+                jaMatiSejak = nil
                 jaJalan = false
+                if penuh and not jaPenuhSelesai then jaPenuhSelesai = true end
             end
             task.wait(0.4)
         end
