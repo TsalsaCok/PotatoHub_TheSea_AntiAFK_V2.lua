@@ -5875,6 +5875,7 @@ local pCombat = tab("combat", "Combat")
 local pHidup  = tab("hidup",  "Survival")
 local pPlayer = tab("player", "Player")
 local pVisual = tab("dunia",  "Dunia")
+local pCorrupt = tab("corrupt", "Corrupt")
 local pConfig = tab("config", "Config")
 -- Peti dan Auto Collect pindah ke tabnya sendiri atas permintaan pengguna
 -- 29 Desember 19:52. Gerak tetap di Dunia.
@@ -6260,6 +6261,70 @@ geser(pHidup, "Sebaran Umpan",
     0, 1, 0.1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end, "%.1f")
 
 
+-- Tab sendiri untuk dungeon Corrupt, permintaan 30 Desember 10:10.
+-- Isinya dipindah utuh dari tab Player, yang mulai terlalu panjang.
+judul(pCorrupt, "Dungeon Corrupt")
+saklar(pCorrupt, "AutoCorrupt", "Auto Corrupt",
+    "semi: portal, drum, dan jelly Anda kerjakan sendiri, larian ambil alih dari peragaan 1")
+saklar(pCorrupt, "CorruptESP", "Petunjuk Corrupt",
+    "tandai peti yang berisi baterai dan hitung kombinasi crate untuk timbangannya")
+
+saklar(pCorrupt, "CorruptRun", "Corrupt Jalur Penuh",
+    "penuh: portal, pintu batu, peti, baterai, timbangan, tiga peragaan, boss, lalu pulang")
+saklar(pCorrupt, "CorruptDrum", "Ikut Kerjakan Drum",
+    "taruh drum di pintu batu lalu ledakkan, matikan kalau mau mengerjakan sendiri")
+tombol(pCorrupt, "Lanjut Tahap", "paksa pindah ke tahap berikutnya kalau macet", function()
+    if DUNG.jaLanjut then DUNG.jaLanjut() end
+end)
+tombol(pCorrupt, "Ulangi dari Tahap Satu", "mulai larian dari portal lagi", function()
+    if DUNG.jaUlang then DUNG.jaUlang() end
+end)
+-- Pemilih tahap, supaya satu bagian bisa diuji tanpa mengulang seluruh larian.
+dropdown(pCorrupt, "Mulai dari Tahap", "pilih tahap lalu nyalakan Corrupt Jalur Penuh",
+    { { "1", "1 Portal" }, { "2", "2 Musuh tengah" },
+      { "3", "3 Pintu batu" }, { "4", "4 Musuh jelly" },
+      { "5", "5 Peragaan 1" }, { "6", "6 Peti baterai" },
+      { "7", "7 Pasang baterai" }, { "8", "8 Peragaan 2" },
+      { "9", "9 Musuh minigun" }, { "10", "10 Timbangan" },
+      { "11", "11 Peragaan 3" }, { "12", "12 Boss" } },
+    function() return HID.corruptTahap or "1" end,
+    function(v)
+        HID.corruptTahap = v
+        if DUNG.jaTahapKe then DUNG.jaTahapKe(tonumber(v) or 1) end
+    end)
+
+-- Kartu tahap. Larian panjang ini bekerja jauh dari pandangan pemain, jadi
+-- tahap keberapa dan apa yang sedang ditunggu harus kelihatan.
+do
+    local f = kartu(pCorrupt, 46)
+    teks(f, "Tahap Larian", 12, T.dim, 14, 8, -20)
+    local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
+    repaints[#repaints+1] = function()
+        local t = DUNG.jaKeadaan and DUNG.jaKeadaan() or "mati"
+        lbl.Text = t
+        lbl.TextColor3 = (t == "mati") and T.dim or T.acc
+    end
+end
+
+-- Kartu keadaan. Pemecah urutan bekerja di luar pandangan pemain, jadi apa
+-- yang sedang dibacanya harus kelihatan, termasuk saat ia menolak bekerja
+-- karena konsolnya terlalu jauh.
+do
+    local f = kartu(pCorrupt, 46)
+    teks(f, "Keadaan Corrupt", 12, T.dim, 14, 8, -20)
+    local lbl = teks(f, "mati", 13, T.acc, 14, 24, -20, true)
+    repaints[#repaints+1] = function()
+        if not (S.AutoCorrupt or S.CorruptESP) then
+            lbl.Text = "mati"
+            lbl.TextColor3 = T.dim
+            return
+        end
+        local pesan = DUNG.korPesan and DUNG.korPesan() or ""
+        lbl.Text = (pesan ~= "") and pesan or "menunggu peragaan"
+        lbl.TextColor3 = T.acc
+    end
+end
+
 -- Chests
 judul(pChest, "Peti")
 saklar(pChest, "Chest", "Auto Chests", "buka semua peti yang belum dijarah dalam jangkauan")
@@ -6293,67 +6358,6 @@ geser(pChest, "Jangkauan Collect", "server menyambut sekitar 10 studs saja, lebi
     5, 200, 5, function() return HID.colRange end,
     function(v) HID.colRange = v end, "%d st")
 
-judul(pChest, "Dungeon Corrupt")
-saklar(pChest, "AutoCorrupt", "Auto Corrupt",
-    "semi: portal, drum, dan jelly Anda kerjakan sendiri, larian ambil alih dari peragaan 1")
-saklar(pChest, "CorruptESP", "Petunjuk Corrupt",
-    "tandai peti yang berisi baterai dan hitung kombinasi crate untuk timbangannya")
-
-saklar(pChest, "CorruptRun", "Corrupt Jalur Penuh",
-    "penuh: portal, pintu batu, peti, baterai, timbangan, tiga peragaan, boss, lalu pulang")
-saklar(pChest, "CorruptDrum", "Ikut Kerjakan Drum",
-    "taruh drum di pintu batu lalu ledakkan, matikan kalau mau mengerjakan sendiri")
-tombol(pChest, "Lanjut Tahap", "paksa pindah ke tahap berikutnya kalau macet", function()
-    if DUNG.jaLanjut then DUNG.jaLanjut() end
-end)
-tombol(pChest, "Ulangi dari Tahap Satu", "mulai larian dari portal lagi", function()
-    if DUNG.jaUlang then DUNG.jaUlang() end
-end)
--- Pemilih tahap, supaya satu bagian bisa diuji tanpa mengulang seluruh larian.
-dropdown(pChest, "Mulai dari Tahap", "pilih tahap lalu nyalakan Corrupt Jalur Penuh",
-    { { "1", "1 Portal" }, { "2", "2 Musuh tengah" },
-      { "3", "3 Pintu batu" }, { "4", "4 Musuh jelly" },
-      { "5", "5 Peragaan 1" }, { "6", "6 Peti baterai" },
-      { "7", "7 Pasang baterai" }, { "8", "8 Peragaan 2" },
-      { "9", "9 Musuh minigun" }, { "10", "10 Timbangan" },
-      { "11", "11 Peragaan 3" }, { "12", "12 Boss" } },
-    function() return HID.corruptTahap or "1" end,
-    function(v)
-        HID.corruptTahap = v
-        if DUNG.jaTahapKe then DUNG.jaTahapKe(tonumber(v) or 1) end
-    end)
-
--- Kartu tahap. Larian panjang ini bekerja jauh dari pandangan pemain, jadi
--- tahap keberapa dan apa yang sedang ditunggu harus kelihatan.
-do
-    local f = kartu(pChest, 46)
-    teks(f, "Tahap Larian", 12, T.dim, 14, 8, -20)
-    local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
-    repaints[#repaints+1] = function()
-        local t = DUNG.jaKeadaan and DUNG.jaKeadaan() or "mati"
-        lbl.Text = t
-        lbl.TextColor3 = (t == "mati") and T.dim or T.acc
-    end
-end
-
--- Kartu keadaan. Pemecah urutan bekerja di luar pandangan pemain, jadi apa
--- yang sedang dibacanya harus kelihatan, termasuk saat ia menolak bekerja
--- karena konsolnya terlalu jauh.
-do
-    local f = kartu(pChest, 46)
-    teks(f, "Keadaan Corrupt", 12, T.dim, 14, 8, -20)
-    local lbl = teks(f, "mati", 13, T.acc, 14, 24, -20, true)
-    repaints[#repaints+1] = function()
-        if not (S.AutoCorrupt or S.CorruptESP) then
-            lbl.Text = "mati"
-            lbl.TextColor3 = T.dim
-            return
-        end
-        local pesan = DUNG.korPesan and DUNG.korPesan() or ""
-        lbl.Text = (pesan ~= "") and pesan or "menunggu peragaan"
-        lbl.TextColor3 = T.acc
-    end
-end
 
 -- Movement
 judul(pMove, "Terbang")
