@@ -2011,10 +2011,7 @@ end
 local DUNG = {}
 
 local HID = {
-    -- persen HP, di bawah ini Bandage dipakai. Diturunkan dari 90 ke 60 atas
-    -- permintaan pengguna 30 Desember 11:56, dan sekarang bisa diatur sendiri
-    -- lewat slider Ambang Heal di tab Survival.
-    healAt   = 60,
+    healAt   = 90,      -- persen HP, di bawah ini Bandage dipakai
     fishGap  = 0.7,     -- jeda antar lemparan
     fishRange = 2,      -- permintaan 29 Desember: umpan jatuh dekat pemain
     fishAcak = 0.2,     -- sebaran umpan, 0 sampai 1, dikali fishRange
@@ -2153,16 +2150,14 @@ task.spawn(function()
             local h = hum()
             if not h or h.Health <= 0 then task.wait(0.5) return end
             local persen = h.Health / math.max(h.MaxHealth, 1) * 100
-            if persen > HID.healAt then task.wait(0.2) return end
-            -- Penghalang tangan manual dicabut 30 Desember 11:55 atas
-            -- permintaan pengguna: nyawa lebih penting daripada menjaga isi
-            -- tangan. Alat yang tadi dipegang tetap dikembalikan sesudahnya,
-            -- jadi drag and drop cuma terputus sebentar, tidak hilang.
+            if persen > HID.healAt then task.wait(0.3) return end
+            -- Saat pemain mengatur isi tangannya sendiri, Bandage tidak dipaksa
+            -- dipegang, kecuali HP sudah di bawah 25 persen.
+            if tanganManual and persen > 25 then task.wait(0.4) return end
 
             local bandage = toolNamed("Bandage")
             if not bandage then
                 mode = "tidak ada Bandage"
-                say("auto heal: Bandage habis, HP %.0f persen", persen)
                 task.wait(1)
                 return
             end
@@ -2177,25 +2172,15 @@ task.spawn(function()
 
             pakaiTool(bandage)
             task.wait(0.05)
-            mode = "heal"
-            -- Dipukul beruntun sampai HP naik di atas ambang, bukan cuma dua
-            -- paket lalu melepas Bandage dan mengambilnya lagi dari awal.
-            -- Begitu lebih cepat saat damage masuk terus-menerus.
-            for _ = 1, 6 do
-                if not S.AutoHeal then break end
-                if not (bandage and bandage.Parent) then break end
-                invoke("ToolReplicator", "Bandage", "Heal")
-                stats.heals = stats.heals + 1
-                task.wait(0.1)
-                local hh = hum()
-                if not hh or hh.Health <= 0 then break end
-                if (hh.Health / math.max(hh.MaxHealth, 1) * 100) > HID.healAt then
-                    break
-                end
-            end
+            -- dua paket beruntun, persis seperti yang direkam
+            invoke("ToolReplicator", "Bandage", "Heal")
             task.wait(0.1)
+            invoke("ToolReplicator", "Bandage", "Heal")
+            stats.heals = stats.heals + 2
+            mode = "heal"
+            task.wait(0.25)
             if semula and semula.Parent then pakaiTool(semula) end
-            task.wait(0.15)
+            task.wait(0.2)
         end)
         task.wait(0.1)
     end
@@ -3548,28 +3533,10 @@ do
     -- Titik berdiri di konsol. Dibaca dari bendanya, dan koordinat rekaman
     -- yang sudah digeser hanya dipakai kalau bendanya tidak ketemu.
     local function titikKonsol(n)
-        local kon = cariPuzzle("ConsolePuzzle" .. n)
+        local p = posOf(cariPuzzle("ConsolePuzzle" .. n))
         local cadangan = TT(n == 1 and JA.kon1 or (n == 2 and JA.kon2 or JA.kon3))
-        if not kon then return cadangan end
-        -- Yang dituju tombolnya, bukan titik tengah seluruh bangunan konsol.
-        -- Titik tengah itu jatuh di tengah layar yang tinggi, dan itulah
-        -- sebabnya larian mendarat di atas monitor, dilaporkan 30 Desember
-        -- 11:48 berikut tangkapan layarnya.
-        local btn = kon:FindFirstChild("Buttons")
-        if btn then
-            local t, jml = Vector3.new(), 0
-            for _, b in ipairs(btn:GetDescendants()) do
-                if b:IsA("BasePart") then
-                    t = t + b.Position
-                    jml = jml + 1
-                end
-            end
-            if jml > 0 then
-                return (t / jml) + Vector3.new(0, 2, 0)
-            end
-        end
-        local p = posOf(kon)
         if not p then return cadangan end
+        -- sedikit di depan konsolnya, setinggi lantai
         return Vector3.new(p.X, p.Y - 2, p.Z)
     end
 
@@ -3711,15 +3678,7 @@ do
         for _, c in ipairs(cc and cc:GetChildren() or {}) do
             local h = c:FindFirstChildWhichIsA("Humanoid")
             local pv = pivotOf(c)
-            -- Makhluk yang menyamar jadi peti dilewati. Dilaporkan
-            -- 30 Desember 11:44: sesudah pintu batu keempat meledak, larian
-            -- langsung terbang ke ruang peti karena si penyamar terhitung
-            -- sebagai musuh terdekat, padahal ubur-uburnya belum muncul.
-            local nm = string.lower(c.Name)
-            local samar = string.find(nm, "mimic", 1, true)
-                or string.find(nm, "chest", 1, true)
-                or string.find(nm, "peti", 1, true)
-            if pv and (not h or h.Health > 0) and not samar
+            if pv and (not h or h.Health > 0)
                 and (pv - pos).Magnitude <= jangkauan then
                 out[#out+1] = { m = c, p = pv }
             end
@@ -3746,7 +3705,7 @@ do
                 kosongSejak = nil
                 local hp = hrp()
                 -- didekati supaya auto shot sampai jangkauannya
-                if hp and (hp.Position - m[1].p).Magnitude > 100 then
+                if hp and (hp.Position - m[1].p).Magnitude > 120 then
                     keTitik(m[1].p, 12)
                 end
             end
@@ -3908,7 +3867,7 @@ do
         end
         pesan(string.format("membereskan %d musuh di area tengah", #m))
         keTitik(m[1].p, 12)
-        bersihkan(m[1].p, 100, 180, 4, "musuh pintu masuk")
+        bersihkan(m[1].p, 250, 180, 4, "musuh pintu masuk")
         return true
     end
 
@@ -3998,7 +3957,7 @@ do
                 pesan(string.format("pintu batu ke-%d terbuka", i))
                 -- jeda satu detik, lalu musuh di balik pintu dibereskan
                 task.wait(1)
-                bersihkan(titik, 100, 120, 3,
+                bersihkan(titik, 160, 120, 3,
                     string.format("musuh di balik pintu ke-%d", i))
             else
                 pesan(string.format("pintu batu ke-%d belum meledak", i))
@@ -4025,13 +3984,10 @@ do
         local sebab = tunggu(600, function()
             -- Gelombang berikutnya bisa muncul jauh dari titik tunggu, jadi
             -- larian mendekat ke makhluk terdekat supaya auto shot sampai.
-            -- Jangkauannya sengaja dipersempit jadi 170 studs, dan larian
-            -- tidak pernah pergi lebih jauh dari itu dari titik tahapnya,
-            -- supaya tidak tertarik ke ruangan sebelah.
-            local m = musuhDekat(pos, 100)
+            local m = musuhDekat(pos, 400)
             if #m > 0 then
                 local hp = hrp()
-                if hp and (hp.Position - m[1].p).Magnitude > 100 then
+                if hp and (hp.Position - m[1].p).Magnitude > 120 then
                     keTitik(m[1].p, 12)
                 end
             end
@@ -4950,9 +4906,6 @@ sg.Name = "ArchHub"
 sg.ResetOnSpawn = false
 sg.IgnoreGuiInset = true
 sg.DisplayOrder = 999
--- Daftar pilihan yang mengambang perlu urutan gambar yang dihitung antar
--- saudara, supaya satu cabang bisa naik di atas cabang lain.
-sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 sg.Parent = hui
 
 local m = Instance.new("Frame")
@@ -5165,11 +5118,6 @@ ver.Parent = bar
 -- Satu tabel untuk keadaan tampilan, supaya tidak menambah banyak local.
 local UIX = { kecil = false, penuh = m.Size, tembus = 0.25, kaca = {},
               seksi = {}, denyut = {} }
-
--- Hanya satu daftar pilihan yang boleh mengambang pada satu waktu.
-UIX.tutupDd = function()
-    if UIX.ddBuka then UIX.ddBuka() end
-end
 
 -- Keadaan yang artinya "tidak sedang mengerjakan apa pun". Dulu kata-kata ini
 -- ikut dicetak dan berganti berkali-kali tiap detik, itulah sumber rasa pusing.
@@ -5662,7 +5610,6 @@ local aktif = nil
 
 local function pilih(id)
     aktif = id
-    if UIX.tutupDd then UIX.tutupDd() end
     local TSP = game:GetService("TweenService")
     local masuk = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
     for k, p in pairs(pages) do
@@ -5819,46 +5766,24 @@ local function judul(page, txt)
     hitung.Text = ""
     hitung.Parent = l
 
-    -- Tanda buka tutup dipindah ke kiri judulnya dan dibuat lebih besar,
-    -- supaya terlihat bahwa seksi ini bisa diklik. Permintaan 30 Desember
-    -- 12:02: fiturnya dikelompokkan dalam dropdown.
     local tanda = Instance.new("TextLabel")
-    tanda.Size = UDim2.fromOffset(18, 18)
-    tanda.AnchorPoint = Vector2.new(0, 0.5)
-    tanda.Position = UDim2.new(0, 2, 0.5, 0)
-    tanda.BackgroundColor3 = T.card2
-    tanda.BackgroundTransparency = 0.25
+    tanda.Size = UDim2.fromOffset(20, 20)
+    tanda.AnchorPoint = Vector2.new(1, 0.5)
+    tanda.Position = UDim2.new(1, -8, 0.5, 0)
+    tanda.BackgroundTransparency = 1
     tanda.Font = Enum.Font.GothamBold
-    tanda.TextSize = 14
-    tanda.TextColor3 = T.acc
+    tanda.TextSize = 13
+    tanda.TextColor3 = T.dim
     tanda.Text = "-"
     tanda.Parent = l
-    Instance.new("UICorner", tanda).CornerRadius = UDim.new(0, 6)
-
-    local pdj = Instance.new("UIPadding", l)
-    pdj.PaddingLeft = UDim.new(0, 26)
-
-    l.MouseEnter:Connect(function()
-        tanda.BackgroundTransparency = 0
-        l.TextColor3 = T.text
-    end)
-    l.MouseLeave:Connect(function()
-        tanda.BackgroundTransparency = 0.25
-        l.TextColor3 = T.acc
-    end)
 
     l:SetAttribute("Kunci", "")
-    local ent = { hdr = l, lbl = hitung, kunci = {} }
-    UIX.seksi[#UIX.seksi+1] = ent
-
-    -- Dipakai juga oleh pelipatan awal di bawah, supaya tandanya ikut berubah.
-    ent.lipat = function(tutup)
-        l:SetAttribute("Tutup", tutup)
-        tanda.Text = tutup and "+" or "-"
-    end
+    UIX.seksi[#UIX.seksi+1] = { hdr = l, lbl = hitung, kunci = {} }
 
     l.MouseButton1Click:Connect(function()
-        ent.lipat(not l:GetAttribute("Tutup"))
+        local tutup = not l:GetAttribute("Tutup")
+        l:SetAttribute("Tutup", tutup)
+        tanda.Text = tutup and "+" or "-"
         if UIX.terapkan then UIX.terapkan() end
     end)
     return l
@@ -6094,54 +6019,14 @@ local function dropdown(page, nama, ket, opsi, ambil, pasang, banyak)
     tombolPilih.Parent = f
     Instance.new("UICorner", tombolPilih).CornerRadius = UDim.new(0, 8)
 
-    -- Daftar pilihannya mengambang di atas isi lain, bukan menyelip di dalam
-    -- kartu, jadi kartu di bawahnya tidak ikut terdorong turun. Permintaan
-    -- 30 Desember 12:05. Induknya panel, bukan kartu, supaya tidak terpotong
-    -- oleh halaman yang bisa digulir.
-    local TAMPAK = 6
-    local isiT = barisT * #opsi + 8
-    local kotakT = math.min(isiT, barisT * TAMPAK + 8)
-
-    local kotak = Instance.new("ScrollingFrame")
-    kotak.Size = UDim2.fromOffset(176, kotakT)
-    kotak.BackgroundColor3 = T.side
-    kotak.BackgroundTransparency = 0.05
-    kotak.BorderSizePixel = 0
+    local kotak = Instance.new("Frame")
+    kotak.Size = UDim2.new(1, -28, 0, barisT * #opsi)
+    kotak.Position = UDim2.fromOffset(14, dasar)
+    kotak.BackgroundTransparency = 1
     kotak.Visible = false
-    kotak.ZIndex = 60
-    kotak.ClipsDescendants = true
-    kotak.ScrollBarThickness = 4
-    kotak.ScrollBarImageColor3 = T.acc
-    kotak.ScrollingDirection = Enum.ScrollingDirection.Y
-    kotak.CanvasSize = UDim2.fromOffset(0, isiT)
-    kotak.Parent = m
-    Instance.new("UICorner", kotak).CornerRadius = UDim.new(0, 10)
-    do
-        local st = Instance.new("UIStroke", kotak)
-        st.Color = T.acc
-        st.Thickness = 1
-        st.Transparency = 0.45
-    end
-    local kotakPad = Instance.new("UIPadding", kotak)
-    kotakPad.PaddingTop = UDim.new(0, 4)
-    kotakPad.PaddingLeft = UDim.new(0, 4)
-    kotakPad.PaddingRight = UDim.new(0, 4)
+    kotak.Parent = f
     local kotakList = Instance.new("UIListLayout", kotak)
     kotakList.Padding = UDim.new(0, 2)
-
-    -- Menempel di bawah tombolnya, dan dibalik ke atas kalau kaki panel sudah
-    -- mepet, supaya daftarnya tidak keluar dari panel.
-    local function tempel()
-        local ap = tombolPilih.AbsolutePosition
-        local mp = m.AbsolutePosition
-        local x = ap.X - mp.X + tombolPilih.AbsoluteSize.X - kotak.AbsoluteSize.X
-        local y = ap.Y - mp.Y + tombolPilih.AbsoluteSize.Y + 4
-        if y + kotakT > m.AbsoluteSize.Y - 8 then
-            y = ap.Y - mp.Y - kotakT - 4
-        end
-        if y < 4 then y = 4 end
-        kotak.Position = UDim2.fromOffset(math.floor(x), math.floor(y))
-    end
 
     local baris = {}
     local function catJudul()
@@ -6169,8 +6054,7 @@ local function dropdown(page, nama, ket, opsi, ambil, pasang, banyak)
 
     for _, o in ipairs(opsi) do
         local b = Instance.new("TextButton")
-        b.Size = UDim2.new(1, -4, 0, barisT - 2)
-        b.ZIndex = 61
+        b.Size = UDim2.new(1, 0, 0, barisT - 2)
         b.BackgroundColor3 = T.card
         b.BorderSizePixel = 0
         b.AutoButtonColor = false
@@ -6188,40 +6072,14 @@ local function dropdown(page, nama, ket, opsi, ambil, pasang, banyak)
                 pasang(o[1])
             end
             catJudul()
-            -- Pada pilihan satu nilai daftarnya langsung menutup, karena
-            -- pekerjaannya sudah selesai. Pada pilihan banyak dibiarkan
-            -- terbuka supaya bisa mencentang beberapa sekaligus.
-            if not banyak and UIX.tutupDd then UIX.tutupDd() end
         end)
-    end
-
-    local function tutup()
-        kotak.Visible = false
-        if UIX.ddBuka == tutup then UIX.ddBuka = nil end
     end
 
     tombolPilih.MouseButton1Click:Connect(function()
-        if kotak.Visible then
-            tutup()
-            return
-        end
-        if UIX.tutupDd then UIX.tutupDd() end
-        tempel()
-        kotak.Visible = true
-        kotak.CanvasPosition = Vector2.new(0, 0)
-        UIX.ddBuka = tutup
-        -- Halaman masih bisa digulir sementara daftarnya terbuka, jadi
-        -- letaknya diikutkan tiap bingkai selama terbuka saja.
-        task.spawn(function()
-            while kotak.Visible and kotak.Parent do
-                tempel()
-                RunS.Heartbeat:Wait()
-            end
-        end)
+        local buka = not kotak.Visible
+        kotak.Visible = buka
+        f.Size = UDim2.new(1, 0, 0, buka and (dasar + barisT * #opsi + 10) or dasar)
     end)
-
-    -- Kartunya tetap setinggi semula, apa pun keadaan daftarnya.
-    f.Size = UDim2.new(1, 0, 0, dasar)
 
     catJudul()
     repaints[#repaints+1] = catJudul
@@ -6386,8 +6244,7 @@ local pConfig = tab("config", "Config")
 -- Peti dan Auto Collect pindah ke tabnya sendiri atas permintaan pengguna
 -- 29 Desember 19:52. Gerak tetap di Dunia.
 local pChest  = pPlayer
--- Gerak dan Base TP dipindah ke tab Player, permintaan 30 Desember 12:02.
-local pMove   = pChest
+local pMove   = pVisual
 
 -- Penyaring. Satu fungsi yang menentukan kartu mana yang terlihat, dengan dua
 -- aturan sekaligus: kata yang sedang dicari, dan seksi yang sedang dilipat.
@@ -6412,30 +6269,6 @@ UIX.hitungSeksi = function()
     end
 end
 repaints[#repaints+1] = function() UIX.hitungSeksi() end
-
--- Pelipatan awal. Seksi yang tidak punya satu pun fitur menyala ditutup, jadi
--- tiap tab terbuka sebagai daftar kelompok, bukan daftar panjang. Dijalankan
--- sesudah auto load, supaya yang dinilai keadaan sesudah preset dipasang.
-UIX.lipatAwal = function()
-    for _, sk in ipairs(UIX.seksi) do
-        -- Seksi yang isinya hanya tombol atau slider, tanpa saklar sama
-        -- sekali, dibiarkan terbuka. Menutupnya cuma menyembunyikan tombol
-        -- tanpa memberi tahu apa pun.
-        if sk.lipat and #(sk.kunci or {}) > 0 then
-            local ada = false
-            for _, k in ipairs(sk.kunci or {}) do
-                if type(k) == "function" then
-                    local ok2, v = pcall(k)
-                    if ok2 and v == true then ada = true end
-                elseif S[k] == true then
-                    ada = true
-                end
-            end
-            sk.lipat(not ada)
-        end
-    end
-    if UIX.terapkan then UIX.terapkan() end
-end
 
 UIX.terapkan = function()
     local kata = string.lower(UIX.cari and UIX.cari.Text or "")
@@ -6574,7 +6407,14 @@ do
 end
 
 
-
+judul(pMain, "Gerak")
+saklar(pMain, "Speed", "Movement Speed", "WalkSpeed dipatok terus, kebal reset dari game")
+geser(pMain, "Kecepatan Jalan", "WalkSpeed, bawaan game 16", 16, 200, 2,
+    function() return WALK_SPEED end, function(v) WALK_SPEED = v end, "%d")
+tombol(pMain, "BASE TP", "kembali ke titik tempatmu saat script dijalankan", function(b)
+    b.Text = returnToBase() and "    Kembali Ke Base" or "    Base belum tercatat"
+    task.delay(2, function() if b and b.Parent then b.Text = "    BASE TP" end end)
+end)
 
 judul(pMain, "Status")
 local statCard = kartu(pMain, 104)
@@ -6767,10 +6607,7 @@ saklarVar(pCombat, "Auto Equip Senjata",
 -- Survival
 judul(pHidup, "Auto Heal")
 saklar(pHidup, "AutoHeal", "Auto Heal",
-    "pegang Bandage lalu kirim paket Heal beruntun sampai HP naik di atas ambang")
-geser(pHidup, "Ambang Heal", "HP di bawah persen ini mulai diobati",
-    30, 100, 5, function() return HID.healAt end,
-    function(v) HID.healAt = v end, "%.0f%%")
+    "pegang Bandage lalu kirim dua paket Heal, dipicu saat HP di bawah 90 persen")
 
 judul(pHidup, "Auto Eat")
 saklar(pHidup, "AutoEat", "Auto Eat",
@@ -6885,14 +6722,11 @@ geser(pChest, "Jangkauan Collect", "server menyambut sekitar 10 studs saja, lebi
 
 
 -- Movement
-judul(pMove, "Gerak")
+judul(pMove, "Terbang")
 saklar(pMove, "Fly", "Fly  [C]", "WASD, Space naik, Ctrl turun, Shift dua kali lipat")
-geser(pMove, "Kecepatan Terbang", "dipakai fitur Fly, Shift dua kali lipat",
-    20, 400, 10,
+geser(pMove, "Kecepatan Terbang", nil, 20, 400, 10,
     function() return FLY_SPEED end, function(v) FLY_SPEED = v end, "%d")
-saklar(pMove, "Speed", "Movement Speed",
-    "WalkSpeed dipatok terus, kebal reset dari game")
-geser(pMove, "Kecepatan Jalan", "WalkSpeed, bawaan game 16", 16, 200, 2,
+geser(pMove, "Kecepatan Jalan", nil, 16, 200, 2,
     function() return WALK_SPEED end, function(v) WALK_SPEED = v end, "%d")
 
 judul(pMove, "Teleport")
@@ -7103,7 +6937,6 @@ KON.angka = {
     { "IKAN_RANGE", 500, 20000, function() return IKAN.range end, function(v) IKAN.range = v end },
     { "fishAcak", 0, 1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end },
     { "colRange", 5, 200, function() return HID.colRange end, function(v) HID.colRange = v end },
-    { "healAt", 30, 100, function() return HID.healAt end, function(v) HID.healAt = v end },
     { "tembus", 0, 0.9, function() return UIX.tembus end,
         function(v)
             UIX.tembus = v
@@ -7575,7 +7408,6 @@ do
         say("auto load: %s", kenapa)
         KON.segar()
         for _, f in ipairs(repaints) do pcall(f) end
-        if UIX.lipatAwal then UIX.lipatAwal() end
         -- laporan keadaan sesudah preset dipasang, supaya tidak perlu menebak
         if ok then
             local function w(b) return b and "ON" or "OFF" end
