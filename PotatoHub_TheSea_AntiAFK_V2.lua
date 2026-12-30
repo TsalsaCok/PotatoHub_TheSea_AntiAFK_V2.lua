@@ -2085,6 +2085,10 @@ local HID = {
     -- tanpa membuang waktu mencoba lagi.
     tasRange = 2000,
     tasJauhOk = nil,
+    -- Tujuan jatuhan: mati, grinder, atau bonfire. Permintaan 31 Desember
+    -- 05:36: barang yang keluar dari tas langsung diantar ke mesin, dan
+    -- picunya jatuhan itu sendiri, siapa pun yang menjatuhkannya.
+    antarKe = "mati",
     -- Golongan bahan yang disapu Auto Sack. Centang ganda, permintaan
     -- 31 Desember 04:08: pengguna ingin memilih kayu dan logam sekaligus.
     sackWood = true, sackMetal = true, sackGoo = true, sackFuel = false,
@@ -5919,6 +5923,71 @@ function MAT.bukaPeti(jangkauan)
     return n
 end
 
+-- ---------- antar jatuhan ke mesin ----------
+-- Picunya bukan tombol, melainkan barang baru yang muncul di DebrisField
+-- dekat pemain. Jadi ia bekerja baik saat Anda sendiri menekan F maupun saat
+-- Auto Scrap yang menjatuhkannya.
+--
+-- Cara memindahkannya memakai alur Bring Items yang sudah terukur sejak
+-- 29 Desember 09:02 dan tidak dibatasi jarak:
+--
+--   InvokeServer("AttemptDrag", part)   membalas true, part jadi milik kita
+--   <CFrame part diubah ke titik mesin> murni di client, tanpa paket
+--   FireServer("GiveUpOwnership", part, ~v0,0,0)
+function MAT.titikMesin()
+    local pilih = HID.antarKe or "mati"
+    if pilih == "mati" then return nil end
+    local nama = (pilih == "bonfire") and "Bonfire" or "Grinder"
+    local _, titik = MAT.mesin(nama)
+    return titik, nama
+end
+
+function MAT.antarSatu(m)
+    local titik, nama = MAT.titikMesin()
+    if not titik then return false end
+    -- Bonfire cuma menerima yang bisa dibakar, grinder cuma yang ber-Resource.
+    -- Mengantar yang salah berarti barangnya tergeletak sia-sia di sana.
+    if nama == "Bonfire" then
+        if not MAT.bakarBisa(m) then return false end
+    else
+        if MAT.jenis(m) == nil then return false end
+    end
+    local part = partUtama(m)
+    if not part then return false end
+    local ok = antarKe(part, titik)
+    if ok then MAT.antar = (MAT.antar or 0) + 1 end
+    return ok
+end
+
+do
+    local df = Workspace:FindFirstChild("DebrisField")
+    local function pasang(f)
+        bind(f.ChildAdded, function(m)
+            if HID.antarKe == "mati" or not alive then return end
+            -- Dijadwalkan, bukan dikerjakan di dalam penangan sinyal, supaya
+            -- atribut dan part-nya sempat lahir lebih dulu.
+            task.delay(0.25, function()
+                if not (alive and m.Parent) then return end
+                if HID.antarKe == "mati" then return end
+                local hp = hrp()
+                local part = partUtama(m)
+                if not (hp and part) then return end
+                -- Hanya jatuhan di dekat pemain. Barang yang lahir di seberang
+                -- peta bukan hasil mengeluarkan tas.
+                if (part.Position - hp.Position).Magnitude > 25 then return end
+                pcall(MAT.antarSatu, m)
+            end)
+        end)
+    end
+    if df then
+        pasang(df)
+    else
+        bind(Workspace.ChildAdded, function(c)
+            if c.Name == "DebrisField" then pasang(c) end
+        end)
+    end
+end
+
 MAT.tampil = function()
     return string.format("%s . kayu %d, logam %d, goo %d", MAT.pesan,
         MAT.golongan.Wood or 0, MAT.golongan.Metal or 0,
@@ -8912,6 +8981,13 @@ dropdown(pMaterial, "Golongan Bahan",
       { "sackGoo", "Ghost Goo" }, { "sackFuel", "Bahan Bakar" } },
     function(k) return HID[k] == true end,
     function(k, v) HID[k] = v end, true)
+dropdown(pMaterial, "Tujuan Jatuhan",
+    "barang yang keluar dari tas langsung diantar ke mesin pilihan, dari jarak berapa pun. Picunya jatuhan itu sendiri, jadi ia bekerja juga saat Anda yang menekan F",
+    { { "mati", "Tidak diantar" }, { "grinder", "Grinder" },
+      { "bonfire", "Campfire" } },
+    function() return HID.antarKe or "mati" end,
+    function(v) HID.antarKe = v end)
+
 saklar(pMaterial, "AutoScrap", "Auto Scrap",
     "berdiri di grinder, sapu bahan ber-Resource dan peti jarahan dari seluruh peta, keluarkan tanpa jeda, lalu buka petinya di tempat supaya isinya ikut tersapu. Grinder melahap satu tiap 3 detik, jadi sisanya menumpuk dan ditarik masuk belakangan")
 saklar(pMaterial, "AutoBakar", "Auto Bakar",
@@ -8924,8 +9000,9 @@ do
     local hit = teks(f, "tas 0, grinder 0, campfire 0", 11, T.dim, 14, 42, -20)
     repaints[#repaints+1] = function()
         lbl.Text = MAT.tampil and MAT.tampil() or "mati"
-        hit.Text = string.format("tas %d, grinder %d, campfire %d, peti %d",
-            MAT.masuk or 0, MAT.olah or 0, MAT.bakar or 0, MAT.peti or 0)
+        hit.Text = string.format("tas %d, grinder %d, campfire %d, peti %d, antar %d",
+            MAT.masuk or 0, MAT.olah or 0, MAT.bakar or 0, MAT.peti or 0,
+            MAT.antar or 0)
     end
 end
 
