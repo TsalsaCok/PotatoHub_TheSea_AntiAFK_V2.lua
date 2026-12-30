@@ -2078,6 +2078,12 @@ local HID = {
     colArmorMin = "diamond",
     -- Level Boost FPS: ringan atau sedang. Permintaan 30 Desember 20:40.
     boostLevel = "sedang",
+    -- Jangkauan sapuan tas, dan hasil ujinya. tasJauhOk bernilai nil selama
+    -- belum pernah diuji, true kalau server menerima StoreItem dari jauh, dan
+    -- false kalau ditolak. Sekali false, larian langsung memakai cara lama
+    -- tanpa membuang waktu mencoba lagi.
+    tasRange = 150,
+    tasJauhOk = nil,
     corruptTahap = "1",   -- tahap awal Corrupt Jalur Penuh -- ambang armor: auto, wooden, bronze, iron, warrior, diamond
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
@@ -4195,6 +4201,40 @@ do
                      < (y.Position - g).Magnitude
             end)
             local n = 0
+
+            -- Sapuan jarak jauh. Dicoba sekali selama belum pernah terbukti
+            -- ditolak: tas dipegang di tempat, lalu StoreItem dikirim untuk
+            -- tiap drum dalam radius tanpa pindah sama sekali. Penandanya
+            -- drum yang masuk lenyap dari DebrisField, jadi hasilnya bisa
+            -- dihitung tanpa menebak.
+            if HID.tasJauhOk ~= false and jaOn and pegangTas() then
+                local sasaran = {}
+                local jauh = HID.tasRange or 150
+                for _, t in ipairs(tank) do
+                    if #sasaran >= jml then break end
+                    if t.Parent and (t.Position - dari).Magnitude <= jauh then
+                        sasaran[#sasaran+1] = t
+                    end
+                end
+                for _, t in ipairs(sasaran) do
+                    if not jaOn then break end
+                    fire("StoreItem", t)
+                    task.wait(0.25)
+                end
+                task.wait(0.8)
+                for _, t in ipairs(sasaran) do
+                    if not t.Parent then n = n + 1 end
+                end
+                if n > 0 then
+                    HID.tasJauhOk = true
+                    pesan(string.format("%d drum masuk tas dari jarak %d stud",
+                        n, math.floor(jauh)))
+                elseif #sasaran > 0 then
+                    HID.tasJauhOk = false
+                    pesan("tas jarak jauh ditolak server, mendatangi satu per satu")
+                end
+            end
+
             for _, t in ipairs(tank) do
                 if n >= jml or not jaOn then break end
                 if t.Parent then
@@ -8372,6 +8412,12 @@ saklar(pCorrupt, "CorruptESP", "Petunjuk Corrupt",
 
 saklar(pCorrupt, "CorruptRun", "Corrupt Jalur Penuh",
     "penuh: portal, pintu batu, peti, baterai, timbangan, tiga peragaan, boss, lalu pulang")
+geser(pCorrupt, "Jangkauan Tas",
+    "radius sapuan drum ke tas tanpa mendekat; kalau server menolaknya sekali, larian otomatis kembali mendatangi satu per satu",
+    10, 400, 10,
+    function() return HID.tasRange or 150 end,
+    function(v) HID.tasRange = v; HID.tasJauhOk = nil end,
+    "%d stud")
 tombol(pCorrupt, "Lanjut Tahap", "paksa pindah ke tahap berikutnya kalau macet", function()
     if DUNG.jaLanjut then DUNG.jaLanjut() end
 end)
