@@ -5772,7 +5772,28 @@ end)
 --   * Bonfire menerima apa pun ber-BonfireFuel, dan melahapnya dalam 0,28
 --     detik, jadi jauh lebih cepat daripada grinder.
 local MAT = { pesan = "mati", masuk = 0, olah = 0, bakar = 0,
-              golongan = { Wood = 0, Metal = 0, Goo = 0 } }
+              golongan = { Wood = 0, Metal = 0, Goo = 0 },
+              -- Barang yang baru dijatuhkan, beserta kapan. Selama masih di
+              -- daftar ini ia tidak disapu lagi. Laporan 31 Desember 05:49:
+              -- barang yang baru keluar dan belum sempat terkirim ke mesin
+              -- kadang masuk tas lagi, jadi berputar di tempat.
+              jangan = {} }
+
+MAT.SABAR = 12
+
+function MAT.tandai(m)
+    MAT.jangan[m] = os.clock()
+end
+
+function MAT.terlarang(m)
+    local t = MAT.jangan[m]
+    if not t then return false end
+    if (os.clock() - t) > MAT.SABAR then
+        MAT.jangan[m] = nil
+        return false
+    end
+    return true
+end
 
 function MAT.kata(t)
     MAT.pesan = t
@@ -5838,7 +5859,7 @@ function MAT.daftar(mode, jangkauan)
     local df = Workspace:FindFirstChild("DebrisField")
     local out = {}
     for _, m in ipairs(df and df:GetChildren() or {}) do
-        if MAT.lolos(m, mode) then
+        if MAT.lolos(m, mode) and not MAT.terlarang(m) then
             local p = nil
             local ok = pcall(function() p = m:GetPivot().Position end)
             if not ok or not p then
@@ -5888,8 +5909,19 @@ function MAT.mesin(nama)
     local p = nil
     pcall(function() p = b:GetPivot().Position end)
     if not p then return b, nil end
-    -- Di rekaman, barang yang masuk grinder mendarat 2,6 stud di atas pivot,
-    -- dan yang masuk bonfire 6 stud di atasnya.
+
+    -- Mulut grinder dicari dari barang yang memang sedang berada di dalam
+    -- folder Grinding, kalau ada. Itu titik yang benar-benar diterima mesin,
+    -- bukan tebakan. Di rekaman 31 Desember 03:54, barang di sana selalu
+    -- berdiri di (274.9, 153.1, -246.4) sementara pivot grindernya
+    -- (274.9, 150.5, -246.4), jadi selisihnya 2,6 stud ke atas.
+    if nama == "Grinder" then
+        local g = b:FindFirstChild("Grinding")
+        for _, d in ipairs(g and g:GetDescendants() or {}) do
+            if d:IsA("BasePart") then return b, d.Position end
+        end
+    end
+
     local naik = (nama == "Grinder") and 2.6 or 6
     return b, p + Vector3.new(0, naik, 0)
 end
@@ -5954,7 +5986,39 @@ function MAT.antarSatu(m)
     end
     local part = partUtama(m)
     if not part then return false end
-    local ok = antarKe(part, titik)
+
+    -- Pengamatan pengguna 31 Desember 05:47: kalau barangnya muncul tepat di
+    -- mulut grinder dan tidak sempat jatuh, ia langsung tergenggam dan
+    -- terproses. Kalau sempat memantul sedikit, mesinnya meleset. Jadi
+    -- barangnya tidak cuma dipindahkan sekali lalu dilepas, melainkan
+    -- ditahan di titik itu beberapa bingkai dengan kecepatan nol dulu.
+    local ok = false
+    for coba = 1, 3 do
+        if not (alive and m.Parent and part.Parent) then break end
+        local boleh, hasil = invoke("AttemptDrag", part)
+        if boleh and hasil == true then
+            for _ = 1, 6 do
+                if not part.Parent then break end
+                pcall(function()
+                    part.CFrame = CFrame.new(titik)
+                    part.AssemblyLinearVelocity = Vector3.new()
+                    part.AssemblyAngularVelocity = Vector3.new()
+                end)
+                task.wait()
+            end
+            fire("GiveUpOwnership", part, Vector3.new())
+            ok = true
+        end
+        task.wait(0.3)
+        -- Kalau barangnya sudah lenyap, mesin sudah menelannya.
+        if not m.Parent then
+            MAT.antar = (MAT.antar or 0) + 1
+            return true
+        end
+        -- Masih ada tapi sudah jauh dari mulutnya, berarti memantul. Ulangi.
+        local jauh = (part.Parent and (part.Position - titik).Magnitude) or 0
+        if part.Parent and jauh < 4 and coba >= 2 then break end
+    end
     if ok then MAT.antar = (MAT.antar or 0) + 1 end
     return ok
 end
@@ -5963,10 +6027,18 @@ do
     local df = Workspace:FindFirstChild("DebrisField")
     local function pasang(f)
         bind(f.ChildAdded, function(m)
-            if HID.antarKe == "mati" or not alive then return end
+            -- Ditandai lebih dulu, apa pun tujuannya, supaya sapuan tidak
+            -- memungutnya kembali sebelum sempat terkirim ke mesin.
+            if not alive then return end
+            local hpA = hrp()
+            local pA = partUtama(m)
+            if hpA and pA and (pA.Position - hpA.Position).Magnitude <= 25 then
+                MAT.tandai(m)
+            end
+            if HID.antarKe == "mati" then return end
             -- Dijadwalkan, bukan dikerjakan di dalam penangan sinyal, supaya
             -- atribut dan part-nya sempat lahir lebih dulu.
-            task.delay(0.25, function()
+            task.delay(0.1, function()
                 if not (alive and m.Parent) then return end
                 if HID.antarKe == "mati" then return end
                 local hp = hrp()
@@ -6189,6 +6261,16 @@ end)
 task.spawn(function()
     while alive do
         pcall(MAT.bacaJumlah)
+        -- Penanda dibersihkan berkala, supaya tabelnya tidak tumbuh terus
+        -- dan tidak menahan benda yang sudah lenyap.
+        pcall(function()
+            local kini = os.clock()
+            for m, t in pairs(MAT.jangan) do
+                if (kini - t) > MAT.SABAR or not m.Parent then
+                    MAT.jangan[m] = nil
+                end
+            end
+        end)
         task.wait(2)
     end
 end)
