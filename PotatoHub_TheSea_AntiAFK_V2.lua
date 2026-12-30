@@ -4726,17 +4726,22 @@ task.spawn(function()
 end)
 
 -- ================= GUI (ArchHub) =================
+-- Palet laut dalam, dirombak 30 Desember 10:30. Yang lama abu kebiruan netral
+-- dan tidak ada hubungannya dengan gamenya. Yang ini mengambil biru kehijauan
+-- air dalam untuk latar, dan kuningan tembaga untuk aksen, warna logam kapal.
 local T = {
-    bg    = Color3.fromRGB(18, 20, 25),
-    side  = Color3.fromRGB(13, 15, 19),
-    card  = Color3.fromRGB(30, 34, 41),
-    card2 = Color3.fromRGB(40, 45, 54),
-    text  = Color3.fromRGB(238, 242, 247),
-    dim   = Color3.fromRGB(130, 142, 156),
-    acc   = Color3.fromRGB(245, 166, 60),
-    ok    = Color3.fromRGB(118, 221, 140),
-    off   = Color3.fromRGB(70, 77, 88),
-    line  = Color3.fromRGB(46, 52, 62),
+    bg    = Color3.fromRGB(10, 22, 30),
+    side  = Color3.fromRGB(7, 16, 22),
+    card  = Color3.fromRGB(18, 36, 46),
+    card2 = Color3.fromRGB(26, 50, 62),
+    text  = Color3.fromRGB(226, 240, 243),
+    dim   = Color3.fromRGB(126, 158, 169),
+    acc   = Color3.fromRGB(226, 170, 84),
+    ok    = Color3.fromRGB(94, 214, 170),
+    off   = Color3.fromRGB(48, 72, 84),
+    line  = Color3.fromRGB(32, 60, 74),
+    -- biru pucat untuk nilai dan angka, supaya tidak semuanya kuningan
+    cool  = Color3.fromRGB(122, 196, 220),
 }
 
 local hui = (typeof(gethui)=="function") and gethui() or game:GetService("CoreGui")
@@ -4881,6 +4886,11 @@ bar.BorderSizePixel = 0
 bar.Parent = m
 Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 16)
 
+do
+    local g = Instance.new("UIGradient", bar)
+    g.Color = ColorSequence.new(Color3.fromRGB(14, 34, 46), T.side)
+    g.Rotation = 90
+end
 local barFix = Instance.new("Frame")
 barFix.Size = UDim2.new(1, 0, 0, 16)
 barFix.Position = UDim2.new(0, 0, 1, -16)
@@ -4888,12 +4898,30 @@ barFix.BackgroundColor3 = T.side
 barFix.BorderSizePixel = 0
 barFix.Parent = bar
 
+do
+    -- Garis cahaya tipis di kaki baris judul, kesan permukaan air.
+    local garis = Instance.new("Frame")
+    garis.Size = UDim2.new(1, -28, 0, 1)
+    garis.Position = UDim2.new(0, 14, 1, -1)
+    garis.BackgroundColor3 = T.acc
+    garis.BackgroundTransparency = 0.55
+    garis.BorderSizePixel = 0
+    garis.ZIndex = 3
+    garis.Parent = bar
+    local g = Instance.new("UIGradient", garis)
+    g.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 1),
+        NumberSequenceKeypoint.new(0.5, 0),
+        NumberSequenceKeypoint.new(1, 1),
+    })
+end
+
 local mark = Instance.new("TextLabel")
 mark.Size = UDim2.fromOffset(32, 32)
 mark.Position = UDim2.fromOffset(14, 10)
 mark.BackgroundColor3 = T.acc
 mark.Font = Enum.Font.GothamBlack
-mark.TextSize = 17
+mark.TextSize = 19
 mark.TextColor3 = T.side
 mark.Text = "A"
 mark.Parent = bar
@@ -4909,29 +4937,30 @@ do
 end
 
 local tt = Instance.new("TextLabel")
-tt.Size = UDim2.fromOffset(190, 18)
+tt.Size = UDim2.fromOffset(220, 22)
 tt.Position = UDim2.fromOffset(56, 9)
 tt.BackgroundTransparency = 1
 tt.Font = Enum.Font.GothamBold
-tt.TextSize = 15
+tt.TextSize = 18
 tt.TextColor3 = T.text
 tt.TextXAlignment = Enum.TextXAlignment.Left
 tt.Text = "A R C H H U B"
 tt.Parent = bar
 
 local ver = Instance.new("TextLabel")
-ver.Size = UDim2.fromOffset(280, 14)
+ver.Size = UDim2.fromOffset(300, 17)
 ver.Position = UDim2.fromOffset(56, 28)
 ver.BackgroundTransparency = 1
 ver.Font = Enum.Font.Gotham
-ver.TextSize = 11
+ver.TextSize = 13
 ver.TextColor3 = T.dim
 ver.TextXAlignment = Enum.TextXAlignment.Left
 ver.Text = "100 Days at Sea  .  tekan B untuk jadi orb"
 ver.Parent = bar
 
 -- Satu tabel untuk keadaan tampilan, supaya tidak menambah banyak local.
-local UIX = { kecil = false, penuh = m.Size, tembus = 0.25, kaca = {}, seksi = {} }
+local UIX = { kecil = false, penuh = m.Size, tembus = 0.25, kaca = {},
+              seksi = {}, denyut = {} }
 
 -- Keadaan yang artinya "tidak sedang mengerjakan apa pun". Dulu kata-kata ini
 -- ikut dicetak dan berganti berkali-kali tiap detik, itulah sumber rasa pusing.
@@ -5036,12 +5065,12 @@ end
 -- daripada mengingat sebuah fitur ada di halaman mana.
 do
     local box = Instance.new("TextBox")
-    box.Size = UDim2.fromOffset(206, 28)
+    box.Size = UDim2.fromOffset(206, 30)
     box.Position = UDim2.fromOffset(222, 12)
     box.BackgroundColor3 = T.card
     box.BorderSizePixel = 0
     box.Font = Enum.Font.Gotham
-    box.TextSize = 12
+    box.TextSize = 14
     box.TextColor3 = T.text
     box.PlaceholderText = "cari fitur, misal sniper"
     box.PlaceholderColor3 = T.dim
@@ -5060,12 +5089,12 @@ do
 end
 
 local liveBadge = Instance.new("TextLabel")
-liveBadge.Size = UDim2.fromOffset(66, 24)
+liveBadge.Size = UDim2.fromOffset(84, 26)
 liveBadge.AnchorPoint = Vector2.new(1, 0)
 liveBadge.Position = UDim2.new(1, -92, 0, 14)
 liveBadge.BackgroundColor3 = T.card
 liveBadge.Font = Enum.Font.GothamBold
-liveBadge.TextSize = 11
+liveBadge.TextSize = 13
 liveBadge.TextColor3 = T.ok
 liveBadge.Text = "READY"
 liveBadge.Parent = bar
@@ -5092,11 +5121,9 @@ do
         b.MouseLeave:Connect(function() b.BackgroundColor3 = T.card end)
         return b
     end
-    local kecil = tombolBar("-", -48)
+    -- Tombol kecilkan dihapus 30 Desember 10:23. Mengecilkan sekarang lewat
+    -- orb yang selalu terlihat, atau tombol B. Sisa tombol tutup saja.
     local tutup = tombolBar("x", -14)
-    kecil.MouseButton1Click:Connect(function()
-        if UIX.keOrb then UIX.keOrb() end
-    end)
     tutup.MouseButton1Click:Connect(function() m.Visible = false end)
 end
 
@@ -5115,9 +5142,10 @@ do
     orb.BackgroundColor3 = T.side
     orb.BackgroundTransparency = 0.1
     orb.BorderSizePixel = 0
-    orb.Visible = false
+    -- Selalu terlihat, juga saat panelnya terbuka. Ditekan sekali mengecilkan,
+    -- ditekan lagi membuka, sama dengan tombol B. Permintaan 30 Desember 10:23.
+    orb.Visible = true
     orb.Active = true
-    orb.Draggable = true
     orb.Parent = sg
     Instance.new("UICorner", orb).CornerRadius = UDim.new(1, 0)
 
@@ -5189,6 +5217,9 @@ do
     hit.Parent = orb
 
     local BESAR = (sg:GetAttribute("Sentuh") == true) and 72 or 62
+    local KECIL = math.floor(BESAR * 0.62)
+    -- Saat panel terbuka, orbnya kecil saja, supaya tidak menutupi layar.
+    orb.Size = UDim2.fromOffset(KECIL, KECIL)
     local cepat = TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
     local halus = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
@@ -5197,7 +5228,6 @@ do
         UIX.kecil = true
         m:SetAttribute("Lipat", true)
         orb.Visible = true
-        orb.Size = UDim2.fromOffset(0, 0)
         TS:Create(orb, cepat, { Size = UDim2.fromOffset(BESAR, BESAR) }):Play()
         TS:Create(m, halus, { BackgroundTransparency = 1 }):Play()
         task.delay(0.16, function()
@@ -5218,29 +5248,85 @@ do
         -- Latar dipulihkan di sini juga, bukan hanya di keOrb, supaya tween
         -- yang belum selesai tidak meninggalkan panel dalam keadaan bening.
         m.BackgroundTransparency = math.min(0.6, UIX.tembus or 0.25)
-        TS:Create(orb, halus, { Size = UDim2.fromOffset(0, 0) }):Play()
-        task.delay(0.2, function()
-            if not UIX.kecil then orb.Visible = false end
-        end)
+        -- Orbnya tidak lagi menghilang, cuma mengecil, karena dialah tombol
+        -- minimize sekarang.
+        TS:Create(orb, halus, { Size = UDim2.fromOffset(KECIL, KECIL) }):Play()
     end
 
     hit.MouseButton1Click:Connect(function()
+        -- Geseran tidak boleh dihitung sebagai ketukan, jadi klik diabaikan
+        -- kalau orbnya baru saja dipindahkan.
+        if (os.clock() - (orb:GetAttribute("GeserT") or 0)) < 0.2 then return end
         TS:Create(inti, TweenInfo.new(0.1), { TextSize = 26 }):Play()
         task.delay(0.1, function()
             TS:Create(inti, TweenInfo.new(0.12), { TextSize = 20 }):Play()
         end)
-        UIX.dariOrb()
+        -- Panel yang ditutup lewat X dibuka lagi, bukan dikecilkan.
+        if not m.Visible then
+            UIX.kecil = true
+            UIX.dariOrb()
+        elseif UIX.kecil then
+            UIX.dariOrb()
+        else
+            UIX.keOrb()
+        end
     end)
+    local function ukuranOrb()
+        return UIX.kecil and BESAR or KECIL
+    end
     hit.MouseEnter:Connect(function()
-        TS:Create(orb, halus, { Size = UDim2.fromOffset(BESAR + 8, BESAR + 8) }):Play()
+        local u = ukuranOrb() + 8
+        TS:Create(orb, halus, { Size = UDim2.fromOffset(u, u) }):Play()
         TS:Create(tepi, halus, { Transparency = 0 }):Play()
     end)
     hit.MouseLeave:Connect(function()
-        if UIX.kecil then
-            TS:Create(orb, halus, { Size = UDim2.fromOffset(BESAR, BESAR) }):Play()
-        end
+        local u = ukuranOrb()
+        TS:Create(orb, halus, { Size = UDim2.fromOffset(u, u) }):Play()
         TS:Create(tepi, halus, { Transparency = 0.15 }):Play()
     end)
+
+    -- Geser sendiri, bukan Draggable bawaan, supaya bisa dibatasi tepi layar
+    -- dan supaya geseran bisa dibedakan dari ketukan. Permintaan 30 Desember
+    -- 10:23.
+    do
+        local geser, awal, mula = false, nil, nil
+        local function jepit()
+            local cam = Workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(1366, 768)
+            local r = orb.AbsoluteSize.X * 0.5 + 4
+            local x = math.clamp(orb.Position.X.Offset, r, math.floor(vp.X) - r)
+            local y = math.clamp(orb.Position.Y.Offset, r, math.floor(vp.Y) - r)
+            orb.Position = UDim2.fromOffset(x, y)
+        end
+        orb.Position = UDim2.fromOffset(90, 220)
+        hit.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1
+                or i.UserInputType == Enum.UserInputType.Touch then
+                geser, awal, mula = true, i.Position, orb.Position
+            end
+        end)
+        hit.InputEnded:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1
+                or i.UserInputType == Enum.UserInputType.Touch then
+                geser = false
+                jepit()
+            end
+        end)
+        bind(UIS.InputChanged, function(i)
+            if not geser then return end
+            if i.UserInputType ~= Enum.UserInputType.MouseMovement
+                and i.UserInputType ~= Enum.UserInputType.Touch then return end
+            local d = i.Position - awal
+            if math.abs(d.X) + math.abs(d.Y) > 4 then
+                orb:SetAttribute("GeserT", os.clock())
+            end
+            orb.Position = UDim2.fromOffset(mula.X.Offset + d.X,
+                                            mula.Y.Offset + d.Y)
+            jepit()
+        end)
+        local cam = Workspace.CurrentCamera
+        if cam then bind(cam:GetPropertyChangedSignal("ViewportSize"), jepit) end
+    end
 
     -- animasi: cincin berputar, inti bernapas, denyut mengikuti fitur aktif
     task.spawn(function()
@@ -5308,8 +5394,14 @@ side.ScrollBarImageColor3 = T.acc
 side.ClipsDescendants = true
 side.Parent = m
 Instance.new("UICorner", side).CornerRadius = UDim.new(0, 10)
+do
+    -- Gradien tegak: makin ke bawah makin gelap, seperti air yang makin dalam.
+    local g = Instance.new("UIGradient", side)
+    g.Color = ColorSequence.new(Color3.fromRGB(12, 28, 38), T.side)
+    g.Rotation = 90
+end
 local sideList = Instance.new("UIListLayout", side)
-sideList.Padding = UDim.new(0, 4)
+sideList.Padding = UDim.new(0, 6)
 local sidePad = Instance.new("UIPadding", side)
 sidePad.PaddingTop = UDim.new(0, 8)
 sidePad.PaddingLeft = UDim.new(0, 8)
@@ -5361,13 +5453,37 @@ local aktif = nil
 
 local function pilih(id)
     aktif = id
-    for k, p in pairs(pages) do p.Visible = (k == id) end
+    local TSP = game:GetService("TweenService")
+    local masuk = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    for k, p in pairs(pages) do
+        local on = (k == id)
+        p.Visible = on
+        if on then
+            -- Isinya masuk dengan geser kecil dari kanan. Tidak memakai
+            -- GroupTransparency, karena halaman ini ScrollingFrame dan
+            -- properti itu cuma ada di CanvasGroup.
+            p.Position = UDim2.fromOffset(16, 0)
+            TSP:Create(p, masuk, { Position = UDim2.fromOffset(0, 0) }):Play()
+        end
+    end
     for k, b in pairs(tabs) do
         local on = (k == id)
-        b.BackgroundColor3 = on and T.card or T.side
-        b.TextColor3 = on and T.text or T.dim
+        TSP:Create(b, masuk, {
+            BackgroundColor3 = on and T.card or T.side,
+            TextColor3 = on and T.text or T.dim,
+        }):Play()
         local garis = b:FindFirstChild("Garis")
-        if garis then garis.BackgroundTransparency = on and 0 or 1 end
+        if garis then
+            TSP:Create(garis, masuk,
+                { BackgroundTransparency = on and 0 or 1 }):Play()
+        end
+        local nok = b:FindFirstChild("Noktah")
+        if nok then
+            TSP:Create(nok, masuk, {
+                Size = on and UDim2.fromOffset(11, 11) or UDim2.fromOffset(9, 9),
+                BackgroundTransparency = on and 0 or 0.45,
+            }):Play()
+        end
     end
 end
 
@@ -5375,19 +5491,43 @@ local sideOrder = 0
 local function tab(id, label)
     sideOrder = sideOrder + 1
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, 0, 0, 34)
+    b.Size = UDim2.new(1, 0, 0, 42)
     b.BackgroundColor3 = T.side
     b.BorderSizePixel = 0
     b.AutoButtonColor = false
     b.Font = Enum.Font.GothamBold
-    b.TextSize = 12
+    b.TextSize = 15
     b.TextColor3 = T.dim
     b.TextXAlignment = Enum.TextXAlignment.Left
-    b.Text = "    " .. label
+    b.Text = "       " .. label
     b.LayoutOrder = sideOrder
     b.Parent = side
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
     b:SetAttribute("Label", label)
+
+    -- Penanda bulat tiap tab, tiap tab warnanya sendiri. Dibuat dari Frame,
+    -- bukan huruf simbol, supaya berkasnya tetap ASCII dan tidak bergantung
+    -- pada font yang mungkin tidak punya glifnya.
+    do
+        local warnaTab = {
+            main = Color3.fromRGB(226, 170, 84),
+            combat = Color3.fromRGB(226, 110, 96),
+            hidup = Color3.fromRGB(94, 214, 170),
+            player = Color3.fromRGB(140, 176, 240),
+            dunia = Color3.fromRGB(122, 196, 220),
+            corrupt = Color3.fromRGB(182, 126, 226),
+            config = Color3.fromRGB(170, 184, 196),
+        }
+        local d = Instance.new("Frame")
+        d.Name = "Noktah"
+        d.Size = UDim2.fromOffset(9, 9)
+        d.Position = UDim2.new(0, 12, 0.5, -4)
+        d.BackgroundColor3 = warnaTab[id] or T.acc
+        d.BorderSizePixel = 0
+        d.ZIndex = 2
+        d.Parent = b
+        Instance.new("UICorner", d).CornerRadius = UDim.new(1, 0)
+    end
 
     -- Garis aksen di tepi kiri tab yang sedang dibuka. Lebih mudah ditangkap
     -- mata daripada hanya perbedaan warna huruf.
@@ -5419,7 +5559,7 @@ local function tab(id, label)
     p.Visible = false
     p.Parent = body
     local ly = Instance.new("UIListLayout", p)
-    ly.Padding = UDim.new(0, 8)
+    ly.Padding = UDim.new(0, 10)
     local pd = Instance.new("UIPadding", p)
     pd.PaddingRight = UDim.new(0, 8)
     pd.PaddingBottom = UDim.new(0, 8)
@@ -5496,6 +5636,8 @@ end
 -- mengubah semuanya sekaligus tanpa menyisir pohon GUI.
 local function kartu(page, tinggi)
     local f = Instance.new("Frame")
+    -- ikut naik bersama hurufnya, supaya isinya tidak berdesakan
+    tinggi = math.floor(tinggi * 1.24 + 0.5)
     if sg:GetAttribute("Sentuh") == true then tinggi = tinggi + 10 end
     f.Size = UDim2.new(1, 0, 0, tinggi)
     f.BackgroundColor3 = T.card
@@ -5503,18 +5645,57 @@ local function kartu(page, tinggi)
     f.BorderSizePixel = 0
     f.LayoutOrder = nextOrd()
     f.Parent = page
-    Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
+    Instance.new("UICorner", f).CornerRadius = UDim.new(0, 12)
     local st = Instance.new("UIStroke", f)
     st.Color = T.line
     st.Thickness = 1
     st.Transparency = 0.35
+    f:SetAttribute("Tepi", true)
+
+    -- Gradien tipis dari kiri, kesan cahaya yang jatuh ke permukaan air.
+    local g = Instance.new("UIGradient", f)
+    g.Color = ColorSequence.new(T.card2, T.card)
+    g.Rotation = 12
+
+    -- Garis aksen di tepi kiri, muncul saat kursor lewat.
+    local tepi = Instance.new("Frame")
+    tepi.Name = "TepiAksen"
+    tepi.Size = UDim2.new(0, 3, 1, -16)
+    tepi.Position = UDim2.fromOffset(0, 8)
+    tepi.BackgroundColor3 = T.acc
+    tepi.BackgroundTransparency = 1
+    tepi.BorderSizePixel = 0
+    tepi.ZIndex = 2
+    tepi.Parent = f
+    Instance.new("UICorner", tepi).CornerRadius = UDim.new(1, 0)
+
+    local TSX = game:GetService("TweenService")
+    local masuk = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    f.MouseEnter:Connect(function()
+        TSX:Create(tepi, masuk, { BackgroundTransparency = 0.1 }):Play()
+        TSX:Create(st, masuk, { Transparency = 0.1 }):Play()
+    end)
+    f.MouseLeave:Connect(function()
+        TSX:Create(tepi, masuk, { BackgroundTransparency = 1 }):Play()
+        TSX:Create(st, masuk, { Transparency = 0.35 }):Play()
+    end)
+
     UIX.kaca[#UIX.kaca+1] = f
     return f
 end
 
+-- Semua ukuran huruf dinaikkan di satu tempat ini, bukan diubah satu per satu
+-- di puluhan pemanggilan. Pengguna melaporkan 30 Desember 10:18 harus mendekat
+-- ke layar untuk membaca. Faktornya 1,25, jadi judul kartu 13 jadi 16 dan
+-- keterangan 11 jadi 14.
+local function skalaHuruf(size)
+    return math.floor(size * 1.25 + 0.5)
+end
+
 local function teks(parent, txt, size, warna, x, y, w, tebal)
     local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, w or -120, 0, 16)
+    size = skalaHuruf(size)
+    l.Size = UDim2.new(1, w or -120, 0, size + 6)
     l.Position = UDim2.fromOffset(x, y)
     l.BackgroundTransparency = 1
     l.Font = tebal and Enum.Font.GothamBold or Enum.Font.Gotham
@@ -5550,13 +5731,40 @@ local function saklar(page, key, nama, ket)
     knob.Parent = track
     Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
+    local TSS = game:GetService("TweenService")
+    local pegas = TweenInfo.new(0.26, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+    local lembut = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local kilau = Instance.new("UIStroke", track)
+    kilau.Color = T.acc
+    kilau.Thickness = 0
+    kilau.Transparency = 0.2
+    local onLalu = nil
     local function cat()
         local on = S[key] == true
-        track.BackgroundColor3 = on and T.acc or T.off
-        knob.Position = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
+        local berubah = (onLalu ~= nil) and (onLalu ~= on)
+        onLalu = on
+        local tujuan = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
+        if berubah then
+            TSS:Create(track, lembut,
+                { BackgroundColor3 = on and T.acc or T.off }):Play()
+            TSS:Create(knob, pegas, { Position = tujuan }):Play()
+            if on then
+                -- pendar sebentar saat dinyalakan
+                kilau.Thickness = 3
+                kilau.Transparency = 0.1
+                TSS:Create(kilau, TweenInfo.new(0.45),
+                    { Thickness = 0, Transparency = 1 }):Play()
+            end
+        else
+            track.BackgroundColor3 = on and T.acc or T.off
+            knob.Position = tujuan
+        end
         judulTxt.TextColor3 = on and T.acc or T.text
     end
     cat()
+    -- Didaftarkan ke denyut bersama: kartu fitur yang hidup berdenyut pelan,
+    -- jadi terlihat mana yang bekerja tanpa harus membaca.
+    UIX.denyut[#UIX.denyut+1] = { f = f, key = key }
 
     local hit = Instance.new("TextButton")
     hit.Size = UDim2.fromScale(1, 1)
@@ -6580,7 +6788,7 @@ KON.angka = {
                 if f and f.Parent then f.BackgroundTransparency = v end
             end
         end },
-    { "skala", 0.7, 1.4, function() return UIX.skala or 1 end,
+    { "skala", 0.7, 2.0, function() return UIX.skala or 1 end,
         function(v)
             UIX.skala = v
             if not UIX.scaleObj then UIX.scaleObj = Instance.new("UIScale", m) end
@@ -6984,7 +7192,7 @@ geser(pConfig, "Transparansi Panel", "0 pekat, 0,9 nyaris tembus pandang",
         end
     end, "%.2f")
 geser(pConfig, "Skala Panel", "perbesar atau perkecil seluruh isi panel",
-    0.7, 1.4, 0.05, function() return UIX.skala or 1 end,
+    0.7, 2.0, 0.05, function() return UIX.skala or 1 end,
     function(v)
         UIX.skala = v
         if not UIX.scaleObj then
@@ -7114,6 +7322,33 @@ do
 end
 
 
+-- Denyut bersama. Satu putaran untuk semua kartu, bukan satu putaran per
+-- kartu, jadi bebannya tetap kecil walau kartunya puluhan. Kartu yang fiturnya
+-- hidup diberi tepi kuningan yang bernapas pelan.
+task.spawn(function()
+    while alive do
+        pcall(function()
+            local nadi = 0.12 + 0.3 * (0.5 + 0.5 * math.sin(os.clock() * 2.2))
+            for _, d in ipairs(UIX.denyut) do
+                local f = d.f
+                if f and f.Parent then
+                    d.st = d.st or f:FindFirstChildWhichIsA("UIStroke")
+                    if d.st then
+                        if S[d.key] == true then
+                            d.st.Color = T.acc
+                            d.st.Transparency = nadi
+                        elseif d.st.Color == T.acc then
+                            d.st.Color = T.line
+                            d.st.Transparency = 0.35
+                        end
+                    end
+                end
+            end
+        end)
+        task.wait(0.08)
+    end
+end)
+
 -- lencana di kanan atas ikut keadaan fitur yang menyala, dan saklar ikut
 -- disegarkan supaya tetap cocok kalau fitur diubah lewat tombol lain
 local nextPaint = 0
@@ -7129,6 +7364,12 @@ bind(RunS.Heartbeat, function()
     if liveBadge.Text ~= want then
         liveBadge.Text = want
         liveBadge.TextColor3 = (nyala == 0) and T.ok or T.acc
+        -- berdenyut sebentar tiap kali angkanya berubah
+        local TSB = game:GetService("TweenService")
+        liveBadge.Size = UDim2.fromOffset(92, 30)
+        TSB:Create(liveBadge,
+            TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+            { Size = UDim2.fromOffset(84, 26) }):Play()
     end
 end)
 
