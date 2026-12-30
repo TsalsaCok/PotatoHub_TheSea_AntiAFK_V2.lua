@@ -30,7 +30,7 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             -- teka-teki dungeon Corrupt
             AutoCorrupt=false, CorruptESP=false,
             CorruptRun=false,
-            AntiLag=false, BoostFPS=false }
+            AntiLag=false, BoostFPS=false, GalleonRun=false }
 
 -- Anti Lag. Permintaan 30 Desember 15:53: saat Auto Shot menyala, musuh terasa
 -- berat. Beratnya datang dari tiga tempat, dan tidak satu pun dari jumlah
@@ -4738,6 +4738,12 @@ do
     DUNG.jaUlang = function() jaTahap = 0 end
     DUNG.jaTahapKe = function(n) jaTahap = n end
 
+    -- Dibagi ke luar untuk Auto Galeon, supaya teleport, pencari musuh, dan
+    -- pemegang senjata tidak perlu ditulis dua kali.
+    DUNG.keTitik = keTitik
+    DUNG.musuhDekat = musuhDekat
+    DUNG.pegangSenjata = pegangSenjata
+
     -- Pintu berhenti. Dipanggil dari unload, karena penjaga saklar di bawah
     -- berjalan di while alive dan ikut mati begitu alive padam, jadi ia tidak
     -- sempat mematikan jaOn sendiri. Dilaporkan 30 Desember 20:16: sesudah
@@ -4869,6 +4875,447 @@ do
         end
     end)
 end
+
+-- ================= AUTO GALEON =================
+-- Satu saklar saja, Galeon Jalur Penuh, permintaan 30 Desember 23:24.
+-- Lariannya berputar terus tanpa memakai jam sama sekali: tiap tahap maju
+-- karena ada penanda yang berubah di dunia, bukan karena waktu tertentu
+-- sudah lewat. Semua perpindahan memakai teleport, jadi tidak ada satu pun
+-- langkah yang harus dikerjakan tangan.
+--
+-- Seluruh penandanya terukur di rekaman 30 Desember 23:19, satu putaran
+-- penuh 335 detik:
+--   lonceng ditekan, 25 detik kemudian IslandContainer.GhostGalleon lahir
+--   masuk lewat GhostGalleon.Portal, pemain naik ke ketinggian 2000-an
+--   tiga kotak warna ditaruh, tiap satu benar menerbitkan suara
+--     World_GalleonBoxCorrect di bawah ColorPuzzle.<Warna>
+--   boss mati, kedua Timer berganti jadi hitungan mundur tiga menit
+--   hadiah Corrupt Shard diambil, keluar lewat ExitPortal
+--   galeon lenyap dari Workspace, barulah lonceng boleh dibunyikan lagi
+local GAL = { on = false, jalan = false, tahap = 0, pesan = "mati",
+              sisa = "-", putaran = 0, warna = { "Red", "Green", "Blue" } }
+
+function GAL.kata(t)
+    GAL.pesan = t
+    say("galeon: %s", t)
+end
+
+function GAL.luar()
+    local ic = Workspace:FindFirstChild("IslandContainer")
+    return ic and ic:FindFirstChild("GhostGalleon") or nil
+end
+
+function GAL.dalam()
+    return Workspace:FindFirstChild("GhostGalleonInterior")
+end
+
+-- Lonceng dan bangunan lain milik pemain ada di SpawnIsland.Crafted, dan
+-- namanya memuat nomor sendiri, jadi dicari dari atribut BuildableType.
+function GAL.lonceng()
+    local si = Workspace:FindFirstChild("SpawnIsland")
+    local cr = si and si:FindFirstChild("Crafted")
+    for _, m in ipairs(cr and cr:GetChildren() or {}) do
+        if m:GetAttribute("BuildableType") == "Galleon Bell" then return m end
+        if string.find(m.Name, "Galleon Bell", 1, true) then return m end
+    end
+    return nil
+end
+
+function GAL.prompt(inst)
+    if not inst then return nil end
+    return inst:FindFirstChildWhichIsA("ProximityPrompt", true)
+end
+
+function GAL.tekan(pr)
+    if not pr then return false end
+    if type(fireproximityprompt) ~= "function" then return false end
+    return (pcall(fireproximityprompt, pr))
+end
+
+function GAL.titik(inst)
+    if not inst then return nil end
+    if inst:IsA("BasePart") then return inst.Position end
+    local ok, pv = pcall(function() return pivotOf(inst) end)
+    if ok and pv then return pv end
+    return nil
+end
+
+function GAL.ke(pos, tinggi)
+    if not (pos and DUNG.keTitik) then return false end
+    return DUNG.keTitik(pos, tinggi or 5)
+end
+
+-- Menunggu sampai penandanya muncul. Tidak ada tahap yang maju karena waktu,
+-- jadi batas di sini cuma jaring pengaman supaya larian tidak menggantung
+-- selamanya kalau ada yang tidak beres.
+function GAL.tunggu(cek, batas, label)
+    local mulai = os.clock()
+    while GAL.on do
+        local ok, hasil = pcall(cek)
+        if ok and hasil then return true end
+        if (os.clock() - mulai) > (batas or 120) then
+            GAL.kata((label or "penanda") .. " tidak datang, mencoba ulang")
+            return false
+        end
+        task.wait(0.3)
+    end
+    return false
+end
+
+-- Sisa waktu dibaca dari papan di portal, bukan dihitung sendiri.
+function GAL.jam()
+    local g = GAL.luar()
+    local prt = g and g:FindFirstChild("Portal")
+    local bb = prt and prt:FindFirstChild("Timer")
+    local lb = bb and bb:FindFirstChildWhichIsA("TextLabel", true)
+    return lb and tostring(lb.Text) or "-"
+end
+
+-- Kotak warna hidup sebagai barang DebrisField, dan folder tiap barang
+-- membawa atribut Color. Jadi warnanya tidak perlu ditebak dari posisi.
+function GAL.kotak(warna)
+    local df = Workspace:FindFirstChild("DebrisField")
+    for _, f in ipairs(df and df:GetChildren() or {}) do
+        if f:GetAttribute("PuzzleCrate") == true
+            and tostring(f:GetAttribute("Color")) == warna then
+            local hc = f:FindFirstChild("HeavyCrate1")
+                or f:FindFirstChildWhichIsA("BasePart", true)
+            if hc then return f, hc end
+        end
+    end
+    return nil, nil
+end
+
+function GAL.tempat(warna)
+    local d = GAL.dalam()
+    local cp = d and d:FindFirstChild("ColorPuzzle")
+    return cp and cp:FindFirstChild(warna) or nil
+end
+
+-- Satu tempat dianggap beres kalau kotak sewarna sudah berdiri di atasnya.
+-- Suara World_GalleonBoxCorrect juga penanda, tapi ia cuma lewat sekejap,
+-- sedangkan jarak bisa diperiksa kapan saja.
+function GAL.beres(warna)
+    local t = GAL.tempat(warna)
+    local tp = t and GAL.titik(t)
+    local _, hc = GAL.kotak(warna)
+    if not (tp and hc) then return false end
+    return (hc.Position - tp).Magnitude <= 8
+end
+
+function GAL.semuaBeres()
+    for _, w in ipairs(GAL.warna) do
+        if not GAL.beres(w) then return false end
+    end
+    return true
+end
+
+function GAL.diDalam()
+    local hp = hrp()
+    return hp ~= nil and hp.Position.Y > 1500
+end
+
+-- Membersihkan musuh di sekitar satu titik. Auto Shot yang menembak, tahap
+-- ini hanya mendekatkan pemain dan menunggu sampai sepi.
+function GAL.bersih(pos, jangkauan, sepi, label)
+    if DUNG.pegangSenjata then pcall(DUNG.pegangSenjata) end
+    local kosongSejak = nil
+    local mulai = os.clock()
+    while GAL.on do
+        local m = DUNG.musuhDekat and DUNG.musuhDekat(pos, jangkauan) or {}
+        if #m == 0 then
+            kosongSejak = kosongSejak or os.clock()
+            if (os.clock() - kosongSejak) >= (sepi or 4) then return true end
+        else
+            kosongSejak = nil
+            local hp = hrp()
+            if hp and (hp.Position - m[1].p).Magnitude > 90 then
+                GAL.ke(m[1].p, 14)
+            end
+        end
+        if (os.clock() - mulai) > 240 then
+            GAL.kata((label or "musuh") .. " tidak habis, lanjut saja")
+            return false
+        end
+        task.wait(0.4)
+    end
+    return false
+end
+
+-- ---------- tahap ----------
+
+-- 1. Lonceng. Kalau galeonnya sudah ada, tahap ini dilewati begitu saja.
+function GAL.tahapLonceng()
+    if GAL.luar() then return true end
+    local b = GAL.lonceng()
+    if not b then
+        GAL.kata("lonceng galeon tidak ketemu di pulau, bangun dulu")
+        return false
+    end
+    local pr = GAL.prompt(b)
+    if not pr then
+        GAL.kata("lonceng ada tapi promptnya tidak ketemu")
+        return false
+    end
+    GAL.kata("menuju lonceng")
+    GAL.ke(GAL.titik(b), 6)
+    task.wait(1)
+    GAL.kata("membunyikan lonceng")
+    GAL.tekan(pr)
+    -- Sekali lagi sesudah sedetik, karena prompt kadang tidak sampai kalau
+    -- teleportnya belum benar-benar mendarat.
+    task.wait(1)
+    if not GAL.luar() then GAL.tekan(pr) end
+    return GAL.tunggu(function() return GAL.luar() ~= nil end, 90, "galeon")
+end
+
+-- 2. Masuk. Pintu depan baru terbuka kalau musuh di geladak sudah habis,
+-- jadi kalau promptnya belum aktif, geladaknya dibereskan dulu.
+function GAL.tahapMasuk()
+    if GAL.diDalam() then return true end
+    local g = GAL.luar()
+    if not g then return false end
+    local prt = g:FindFirstChild("Portal")
+    local pos = GAL.titik(prt) or GAL.titik(g)
+    GAL.kata("menuju geladak galeon")
+    GAL.ke(pos, 8)
+    task.wait(1.5)
+
+    local pr = prt and prt:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if not (pr and pr.Enabled) then
+        GAL.kata("membereskan musuh di geladak")
+        GAL.bersih(pos, 220, 4, "musuh geladak")
+        task.wait(1)
+        pr = prt and prt:FindFirstChildWhichIsA("ProximityPrompt", true)
+    end
+
+    GAL.kata("masuk lewat portal")
+    for _ = 1, 6 do
+        if not GAL.on then return false end
+        if GAL.diDalam() then return true end
+        GAL.ke(pos, 6)
+        task.wait(0.6)
+        GAL.tekan(prt and prt:FindFirstChildWhichIsA("ProximityPrompt", true))
+        task.wait(1.2)
+    end
+    return GAL.diDalam()
+end
+
+-- 3. Penjaga di dalam. Pintu ke ruang teka-teki baru terbuka sesudah mereka
+-- habis, jadi penandanya kotak warna sudah bisa didekati tanpa gangguan.
+function GAL.tahapPenjaga()
+    local hp = hrp()
+    if not hp then return false end
+    GAL.kata("membereskan penjaga di dalam")
+    GAL.bersih(hp.Position, 260, 4, "penjaga")
+    return true
+end
+
+-- 4. Teka-teki kotak warna. Tiap kotak diambil lewat paket Collect, lalu
+-- dipindahkan ke tempatnya, lalu dilepas lewat GiveUpOwnership. Susunan
+-- paketnya persis seperti yang terekam dari tangan pengguna.
+function GAL.taruh(warna)
+    if GAL.beres(warna) then return true end
+    local f, hc = GAL.kotak(warna)
+    local t = GAL.tempat(warna)
+    local tp = GAL.titik(t)
+    if not (f and hc and tp) then
+        GAL.kata("kotak " .. warna .. " belum ada")
+        return false
+    end
+
+    GAL.kata("mengambil kotak " .. warna)
+    GAL.ke(hc.Position, 5)
+    task.wait(0.8)
+
+    local kunci = "~s" .. tostring(f.Name)
+    for _ = 1, 4 do
+        if not GAL.on then return false end
+        fire("Collect", kunci)
+        task.wait(0.2)
+    end
+
+    -- Sesudah Collect, kepemilikan jaringan kotak itu ada di tangan kita,
+    -- jadi memindahkannya cukup dengan menggeser bendanya sendiri.
+    GAL.kata("menaruh kotak " .. warna)
+    GAL.ke(tp, 8)
+    task.wait(0.6)
+    pcall(function()
+        hc.CFrame = CFrame.new(tp + Vector3.new(0, 3, 0))
+        hc.AssemblyLinearVelocity = Vector3.new()
+    end)
+    task.wait(0.4)
+    fire("Collect", kunci)
+    task.wait(0.2)
+    fire("GiveUpOwnership", hc, "~v0,0,0")
+
+    return GAL.tunggu(function() return GAL.beres(warna) end, 25,
+        "kotak " .. warna)
+end
+
+function GAL.tahapKotak()
+    for _, w in ipairs(GAL.warna) do
+        if not GAL.on then return false end
+        for coba = 1, 3 do
+            if GAL.taruh(w) then break end
+            if coba == 3 then
+                GAL.kata("kotak " .. w .. " gagal, larian dilanjutkan")
+            end
+            task.wait(1)
+        end
+    end
+    return GAL.tunggu(function() return GAL.semuaBeres() end, 30, "teka-teki")
+end
+
+-- 5. Boss. Senjata terkuat dipegang dulu, sama seperti tahap musuh di
+-- larian Corrupt.
+function GAL.tahapBoss()
+    local d = GAL.dalam()
+    local r3 = d and d:FindFirstChild("Room3EnemySpawns")
+    local bos = r3 and r3:FindFirstChild("Boss")
+    local pos = GAL.titik(bos)
+    if not pos then
+        local hp = hrp()
+        pos = hp and hp.Position or nil
+    end
+    if not pos then return false end
+    GAL.kata("menuju ruang boss")
+    GAL.ke(pos, 12)
+    task.wait(1.2)
+    GAL.bersih(pos, 260, 5, "boss")
+    return true
+end
+
+-- 6. Hadiah. Peti hadiah lahir di Workspace.Effects dengan prompt Unlock.
+function GAL.tahapHadiah()
+    local hp = hrp()
+    if not hp then return true end
+    local ef = Workspace:FindFirstChild("Effects")
+    for _, m in ipairs(ef and ef:GetChildren() or {}) do
+        for _, pr in ipairs(m:GetDescendants()) do
+            if pr:IsA("ProximityPrompt") and pr.ActionText == "Unlock" then
+                local prt = pr.Parent
+                local pos = prt and prt:IsA("BasePart") and prt.Position
+                    or GAL.titik(m)
+                if pos and (pos - hp.Position).Magnitude < 600 then
+                    GAL.kata("mengambil hadiah boss")
+                    GAL.ke(pos, 5)
+                    task.wait(0.8)
+                    GAL.tekan(pr)
+                    task.wait(0.8)
+                    return true
+                end
+            end
+        end
+    end
+    return true
+end
+
+-- 7. Keluar lewat portal di dalam.
+function GAL.tahapKeluar()
+    local d = GAL.dalam()
+    local ex = d and d:FindFirstChild("ExitPortal")
+    local pos = GAL.titik(ex)
+    if not pos then
+        GAL.kata("portal keluar tidak ketemu")
+        return false
+    end
+    GAL.kata("keluar lewat portal")
+    for _ = 1, 8 do
+        if not GAL.on then return false end
+        if not GAL.diDalam() then return true end
+        GAL.ke(pos, 6)
+        task.wait(0.6)
+        GAL.tekan(ex:FindFirstChildWhichIsA("ProximityPrompt", true))
+        task.wait(1.2)
+    end
+    return not GAL.diDalam()
+end
+
+-- 8. Menunggu galeonnya tenggelam. Penandanya benda itu sendiri lenyap dari
+-- Workspace, bukan hitungan waktu dan bukan tulisan notifikasi. Hitungan
+-- mundurnya tetap dibaca, tapi hanya untuk ditampilkan di panel.
+function GAL.tahapTenggelam()
+    GAL.kata("menunggu galeon tenggelam")
+    pcall(returnToBase)
+    return GAL.tunggu(function() return GAL.luar() == nil end, 600, "tenggelam")
+end
+
+GAL.URUT = {
+    { "1 Lonceng",      function() return GAL.tahapLonceng() end },
+    { "2 Masuk galeon", function() return GAL.tahapMasuk() end },
+    { "3 Penjaga",      function() return GAL.tahapPenjaga() end },
+    { "4 Kotak warna",  function() return GAL.tahapKotak() end },
+    { "5 Boss",         function() return GAL.tahapBoss() end },
+    { "6 Hadiah",       function() return GAL.tahapHadiah() end },
+    { "7 Keluar",       function() return GAL.tahapKeluar() end },
+    { "8 Tenggelam",    function() return GAL.tahapTenggelam() end },
+}
+
+GAL.keadaan = function()
+    if not GAL.on then return "mati" end
+    local t = GAL.URUT[GAL.tahap]
+    return string.format("%s . %s", t and t[1] or "siap", GAL.pesan)
+end
+GAL.jamTampil = function()
+    if not GAL.on then return "-" end
+    return GAL.jam()
+end
+
+GAL.stop = function()
+    GAL.on = false
+    GAL.jalan = false
+    GAL.tahap = 0
+end
+
+task.spawn(function()
+    while true do
+        if not alive then GAL.stop() return end
+        if GAL.on and not S.GalleonRun then GAL.on = false end
+        task.wait(0.3)
+    end
+end)
+
+task.spawn(function()
+    while alive do
+        pcall(function()
+            if S.GalleonRun and not GAL.jalan then
+                GAL.jalan, GAL.on = true, true
+                GAL.putaran = GAL.putaran + 1
+                GAL.kata("larian dimulai")
+                while GAL.on and S.GalleonRun and alive do
+                    for i, t in ipairs(GAL.URUT) do
+                        if not (GAL.on and S.GalleonRun and alive) then break end
+                        GAL.tahap = i
+                        local ok, hasil = pcall(t[2])
+                        if not ok then
+                            GAL.kata(t[1] .. " error: " .. tostring(hasil))
+                            task.wait(2)
+                            break
+                        end
+                        if hasil == false then
+                            GAL.kata(t[1] .. " gagal, mengulang dari lonceng")
+                            task.wait(2)
+                            break
+                        end
+                        task.wait(0.5)
+                    end
+                    -- Satu putaran selesai, langsung berputar lagi tanpa
+                    -- menunggu apa pun. Yang menahan adalah penanda di tahap
+                    -- terakhir, yaitu galeonnya sudah lenyap.
+                    GAL.putaran = GAL.putaran + 1
+                    task.wait(1)
+                end
+                GAL.on, GAL.jalan, GAL.tahap = false, false, 0
+                GAL.kata("mati")
+            elseif (not S.GalleonRun) and GAL.on then
+                GAL.on = false
+            end
+        end)
+        task.wait(0.4)
+    end
+end)
+
 
 -- Pengukur damage. Paket sekarang dikirim tanpa menunggu, jadi penurunan HP
 -- musuh tidak bisa lagi diukur tepat sesudah tiap paket. Pengukurannya
@@ -5746,7 +6193,7 @@ UIX.nama = {
     Speed = "Speed", ESP = "Item ESP", PlayerESP = "Player ESP",
     FishESP = "Fish Finder", ReefESP = "ESP Terumbu", NoFog = "No Fog",
     NoShadow = "No Shadow", ExploitWeapon = "Exploit Weapon",
-    BoostFPS = "Boost FPS",
+    BoostFPS = "Boost FPS", GalleonRun = "Galeon Jalur Penuh",
 }
 UIX.modeTampil = function()
     if UIX.diam[mode] then return "siap" end
@@ -7502,6 +7949,25 @@ do
     end
 end
 
+judul(pCorrupt, "Galeon Hantu")
+saklar(pCorrupt, "GalleonRun", "Galeon Jalur Penuh",
+    "lonceng, geladak, penjaga, kotak warna, boss, hadiah, keluar, lalu menunggu tenggelam, berputar sendiri")
+
+-- Kartu tahap galeon. Lariannya berputar jauh dari pandangan pemain, jadi
+-- tahap keberapa dan sisa hitungan mundurnya harus kelihatan.
+do
+    local f = kartu(pCorrupt, 62)
+    teks(f, "Tahap Galeon", 12, T.dim, 14, 8, -20)
+    local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
+    local jam = teks(f, "Sisa waktu : -", 11, T.dim, 14, 42, -20)
+    repaints[#repaints+1] = function()
+        local t = GAL.keadaan and GAL.keadaan() or "mati"
+        lbl.Text = t
+        lbl.TextColor3 = (t == "mati") and T.dim or T.acc
+        jam.Text = "Sisa waktu : " .. (GAL.jamTampil and GAL.jamTampil() or "-")
+    end
+end
+
 -- Chests
 judul(pChest, "Peti")
 saklar(pChest, "Chest", "Auto Chests", "buka semua peti yang belum dijarah dalam jangkauan")
@@ -8149,6 +8615,7 @@ dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di kisi halaman Ma
       { "FishESP", "Fish Finder" }, { "ReefESP", "ESP Terumbu" },
       { "NoFog", "No Fog" }, { "NoShadow", "No Shadow" },
       { "BoostFPS", "Boost FPS" },
+      { "GalleonRun", "Galeon Jalur Penuh" },
       { "ExploitWeapon", "Exploit Weapon" } },
     function(k) return UIX.pin[k] == true end,
     function(k, v)
@@ -8421,6 +8888,7 @@ local function u()
     -- penjaga saklarnya ikut mati sebelum sempat mematikan larian, dan
     -- putaran tahap yang sedang jalan tidak pernah tahu script sudah dibuang.
     pcall(function() if DUNG.jaStop then DUNG.jaStop() end end)
+    pcall(function() if GAL.stop then GAL.stop() end end)
     alive = false
     for k in pairs(S) do S[k] = false end
     pcall(stopFly)
