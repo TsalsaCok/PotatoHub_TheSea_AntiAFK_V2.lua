@@ -3150,8 +3150,8 @@ do
     -- tiap kotak dipasangi pendengar perubahan, jadi tiap nyala pasti sampai.
     --
     -- Dua hal lain yang terbaca di dump_console dan dipakai di sini:
-    --   Nyala peragaan 0,58 sampai 0,67 detik, nyala umpan balik tekanan
-    --   cuma 0,05 sampai 0,15 detik. Jadi tekanan sendiri tidak lagi
+    --   Nyala peragaan 0,44 sampai 0,69 detik, nyala umpan balik tekanan
+    --   cuma 0,05 sampai 0,19 detik. Jadi tekanan sendiri tidak lagi
     --   mencemari bacaan, dan pembekuan bacaan yang dulu bisa dibuang.
     --
     --   Hasil tiap babak diumumkan: keempat kotak berkedip serempak dengan
@@ -3181,8 +3181,13 @@ do
                     local mulai = k.on[n]
                     k.on[n] = nil
                     if not mulai then return end
+                    -- Ambangnya 0,32 detik. Rekaman kedua, 30 Desember
+                    -- 19:00, memperlebar kedua ujungnya sedikit: nyala
+                    -- peragaan terpendek 0,44 detik dan nyala tekanan
+                    -- terpanjang 0,19 detik, jadi batasnya ditaruh di
+                    -- tengah-tengah keduanya.
                     local lama = kini - mulai
-                    if lama >= 0.35 then
+                    if lama >= 0.32 then
                         if not k.sibuk then
                             k.urut[#k.urut+1] = n
                             k.akhir = kini
