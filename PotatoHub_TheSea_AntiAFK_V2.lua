@@ -3666,11 +3666,30 @@ do
         local bp = LP:FindFirstChildOfClass("Backpack")
         for _, t in ipairs(bp and bp:GetChildren() or {}) do
             if t:IsA("Tool") and string.find(string.lower(t.Name), "sack", 1, true) then
-                local ok = pcall(function() h:EquipTool(t) end)
-                if ok then task.wait(0.25) return true end
+                -- lewat pakaiTool, bukan EquipTool langsung, supaya pengawas
+                -- isi tangan tahu ini perbuatan script dan bukan pemain
+                pakaiTool(t)
+                task.wait(0.25)
+                return true
             end
         end
         return false
+    end
+
+    -- Sesudah tasnya dipakai, tangan masih memegang tas, jadi tembakan tidak
+    -- jadi apa-apa. Dilaporkan 30 Desember 09:52. Senjata dipegang lagi tepat
+    -- sebelum menembak drum.
+    local function pegangSenjata()
+        local g = gunOf(char())
+        if g then return g end
+        local bp = LP:FindFirstChildOfClass("Backpack")
+        local b = gunOf(bp)
+        if b then
+            pakaiTool(b)
+            task.wait(0.25)
+            return gunOf(char())
+        end
+        return nil
     end
 
     -- Musuh yang menunggu tepat sesudah portal. Pengguna menghitung lima
@@ -3766,7 +3785,8 @@ do
                 for _ = 1, 16 do
                     if not jaOn then return false end
                     if SIG.ledak > awal then break end
-                    if jatuh.Parent then shootAt(gunOf(char()), jatuh) end
+                    local g = pegangSenjata()
+                    if jatuh.Parent and g then shootAt(g, jatuh) end
                     task.wait(0.35)
                 end
             end
