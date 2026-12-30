@@ -1491,7 +1491,6 @@ local SHOT_MODE   = "serbu" -- serbu | pintar | sapu
 -- hasil pindai; senjata pamungkas tetap bekerja di luar preset, khusus untuk
 -- menutup musuh sekarat. Disimpan sebagai nama, bukan acuan objek, supaya tetap
 -- terbaca sesudah respawn atau sesudah senjata keluar masuk Backpack.
-local PRESET = { on = false, slot = {}, jatuh = false }
 local ROTASI_GUN  = true    -- jatah dihitung per senjata, jadi senjata diganti
                             -- begitu penolakan beruntun mencapai ambang
 local LAST_HIT    = true    -- musuh sekarat hanya boleh ditutup senjata pamungkas
@@ -4868,28 +4867,17 @@ task.spawn(function()
                     -- dijaga cuma satu: musuh yang sudah mau mati tidak digerus
                     -- senjata lain, supaya kill-nya tetap jatuh ke sniper.
                     if ROTASI_GUN then
-                        local guns = daftarGun()
-                        -- Preset: putaran dipersempit jadi pamungkas plus satu
-                        -- pendamping. Kalau pendampingnya tidak ada di tangan
-                        -- maupun Backpack, rotasi penuh dipakai lagi daripada
-                        -- berhenti menembak, dan itu ditulis di baris mode.
-                        PRESET.jatuh = false
-                        if PRESET.on then
-                            local pakai = {}
-                            for _, nama in ipairs(PRESET.slot) do
-                                for _, g in ipairs(guns) do
-                                    if g.Name == nama then
-                                        pakai[#pakai+1] = g
-                                        break
-                                    end
-                                end
-                            end
-                            if #pakai > 0 then
-                                guns = pakai
-                            else
-                                PRESET.jatuh = true
-                            end
-                        end
+                        -- Putaran dipersempit jadi dua senjata dengan damage
+                        -- tertinggi yang sedang dimiliki, dan satu saja kalau
+                        -- memang punya satu. Daftarnya sudah urut dari damage
+                        -- terbesar, dan dihitung ulang tiap siklus dari tangan
+                        -- dan tas, jadi begitu dapat senjata lebih kuat di
+                        -- tengah permainan putarannya ikut berpindah sendiri.
+                        -- Permintaan 30 Desember 17:24, menggantikan preset
+                        -- yang dulu harus dipilih manual.
+                        local semua = daftarGun()
+                        local guns = {}
+                        for i = 1, math.min(2, #semua) do guns[i] = semua[i] end
                         if #guns > 0 then
                             gunIdx = (gunIdx % #guns) + 1
                             local pilih = guns[gunIdx]
@@ -4921,13 +4909,7 @@ task.spawn(function()
                         antar(tool, sasaran[idx].inst)
                     end
                     rotasi = (rotasi + ns) % math.max(#sasaran, 1)
-                    if PRESET.on and not PRESET.jatuh then
-                        mode = "preset " .. tostring(tool.Name)
-                    elseif PRESET.jatuh then
-                        mode = "rotasi penuh, senjata preset tidak ada"
-                    else
-                        mode = "rotasi " .. tostring(tool.Name)
-                    end
+                    mode = "rotasi " .. tostring(tool.Name)
                 end
             else
                 -- Mode pintar dan sapu: satu paket banyak titik, damage dibagi
@@ -6755,6 +6737,15 @@ end
 -- kepingan membaca S yang sama dengan saklar panjangnya, jadi keduanya selalu
 -- menunjukkan keadaan yang sama.
 judul(pMain, "Akses Cepat")
+
+-- Dua slider ini menulis nilai yang sama dengan slider di tab Player, dan
+-- keduanya ikut daftar segar, jadi menggeser di sini langsung terlihat di sana
+-- dan sebaliknya. Ditaruh paling atas atas permintaan 30 Desember 17:24.
+geser(pMain, "Movement Speed", "WalkSpeed, bawaan game 16", 16, 200, 2,
+    function() return WALK_SPEED end, function(v) WALK_SPEED = v end, "%d")
+geser(pMain, "Fly Speed", "dipakai fitur Fly, Shift dua kali lipat", 20, 400, 10,
+    function() return FLY_SPEED end, function(v) FLY_SPEED = v end, "%d")
+
 -- Isinya tidak lagi tetap. Pemain memilih sendiri fitur mana yang dipin lewat
 -- dropdown Isi Akses Cepat di tab Config, jadi panel ikut kebiasaan pemakainya.
 do
@@ -6851,14 +6842,6 @@ do
     UIX.segarPin()
 end
 
--- Dua slider ini menulis nilai yang sama dengan slider di tab Player, dan
--- keduanya ikut daftar segar, jadi menggeser di sini langsung terlihat di sana
--- dan sebaliknya. Permintaan 30 Desember 17:11.
-geser(pMain, "Movement Speed", "WalkSpeed, bawaan game 16", 16, 200, 2,
-    function() return WALK_SPEED end, function(v) WALK_SPEED = v end, "%d")
-geser(pMain, "Fly Speed", "dipakai fitur Fly, Shift dua kali lipat", 20, 400, 10,
-    function() return FLY_SPEED end, function(v) FLY_SPEED = v end, "%d")
-
 judul(pMain, "Status")
 local statCard = kartu(pMain, 104)
 local stat = Instance.new("TextLabel")
@@ -6927,39 +6910,11 @@ saklarVar(pCombat, "Rotasi Senjata",
     function() return ROTASI_GUN end, function(v) ROTASI_GUN = v end)
 
 
-judul(pCombat, "Rotasi Preset")
+judul(pCombat, "Senjata")
 
-local presetCard = kartu(pCombat, 58)
-teks(presetCard, "Pakai Preset 2 Senjata", 13, T.text, 14, 10, -140, true)
-teks(presetCard, "rotasi hanya berputar di dua senjata pilihan, sniper tetap penutup", 11, T.dim, 14, 30, -140)
-do
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.fromOffset(120, 26)
-    b.AnchorPoint = Vector2.new(1, 0.5)
-    b.Position = UDim2.new(1, -14, 0.5, 0)
-    b.BackgroundColor3 = T.card2
-    b.BorderSizePixel = 0
-    b.AutoButtonColor = false
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 11
-    b.Parent = presetCard
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
-    local function cat()
-        b.Text = PRESET.on and "ON" or "OFF"
-        b.TextColor3 = PRESET.on and T.ok or T.dim
-    end
-    cat()
-    b.MouseButton1Click:Connect(function()
-        PRESET.on = not PRESET.on
-        cat()
-    end)
-    repaints[#repaints+1] = cat
-end
-
--- Daftar senjata hasil pindai. Tiap baris satu senjata, lengkap dengan angka
--- Damage-nya, jadi memilih bisa dilakukan sambil melihat damage bukan menebak
--- dari nama. Klik untuk mengisi slot, klik lagi untuk melepas. Dua slot saja;
--- memilih yang ketiga akan menggeser pilihan paling lama.
+-- Daftar senjata hasil pindai, sekarang murni informasi. Rotasi memilih sendiri
+-- dua senjata ber-damage tertinggi, jadi tidak ada lagi yang perlu diklik.
+-- Dua teratas ditandai [1] dan [2], dan senjata penutup diberi keterangan.
 local gunFrame = Instance.new("Frame")
 gunFrame.Size = UDim2.new(1, 0, 0, 28)
 gunFrame.BackgroundColor3 = T.card
@@ -6995,43 +6950,15 @@ function pindaiGun()
         return
     end
 
-    for _, g in ipairs(guns) do
-        local nama = g.Name
+    for i, g in ipairs(guns) do
         local dmg = math.floor(tonumber(g:GetAttribute("Damage")) or 0)
-        local pamungkas = (g == pam)
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.new(1, 0, 0, 20)
-        b.BackgroundTransparency = 1
-        b.AutoButtonColor = false
-        b.Font = Enum.Font.Gotham
-        b.TextSize = 11
-        b.TextXAlignment = Enum.TextXAlignment.Left
-        b.Parent = gunFrame
-        local function cat()
-            local slot = 0
-            for i, n in ipairs(PRESET.slot) do
-                if n == nama then slot = i break end
-            end
-            b.TextColor3 = (slot > 0) and T.acc or T.dim
-            b.Text = string.format("%s %s   dmg %d%s",
-                (slot > 0) and ("[" .. slot .. "]") or "[  ]",
-                nama, dmg,
-                pamungkas and ", penutup" or "")
-        end
-        cat()
-        b.MouseButton1Click:Connect(function()
-            local ada = 0
-            for i, n in ipairs(PRESET.slot) do
-                if n == nama then ada = i break end
-            end
-            if ada > 0 then
-                table.remove(PRESET.slot, ada)
-            else
-                PRESET.slot[#PRESET.slot+1] = nama
-                while #PRESET.slot > 2 do table.remove(PRESET.slot, 1) end
-            end
-            pindaiGun()
-        end)
+        local pakai = (i <= 2)
+        local b = teks(gunFrame, string.format("%s %s   dmg %d%s",
+            pakai and ("[" .. i .. "]") or "[  ]",
+            g.Name, dmg,
+            (g == pam) and ", penutup" or ""),
+            11, pakai and T.acc or T.dim, 0, 0, -20)
+        b.Size = UDim2.new(1, -20, 0, 20)
     end
     gunFrame.Size = UDim2.new(1, 0, 0, #guns * 22 + 12)
 end
@@ -7418,7 +7345,6 @@ KON.boolean = {
     { "ROTASI_GUN", function() return ROTASI_GUN end, function(v) ROTASI_GUN = v end },
     { "LAST_HIT", function() return LAST_HIT end, function(v) LAST_HIT = v end },
     { "AUTO_EQUIP", function() return AUTO_EQUIP end, function(v) AUTO_EQUIP = v end },
-    { "PRESET_ON", function() return PRESET.on end, function(v) PRESET.on = v end },
 }
 
 KON.pilihan = {
@@ -7438,12 +7364,11 @@ KON.pilihan = {
 }
 
 function KON.kumpul()
-    local d = { versi = 2, S = {}, N = {}, B = {}, P = {}, senjata = {} }
+    local d = { versi = 2, S = {}, N = {}, B = {}, P = {} }
     for k, v in pairs(S) do d.S[k] = (v == true) end
     for _, f in ipairs(KON.angka) do d.N[f[1]] = f[4]() end
     for _, f in ipairs(KON.boolean) do d.B[f[1]] = (f[2]() == true) end
     for _, f in ipairs(KON.pilihan) do d.P[f[1]] = f[3]() end
-    for i, n in ipairs(PRESET.slot) do d.senjata[i] = n end
     d.pin = {}
     for k, v in pairs(UIX.pin) do if v then d.pin[#d.pin+1] = k end end
     d.finish = FINISH_NAMA
@@ -7472,14 +7397,6 @@ function KON.terap(d)
         for _, f in ipairs(KON.pilihan) do
             local v = d.P[f[1]]
             if type(v) == "string" and f[2][v] then f[4](v) end
-        end
-    end
-    if type(d.senjata) == "table" then
-        PRESET.slot = {}
-        for _, n in ipairs(d.senjata) do
-            if type(n) == "string" and #n > 0 and #n <= 40 and #PRESET.slot < 2 then
-                PRESET.slot[#PRESET.slot+1] = n
-            end
         end
     end
     if type(d.pin) == "table" then
@@ -8021,17 +7938,30 @@ bind(RunS.Heartbeat, function()
         stats.eats,
         UIX.pesanTampil())
 
-    -- baris kaki: ringkasan satu baris, selalu terlihat di halaman mana pun
+    -- Baris kaki: keadaan karakter, bukan lagi kalimat kerja script. Permintaan
+    -- 30 Desember 17:24: kalimat seperti "pegang Fishing Rod dulu" dibuang,
+    -- yang tinggal angka yang memang ingin dilihat sambil bermain. Kalimat
+    -- kerjanya tetap ada di kartu Status tab Main dan di HUD.
     if UIX.kakiTxt then
         local nyala = 0
         for _, v in pairs(S) do if v then nyala = nyala + 1 end end
+        local abu = '<font color="#828E9C">'
+        local jalan = h and math.floor(h.WalkSpeed) or 0
+        local lompat = h and math.floor(h.JumpPower or 0) or 0
         UIX.kakiTxt.Text = string.format(
-            '%s   <font color="#828E9C">HP</font> %s   <font color="#828E9C">FOOD</font> %d'
-            .. '   <font color="#828E9C">FITUR AKTIF</font> %d',
-            UIX.modeTampil(),
-            h and tostring(math.floor(h.Health)) or "-",
-            math.floor(tonumber(att("Food")) or 0),
-            nyala)
+            '%sHP</font> %s/%s   %sFOOD</font> %d   %sO2</font> %d'
+            .. '   %sJALAN</font> %d   %sTERBANG</font> %d%s'
+            .. '   %sLOMPAT</font> %d   %sSTREAK</font> %d   %sAKTIF</font> %d',
+            abu, h and tostring(math.floor(h.Health)) or "-",
+            h and tostring(math.floor(h.MaxHealth)) or "-",
+            abu, math.floor(tonumber(att("Food")) or 0),
+            abu, math.floor(tonumber(att("O2")) or 0),
+            abu, jalan,
+            abu, math.floor(FLY_SPEED),
+            S.Fly and " ON" or "",
+            abu, lompat,
+            abu, math.floor(tonumber(att("Streak")) or 0),
+            abu, nyala)
         UIX.kakiTitik.BackgroundColor3 = (nyala > 0) and T.acc or T.off
     end
 end)
