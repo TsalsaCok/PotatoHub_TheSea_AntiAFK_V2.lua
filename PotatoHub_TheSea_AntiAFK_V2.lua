@@ -4735,10 +4735,12 @@ local T = {
     card  = Color3.fromRGB(18, 36, 46),
     card2 = Color3.fromRGB(26, 50, 62),
     text  = Color3.fromRGB(226, 240, 243),
-    dim   = Color3.fromRGB(126, 158, 169),
+    -- Dicerahkan 30 Desember 10:39: pengguna minta tidak ada teks gelap.
+    -- Ini warna keterangan, dan yang lama terlalu redup di atas kartu.
+    dim   = Color3.fromRGB(186, 208, 216),
     acc   = Color3.fromRGB(226, 170, 84),
     ok    = Color3.fromRGB(94, 214, 170),
-    off   = Color3.fromRGB(48, 72, 84),
+    off   = Color3.fromRGB(58, 86, 100),
     line  = Color3.fromRGB(32, 60, 74),
     -- biru pucat untuk nilai dan angka, supaya tidak semuanya kuningan
     cool  = Color3.fromRGB(122, 196, 220),
@@ -4922,7 +4924,8 @@ mark.Position = UDim2.fromOffset(14, 10)
 mark.BackgroundColor3 = T.acc
 mark.Font = Enum.Font.GothamBlack
 mark.TextSize = 19
-mark.TextColor3 = T.side
+-- putih kehangatan, bukan warna gelap, supaya huruf di lencana tetap terbaca
+mark.TextColor3 = Color3.fromRGB(255, 248, 238)
 mark.Text = "A"
 mark.Parent = bar
 Instance.new("UICorner", mark).CornerRadius = UDim.new(1, 0)
