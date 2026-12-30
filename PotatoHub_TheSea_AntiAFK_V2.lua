@@ -7257,6 +7257,7 @@ local function tab(id, label)
             player = Color3.fromRGB(140, 176, 240),
             dunia = Color3.fromRGB(122, 196, 220),
             corrupt = Color3.fromRGB(182, 126, 226),
+            material = Color3.fromRGB(214, 190, 110),
             config = Color3.fromRGB(170, 184, 196),
         }
         local d = Instance.new("Frame")
@@ -8005,6 +8006,7 @@ local pHidup  = tab("hidup",  "Survival")
 local pPlayer = tab("player", "Player")
 local pVisual = tab("dunia",  "Dunia")
 local pCorrupt = tab("corrupt", "Corrupt")
+local pMaterial = tab("material", "Material")
 local pConfig = tab("config", "Config")
 -- Peti dan Auto Collect pindah ke tabnya sendiri atas permintaan pengguna
 -- 29 Desember 19:52. Gerak tetap di Dunia.
@@ -8412,12 +8414,6 @@ saklar(pCorrupt, "CorruptESP", "Petunjuk Corrupt",
 
 saklar(pCorrupt, "CorruptRun", "Corrupt Jalur Penuh",
     "penuh: portal, pintu batu, peti, baterai, timbangan, tiga peragaan, boss, lalu pulang")
-geser(pCorrupt, "Jangkauan Tas",
-    "radius sapuan drum ke tas tanpa mendekat; kalau server menolaknya sekali, larian otomatis kembali mendatangi satu per satu",
-    10, 400, 10,
-    function() return HID.tasRange or 150 end,
-    function(v) HID.tasRange = v; HID.tasJauhOk = nil end,
-    "%d stud")
 tombol(pCorrupt, "Lanjut Tahap", "paksa pindah ke tahap berikutnya kalau macet", function()
     if DUNG.jaLanjut then DUNG.jaLanjut() end
 end)
@@ -8515,6 +8511,30 @@ do
         lbl.Text = t
         lbl.TextColor3 = (t == "mati") and T.dim or T.acc
         jam.Text = "Sisa waktu : " .. (GAL.jamTampil and GAL.jamTampil() or "-")
+    end
+end
+
+-- Tab Material. Tempat fitur pengumpul bahan nanti tumbuh: auto pick
+-- material dan auto sack material. Untuk sekarang isinya baru setelan
+-- jangkauan tas, yang dipakai bersama oleh larian Corrupt.
+judul(pMaterial, "Tas")
+geser(pMaterial, "Jangkauan Tas",
+    "radius sapuan barang ke tas tanpa mendekat; kalau server menolaknya sekali, larian otomatis kembali mendatangi satu per satu",
+    10, 400, 10,
+    function() return HID.tasRange or 150 end,
+    function(v) HID.tasRange = v; HID.tasJauhOk = nil end,
+    "%d stud")
+
+do
+    local f = kartu(pMaterial, 46)
+    teks(f, "Hasil Uji Jarak Jauh", 12, T.dim, 14, 8, -20)
+    local lbl = teks(f, "belum diuji", 12, T.acc, 14, 24, -20, true)
+    repaints[#repaints+1] = function()
+        local v = HID.tasJauhOk
+        local t = (v == nil) and "belum diuji"
+            or (v and "diterima server" or "ditolak server, mendatangi satu per satu")
+        lbl.Text = t
+        lbl.TextColor3 = (v == false) and T.dim or T.acc
     end
 end
 
