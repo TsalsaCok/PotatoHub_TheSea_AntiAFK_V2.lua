@@ -2076,10 +2076,6 @@ local HID = {
     -- ke 15 supaya dekat dengan batas aslinya tanpa terlalu mepet.
     colRange = 15,      -- jangkauan Auto Collect
     colArmorMin = "diamond",
-    -- Jeda antar tekanan di teka-teki peragaan, dalam detik. 0 berarti ikut
-    -- tempo peragaan yang diukur sendiri dari monitor. Permintaan
-    -- 30 Desember 19:39, karena tempo terukur masih terasa terlalu cepat.
-    korJeda  = 1.4,
     corruptTahap = "1",   -- tahap awal Corrupt Jalur Penuh -- ambang armor: auto, wooden, bronze, iron, warrior, diamond
     airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
@@ -3091,8 +3087,7 @@ do
     -- Papan baca untuk panel. Pemecahnya bekerja jauh dari pandangan
     -- pemain, jadi apa yang dibacanya dan sudah berapa tombol ditekan
     -- harus kelihatan, seperti permintaan 30 Desember 19:15.
-    local korPapan = { konsol = "-", warna = "-", tekan = 0, total = 0,
-                       tempo = 0, ragaan = 0 }
+    local korPapan = { konsol = "-", warna = "-", tekan = 0, total = 0 }
 
     local function korAkar()
         local ic = Workspace:FindFirstChild("IslandContainer")
@@ -3121,22 +3116,6 @@ do
         local k = korKonsol[p]
         korPapan.tekan = 0
         korPapan.total = #urut
-
-        -- Tempo tekanan disamakan dengan tempo peragaan di monitor,
-        -- permintaan 30 Desember 19:32. Jaraknya diukur sendiri dari
-        -- peragaan yang baru saja dibaca, jadi kalau game melambat atau
-        -- mempercepat temponya ikut. Kalau belum ada ukuran, dipakai 0,95
-        -- detik, jarak dari mulai ke mulai yang terekam di dump_console.
-        -- Kalau pengguna memasang angka sendiri lewat geser Jeda Tekanan,
-        -- angka itu yang dipakai apa adanya. Nol berarti ikut peragaan.
-        local tempo = tonumber(HID.korJeda) or 0
-        if tempo <= 0 then
-            tempo = k and k.tempo or 1.1
-            if tempo < 0.8 then tempo = 0.8 end
-            if tempo > 2 then tempo = 2 end
-        end
-        korPapan.tempo = tempo
-        korPapan.ragaan = (k and k.tempo) or 0
         for _, n in ipairs(urut) do
             if not S.AutoCorrupt then return false end
             local pr = korPrompt(p, n)
@@ -3167,12 +3146,10 @@ do
 
             korPapan.tekan = korPapan.tekan + 1
 
-            -- Jeda penuh dihitung sesudah umpan balik tekanan datang, bukan
-            -- sejak tombol ditembak. Permintaan 30 Desember 19:39: yang
-            -- terasa buat pengguna adalah jarak antar kedipan di monitor,
-            -- dan menunggu umpan balik itu bagian dari kedipannya, bukan
-            -- bagian dari jedanya.
-            task.wait(tempo)
+            -- Jeda antar tekanan 0,77 detik, sama dengan hub lain di rekaman
+            -- 30 Desember 07:02. Waktu yang sudah terpakai menunggu umpan
+            -- balik ikut dihitung, jadi temponya tidak melar.
+            task.wait(0.4)
         end
         return true
     end
@@ -3257,17 +3234,6 @@ do
                     local lama = kini - mulai
                     if lama >= 0.32 then
                         if not k.sibuk then
-                            -- Jarak dari padam ke padam sama dengan jarak
-                            -- dari nyala ke nyala, jadi ini tempo peragaan.
-                            local lalu = k.akhir
-                            if lalu > 0 then
-                                local jarak = kini - lalu
-                                if jarak > 0.5 and jarak < 2 then
-                                    k.tempo = k.tempo
-                                        and (k.tempo * 0.6 + jarak * 0.4)
-                                        or jarak
-                                end
-                            end
                             k.urut[#k.urut+1] = n
                             k.akhir = kini
                             korPesan = string.format("membaca urutan, %d warna", #k.urut)
@@ -3325,48 +3291,24 @@ do
         local k = korDengar(p)
         if k.sibuk or #k.urut == 0 then return end
 
-        -- Tiap babak mengulang urutan yang sudah terbukti benar lalu menambah
-        -- satu warna. Terbaca jelas di dump_console: 2, lalu 2-4, lalu
-        -- 2-4-4, lalu 2-4-4-2. Jadi panjang peragaan babak ini sudah
-        -- diketahui sebelum dibaca, dan itu dipakai sebagai penentu kapan
-        -- menekan.
-        local harus = #k.benar + 1
-        local diam = os.clock() - k.akhir
-
-        if #k.urut >= harus then
-            -- Jumlahnya sudah lengkap. Cukup menunggu 0,6 detik sunyi untuk
-            -- memastikan peragaannya memang habis, karena jarak antar nyala
-            -- di dalam satu peragaan cuma sekitar 0,35 detik dari padam ke
-            -- nyala berikutnya.
-            if diam <= 0.6 then return end
-        else
-            -- Belum lengkap. Dulu bacaan dibuang setelah 1,2 detik sunyi,
-            -- dan itulah sebab panel sempat melaporkan bacaan cuma 3 dari 7
-            -- warna pada 30 Desember 19:32. Peragaan tujuh warna makan waktu
-            -- sekitar tujuh detik, dan satu sendatan di tengahnya memotong
-            -- bacaan di situ juga. Sekarang ditunggu 2,5 detik, jauh di atas
-            -- jarak antar nyala, jadi sendatan biasa tidak lagi memotong.
-            if diam <= 2.5 then return end
-            korPesan = string.format("bacaan cuma %d dari %d warna, menunggu peragaan ulang",
-                #k.urut, harus)
-            k.urut = {}
-            k.akhir = 0
-            korPapan.warna = "-"
-            korPapan.total = 0
-            return
-        end
+        -- Peragaan dianggap selesai kalau 1,2 detik tidak ada nyala baru.
+        -- Jarak antar nyala yang terekam 0,9 sampai 1,0 detik dari mulai ke
+        -- mulai, jadi angka ini longgar tanpa ikut menunggu babak berikutnya.
+        if (os.clock() - k.akhir) <= 1.2 then return end
 
         local urut = k.urut
         k.urut = {}
 
-        -- Kelebihan warna berarti ada yang ikut terbaca dari luar peragaan.
-        -- Lebih baik menunggu peragaan ulang daripada menekan urutan cacat.
-        if #urut > harus then
-            korPesan = string.format("bacaan %d warna, seharusnya %d, menunggu peragaan ulang",
+        -- Tiap babak mengulang urutan yang sudah terbukti benar lalu menambah
+        -- satu warna. Terbaca jelas di dump_console: 2, lalu 2-4, lalu
+        -- 2-4-4, lalu 2-4-4-2. Jadi bacaan yang lebih pendek dari yang
+        -- seharusnya berarti ada yang terlewat, dan lebih baik tidak menekan
+        -- apa pun daripada menekan urutan cacat. Teka-tekinya akan mengulang
+        -- peragaan, paling lama satu babak terbuang.
+        local harus = #k.benar + 1
+        if #urut < harus then
+            korPesan = string.format("bacaan cuma %d dari %d warna, menunggu peragaan ulang",
                 #urut, harus)
-            k.akhir = 0
-            korPapan.warna = "-"
-            korPapan.total = 0
             return
         end
 
@@ -3477,7 +3419,6 @@ do
                     korPapan.warna = "-"
                     korPapan.tekan = 0
                     korPapan.total = 0
-                    korPapan.tempo = 0
                     task.wait(0.6)
                     return
                 end
@@ -7261,14 +7202,6 @@ dropdown(pCorrupt, "Mulai dari Tahap", "pilih tahap lalu nyalakan Corrupt Jalur 
         if DUNG.jaTahapKe then DUNG.jaTahapKe(tonumber(v) or 1) end
     end)
 
--- Jeda antar tekanan di teka-teki peragaan. Permintaan 30 Desember 19:39.
--- Nol berarti ikut tempo peragaan yang diukur sendiri dari monitor, dan
--- angka lain dipakai apa adanya, supaya bisa diperlambat sesuka hati.
-geser(pCorrupt, "Jeda Tekanan",
-    "detik antar tekanan tombol di teka-teki peragaan, 0 berarti ikut tempo peragaan",
-    0, 3, 0.1, function() return HID.korJeda or 0 end,
-    function(v) HID.korJeda = v end, "%.1f")
-
 -- Kartu tahap. Larian panjang ini bekerja jauh dari pandangan pemain, jadi
 -- tahap keberapa dan apa yang sedang ditunggu harus kelihatan.
 do
@@ -7306,27 +7239,23 @@ end
 -- ditekan dari urutan itu. Dengan ini salah baca kelihatan langsung di
 -- layar, tanpa harus merekam dump dulu.
 do
-    local f = kartu(pCorrupt, 90)
+    local f = kartu(pCorrupt, 74)
     teks(f, "Urutan Warna", 12, T.dim, 14, 8, -20)
     local lk = teks(f, "Konsol : -", 12, T.text, 14, 24, -20, true)
     local lw = teks(f, "Warna : -", 12, T.acc, 14, 40, -20, true)
     local lt = teks(f, "Tekan : 0 dari 0", 12, T.text, 14, 56, -20, true)
-    local lr = teks(f, "Tempo peragaan : 0,00 d", 11, T.dim, 14, 72, -20)
     repaints[#repaints+1] = function()
         local d = DUNG.korPapan and DUNG.korPapan() or nil
         if not d or not (S.AutoCorrupt or S.CorruptESP) then
             lk.Text = "Konsol : -"
             lw.Text = "Warna : -"
             lt.Text = "Tekan : 0 dari 0"
-            lr.Text = "Tempo peragaan : 0,00 d"
             lw.TextColor3 = T.dim
             return
         end
         lk.Text = "Konsol : " .. tostring(d.konsol)
         lw.Text = "Warna : " .. tostring(d.warna)
-        lt.Text = string.format("Tekan : %d dari %d . jeda %.2f d",
-            d.tekan or 0, d.total or 0, d.tempo or 0)
-        lr.Text = string.format("Tempo peragaan : %.2f d", d.ragaan or 0)
+        lt.Text = string.format("Tekan : %d dari %d", d.tekan or 0, d.total or 0)
         lw.TextColor3 = (d.warna ~= "-") and T.acc or T.dim
     end
 end
@@ -7583,7 +7512,6 @@ KON.angka = {
     { "RANGE", 100, 5000, function() return RANGE end, function(v) RANGE = v end },
     { "IKAN_RANGE", 500, 20000, function() return IKAN.range end, function(v) IKAN.range = v end },
     { "fishAcak", 0, 1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end },
-    { "korJeda", 0, 3, function() return HID.korJeda end, function(v) HID.korJeda = v end },
     { "colRange", 5, 200, function() return HID.colRange end, function(v) HID.colRange = v end },
     { "healAt", 30, 100, function() return HID.healAt end, function(v) HID.healAt = v end },
     { "tembus", 0, 0.9, function() return UIX.tembus end,
