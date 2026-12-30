@@ -6044,7 +6044,12 @@ function MAT.antarJauh(m, titik)
     MAT.tandai(m)
     for coba = 1, 6 do
         if not (alive and m.Parent) then break end
-        if coba == 1 or (coba % 2) == 1 then MAT.tarik(m) end
+        if coba == 1 or (coba % 2) == 1 then
+            MAT.tarik(m)
+            -- Server butuh waktu memindahkan kepemilikannya. Tanpa jeda ini
+            -- barang yang jauh cuma berkedip lalu ditarik balik.
+            task.wait(0.6)
+        end
         local part = partUtama(m)
         if not part then break end
         for _ = 1, 4 do
@@ -6093,20 +6098,73 @@ function MAT.jauhTerus(nama, label, mode, hidup)
         titik = titikKini or titik
         local daftar = MAT.daftar(mode, HID.tasRange or 2000)
         local kena = 0
-        -- MAT.daftar mengembalikan tabel { m = model, p = posisi, d = jarak },
-        -- bukan modelnya langsung. Salah baca di sini membuat seluruh putaran
-        -- diam tanpa pesan apa pun, laporan 31 Desember 06:31.
-        for _, it in ipairs(daftar) do
+
+        -- Laporan 31 Desember 06:40: dekat mesin barangnya terkirim mulus,
+        -- agak jauh ia cuma berkedip di tempat. Berkedip berarti kita sudah
+        -- memindahkannya di layar sendiri tapi server menolak posisinya dan
+        -- menariknya balik, jadi kepemilikannya belum benar-benar berpindah
+        -- saat kita melepasnya.
+        --
+        -- Di rekaman script pembanding, iramanya memang bukan satu per satu.
+        -- Ia menarik 28 barang berturut-turut berjarak 0,10 detik pada detik
+        -- 12,97 sampai 15,98, diam beberapa detik, lalu melepas semuanya
+        -- sekaligus pada detik 20,18. Jadi penarikan dan pelepasan dipisah,
+        -- dan server diberi waktu memindahkan kepemilikannya lebih dulu.
+        -- Itu yang ditiru di sini.
+        local bawa = {}
+        for i, it in ipairs(daftar) do
             if not (alive and hidup()) then break end
-            if MAT.antarJauh(it.m, titik) then
-                kena = kena + 1
-                n = n + 1
+            if i > 40 then break end
+            MAT.tandai(it.m)
+            MAT.tarik(it.m)
+            bawa[#bawa+1] = it.m
+            MAT.pesan = string.format("%s jauh, %d di peta, %d ditarik, %d terkirim",
+                label, #daftar, #bawa, n)
+            task.wait(0.1)
+        end
+
+        if #bawa > 0 then
+            -- Jeda sebelum melepas. Inilah bagian yang hilang sebelumnya.
+            task.wait(1)
+            for ronde = 1, 24 do
+                if not (alive and hidup()) then break end
+                local sisa = 0
+                for _, m in ipairs(bawa) do
+                    if m.Parent then
+                        sisa = sisa + 1
+                        local part = partUtama(m)
+                        if part then
+                            pcall(function()
+                                m:PivotTo(CFrame.new(titik))
+                                part.AssemblyLinearVelocity = Vector3.new()
+                                part.AssemblyAngularVelocity = Vector3.new()
+                            end)
+                            fire("GiveUpOwnership", part)
+                        end
+                    end
+                end
+                if sisa == 0 then break end
+                -- Ditarik ulang berkala, seperti script pembanding yang
+                -- mengulang Grab sampai belasan kali untuk satu barang.
+                if (ronde % 6) == 0 then
+                    for _, m in ipairs(bawa) do
+                        if m.Parent then MAT.tarik(m) end
+                    end
+                end
+                MAT.pesan = string.format("%s jauh, %d dibawa, %d belum masuk, %d terkirim",
+                    label, #bawa, sisa, n)
+                if (os.clock() - (MAT.lapor or 0)) > 2 then
+                    MAT.lapor = os.clock()
+                    say("bahan: %s", MAT.pesan)
+                end
+                task.wait(0.1)
             end
-            MAT.pesan = string.format("%s jauh, %d di peta, %d terkirim",
-                label, #daftar, n)
-            if (os.clock() - (MAT.lapor or 0)) > 2 then
-                MAT.lapor = os.clock()
-                say("bahan: %s", MAT.pesan)
+            for _, m in ipairs(bawa) do
+                if not m.Parent then
+                    kena = kena + 1
+                    n = n + 1
+                    MAT.antar = (MAT.antar or 0) + 1
+                end
             end
         end
         if nama == "Grinder" then MAT.bukaPeti(HID.tasRange or 2000) end
