@@ -4893,7 +4893,8 @@ end
 --   hadiah Corrupt Shard diambil, keluar lewat ExitPortal
 --   galeon lenyap dari Workspace, barulah lonceng boleh dibunyikan lagi
 local GAL = { on = false, jalan = false, tahap = 0, pesan = "mati",
-              sisa = "-", putaran = 0, warna = { "Red", "Green", "Blue" } }
+              sisa = "-", putaran = 0, warna = { "Red", "Green", "Blue" },
+              cocok = {}, dengarCP = nil }
 
 function GAL.kata(t)
     GAL.pesan = t
@@ -4973,17 +4974,34 @@ end
 
 -- Kotak warna hidup sebagai barang DebrisField, dan folder tiap barang
 -- membawa atribut Color. Jadi warnanya tidak perlu ditebak dari posisi.
-function GAL.kotak(warna)
+function GAL.daftarKotak(warna)
+    local out = {}
+    local t = GAL.tempat(warna)
+    local tp = t and GAL.titik(t) or nil
     local df = Workspace:FindFirstChild("DebrisField")
     for _, f in ipairs(df and df:GetChildren() or {}) do
         if f:GetAttribute("PuzzleCrate") == true
             and tostring(f:GetAttribute("Color")) == warna then
             local hc = f:FindFirstChild("HeavyCrate1")
                 or f:FindFirstChildWhichIsA("BasePart", true)
-            if hc then return f, hc end
+            if hc then
+                out[#out+1] = { f = f, hc = hc,
+                    jarak = tp and (hc.Position - tp).Magnitude or 1e9,
+                    lama = f:GetAttribute("LastHolder") ~= nil }
+            end
         end
     end
-    return nil, nil
+    -- Yang paling dekat ke tempatnya duluan. Itulah box lama yang tinggal
+    -- disentuh, jadi kotak baru yang tersebar cuma jadi cadangan.
+    table.sort(out, function(a, b) return a.jarak < b.jarak end)
+    return out
+end
+
+function GAL.kotak(warna)
+    local d = GAL.daftarKotak(warna)
+    local a = d[1]
+    if not a then return nil, nil end
+    return a.f, a.hc
 end
 
 function GAL.tempat(warna)
@@ -4992,18 +5010,59 @@ function GAL.tempat(warna)
     return cp and cp:FindFirstChild(warna) or nil
 end
 
--- Satu tempat dianggap beres kalau kotak sewarna sudah berdiri di atasnya.
--- Suara World_GalleonBoxCorrect juga penanda, tapi ia cuma lewat sekejap,
--- sedangkan jarak bisa diperiksa kapan saja.
+-- Penanda satu warna adalah pengakuan server, yaitu suara
+-- World_GalleonBoxCorrect yang lahir di bawah ColorPuzzle.<Warna>. Jarak
+-- tidak bisa dipakai, karena box lama dari larian sebelumnya sudah
+-- tergeletak di atas tempatnya sejak ruangan terbuka, padahal ia masih
+-- perlu disentuh sekali supaya tercatat.
+function GAL.pasangDengar()
+    local cp = GAL.dalam() and GAL.dalam():FindFirstChild("ColorPuzzle")
+    if not cp or GAL.dengarCP == cp then return end
+    GAL.dengarCP = cp
+    GAL.cocok = {}
+    for _, w in ipairs(GAL.warna) do
+        local t = cp:FindFirstChild(w)
+        if t then
+            bind(t.ChildAdded, function(c)
+                if string.find(tostring(c.Name), "BoxCorrect", 1, true) then
+                    GAL.cocok[w] = true
+                end
+            end)
+            -- Kalau suaranya kebetulan masih berbunyi saat pendengar
+            -- terpasang, warna itu langsung dicatat.
+            for _, c in ipairs(t:GetChildren()) do
+                if string.find(tostring(c.Name), "BoxCorrect", 1, true) then
+                    GAL.cocok[w] = true
+                end
+            end
+        end
+    end
+end
+
 function GAL.beres(warna)
-    local t = GAL.tempat(warna)
-    local tp = t and GAL.titik(t)
-    local _, hc = GAL.kotak(warna)
-    if not (tp and hc) then return false end
-    return (hc.Position - tp).Magnitude <= 8
+    return GAL.cocok[warna] == true
+end
+
+-- Penanda teka-teki tuntas adalah bossnya muncul. Di rekaman ia lahir empat
+-- detik sesudah warna terakhir cocok, jadi ia lebih dipercaya daripada
+-- catatan suara yang bisa terlewat kalau script baru dinyalakan di tengah.
+function GAL.bossAda()
+    local d = GAL.dalam()
+    local r3 = d and d:FindFirstChild("Room3EnemySpawns")
+    local bos = r3 and r3:FindFirstChild("Boss")
+    local bp = bos and GAL.titik(bos)
+    if not bp then return false end
+    local cc = Workspace:FindFirstChild("CreatureContainer")
+    for _, m in ipairs(cc and cc:GetChildren() or {}) do
+        local hb = m:FindFirstChild("Hitbox") or m:FindFirstChild("HumanoidRootPart")
+        local mp = hb and hb:IsA("BasePart") and hb.Position or GAL.titik(m)
+        if mp and (mp - bp).Magnitude <= 30 then return true end
+    end
+    return false
 end
 
 function GAL.semuaBeres()
+    if GAL.bossAda() then return true end
     for _, w in ipairs(GAL.warna) do
         if not GAL.beres(w) then return false end
     end
@@ -5106,6 +5165,9 @@ end
 function GAL.tahapPenjaga()
     local hp = hrp()
     if not hp then return false end
+    -- Pendengar warna dipasang sedini mungkin, sebelum ada kotak yang
+    -- disentuh, supaya tidak ada pengakuan server yang terlewat.
+    GAL.pasangDengar()
     GAL.kata("membereskan penjaga di dalam")
     GAL.bersih(hp.Position, 260, 4, "penjaga")
     return true
@@ -5114,32 +5176,35 @@ end
 -- 4. Teka-teki kotak warna. Tiap kotak diambil lewat paket Collect, lalu
 -- dipindahkan ke tempatnya, lalu dilepas lewat GiveUpOwnership. Susunan
 -- paketnya persis seperti yang terekam dari tangan pengguna.
-function GAL.taruh(warna)
-    if GAL.beres(warna) then return true end
-    local f, hc = GAL.kotak(warna)
-    local t = GAL.tempat(warna)
-    local tp = GAL.titik(t)
-    if not (f and hc and tp) then
-        GAL.kata("kotak " .. warna .. " belum ada")
-        return false
-    end
-
-    GAL.kata("mengambil kotak " .. warna)
-    GAL.ke(hc.Position, 5)
-    task.wait(0.8)
-
+-- Sentuhan di tempat. Inilah cara hijau dan biru di rekaman: cuma
+-- GiveUpOwnership dengan geseran mini, tanpa Collect sama sekali, karena
+-- kotaknya sudah berdiri di tempatnya dan tinggal dicatat server.
+function GAL.sentuh(warna, f, hc)
     local kunci = "~s" .. tostring(f.Name)
-    for _ = 1, 4 do
+    fire("Collect", kunci)
+    task.wait(0.15)
+    fire("GiveUpOwnership", hc, "~v-0.0001,-0.0001,0")
+    return GAL.tunggu(function() return GAL.beres(warna) end, 2,
+        "sentuhan " .. warna)
+end
+
+-- Seretan penuh. Inilah cara merah di rekaman: Collect diulang sekitar tiga
+-- detik sambil pindah ke tempatnya, lalu dilepas dengan geseran sungguhan.
+function GAL.seret(warna, f, hc, tp)
+    local kunci = "~s" .. tostring(f.Name)
+    GAL.kata("menyeret kotak " .. warna)
+    for _ = 1, 5 do
         if not GAL.on then return false end
         fire("Collect", kunci)
-        task.wait(0.2)
+        task.wait(0.3)
     end
-
-    -- Sesudah Collect, kepemilikan jaringan kotak itu ada di tangan kita,
-    -- jadi memindahkannya cukup dengan menggeser bendanya sendiri.
-    GAL.kata("menaruh kotak " .. warna)
-    GAL.ke(tp, 8)
-    task.wait(0.6)
+    GAL.ke(tp + Vector3.new(0, 0, 6), 4)
+    task.wait(0.5)
+    for _ = 1, 5 do
+        if not GAL.on then return false end
+        fire("Collect", kunci)
+        task.wait(0.3)
+    end
     pcall(function()
         hc.CFrame = CFrame.new(tp + Vector3.new(0, 3, 0))
         hc.AssemblyLinearVelocity = Vector3.new()
@@ -5147,24 +5212,58 @@ function GAL.taruh(warna)
     task.wait(0.4)
     fire("Collect", kunci)
     task.wait(0.2)
-    fire("GiveUpOwnership", hc, "~v0,0,0")
-
-    return GAL.tunggu(function() return GAL.beres(warna) end, 25,
+    local b = hc.Position - tp
+    fire("GiveUpOwnership", hc,
+        string.format("~v%.4f,%.4f,%.4f", b.X, b.Y, b.Z))
+    return GAL.tunggu(function() return GAL.beres(warna) end, 6,
         "kotak " .. warna)
 end
 
+-- Satu warna. Kotak dicoba satu per satu, mulai dari yang paling dekat ke
+-- tempatnya, dan tiap kotak dicoba sentuhan dulu baru seretan.
+function GAL.taruh(warna)
+    if GAL.beres(warna) then return true end
+    local t = GAL.tempat(warna)
+    local tp = GAL.titik(t)
+    if not tp then
+        GAL.kata("tempat " .. warna .. " belum ada")
+        return false
+    end
+    local daftar = GAL.daftarKotak(warna)
+    if #daftar == 0 then
+        GAL.kata("kotak " .. warna .. " belum ada")
+        return false
+    end
+    for i, a in ipairs(daftar) do
+        if not GAL.on then return false end
+        if GAL.beres(warna) then return true end
+        if a.hc.Parent then
+            GAL.kata(string.format("kotak %s nomor %d dari %d", warna, i,
+                #daftar))
+            GAL.ke(a.hc.Position + Vector3.new(0, 0, 5), 4)
+            task.wait(0.7)
+            if GAL.sentuh(warna, a.f, a.hc) then return true end
+            if GAL.seret(warna, a.f, a.hc, tp) then return true end
+        end
+    end
+    return GAL.beres(warna)
+end
+
 function GAL.tahapKotak()
+    GAL.pasangDengar()
     for _, w in ipairs(GAL.warna) do
         if not GAL.on then return false end
-        for coba = 1, 3 do
+        if GAL.bossAda() then return true end
+        for coba = 1, 2 do
             if GAL.taruh(w) then break end
-            if coba == 3 then
-                GAL.kata("kotak " .. w .. " gagal, larian dilanjutkan")
+            if coba == 2 then
+                GAL.kata("kotak " .. w .. " belum masuk, warna berikutnya")
             end
             task.wait(1)
         end
     end
-    return GAL.tunggu(function() return GAL.semuaBeres() end, 30, "teka-teki")
+    -- Penentunya bossnya muncul, bukan catatan kita sendiri.
+    return GAL.tunggu(function() return GAL.bossAda() end, 30, "boss")
 end
 
 -- 5. Boss. Senjata terkuat dipegang dulu, sama seperti tahap musuh di
