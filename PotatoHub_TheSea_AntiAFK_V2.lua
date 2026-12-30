@@ -30,7 +30,7 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             -- teka-teki dungeon Corrupt
             AutoCorrupt=false, CorruptESP=false,
             CorruptRun=false,
-            AntiLag=false, BoostFPS=false, GalleonRun=false }
+            AntiLag=false, BoostFPS=false, GalleonRun=false, AntiAFK=false }
 
 -- Anti Lag. Permintaan 30 Desember 15:53: saat Auto Shot menyala, musuh terasa
 -- berat. Beratnya datang dari tiga tempat, dan tidak satu pun dari jumlah
@@ -5707,6 +5707,81 @@ task.spawn(function()
 end)
 
 
+-- ================= ANTI AFK =================
+-- Roblox menendang pemain yang 20 menit tidak menyentuh apa pun. Larian
+-- panjang seperti Galeon Jalur Penuh berjalan tanpa tangan di papan ketik,
+-- jadi tanpa ini sesinya putus di tengah jalan.
+local AFK = { jumlah = 0, akhir = 0, mati = {} }
+
+-- Dua lapis. Yang pertama menonaktifkan sambungan Idled milik skrip bawaan
+-- game, kalau executornya punya getconnections. Itu yang paling pasti, karena
+-- hitungan menganggurnya tidak pernah sampai ke penendang.
+function AFK.tutupBawaan()
+    local gc = rawget(getgenv(), "getconnections")
+    if typeof(gc) ~= "function" then return 0 end
+    local n = 0
+    pcall(function()
+        for _, c in ipairs(gc(LP.Idled)) do
+            if typeof(c) == "table" or typeof(c) == "userdata" then
+                local ok = pcall(function() c:Disable() end)
+                if ok then
+                    AFK.mati[#AFK.mati+1] = c
+                    n = n + 1
+                end
+            end
+        end
+    end)
+    return n
+end
+
+function AFK.bukaBawaan()
+    for _, c in ipairs(AFK.mati) do
+        pcall(function() c:Enable() end)
+    end
+    AFK.mati = {}
+end
+
+-- Lapis kedua, sentuhan palsu lewat VirtualUser saat Idled tetap menyala.
+-- Klik kanan di titik nol tidak mengenai apa pun di dunia, jadi aman.
+bind(LP.Idled, function()
+    if not S.AntiAFK then return end
+    pcall(function()
+        local vu = game:GetService("VirtualUser")
+        vu:CaptureController()
+        vu:ClickButton2(Vector2.new())
+    end)
+    AFK.jumlah = AFK.jumlah + 1
+    AFK.akhir = os.clock()
+    say("anti afk: sentuhan ke-%d", AFK.jumlah)
+end)
+
+task.spawn(function()
+    local lalu = false
+    while alive do
+        if S.AntiAFK ~= lalu then
+            lalu = S.AntiAFK
+            if S.AntiAFK then
+                local n = AFK.tutupBawaan()
+                if n > 0 then
+                    say("anti afk: %d pemutus bawaan dimatikan", n)
+                else
+                    say("anti afk: memakai sentuhan VirtualUser")
+                end
+            else
+                AFK.bukaBawaan()
+            end
+        end
+        task.wait(1)
+    end
+end)
+
+AFK.tampil = function()
+    if not S.AntiAFK then return "mati" end
+    if AFK.jumlah == 0 then return "siaga" end
+    return string.format("%d sentuhan, %.0f menit lalu", AFK.jumlah,
+        (os.clock() - AFK.akhir) / 60)
+end
+
 -- Pengukur damage. Paket sekarang dikirim tanpa menunggu, jadi penurunan HP
 -- musuh tidak bisa lagi diukur tepat sesudah tiap paket. Pengukurannya
 -- dipindah ke sini: HP semua musuh dibandingkan tiap 0,12 detik, lalu
@@ -6584,6 +6659,7 @@ UIX.nama = {
     FishESP = "Fish Finder", ReefESP = "ESP Terumbu", NoFog = "No Fog",
     NoShadow = "No Shadow", ExploitWeapon = "Exploit Weapon",
     BoostFPS = "Boost FPS", GalleonRun = "Galeon Jalur Penuh",
+    AntiAFK = "Anti AFK",
 }
 UIX.modeTampil = function()
     if UIX.diam[mode] then return "siap" end
@@ -8448,6 +8524,21 @@ tombol(pMove, "BASE TP", "kembali ke titik tempatmu saat script dijalankan", fun
 end)
 
 -- Visual
+judul(pMove, "Sesi")
+saklar(pMove, "AntiAFK", "Anti AFK",
+    "menahan tendangan menganggur 20 menit, supaya larian panjang tidak putus saat ditinggal")
+
+do
+    local f = kartu(pMove, 46)
+    teks(f, "Keadaan Anti AFK", 12, T.dim, 14, 8, -20)
+    local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
+    repaints[#repaints+1] = function()
+        local t = AFK.tampil and AFK.tampil() or "mati"
+        lbl.Text = t
+        lbl.TextColor3 = (t == "mati") and T.dim or T.acc
+    end
+end
+
 judul(pVisual, "HUD")
 local hudCard = kartu(pVisual, 58)
 teks(hudCard, "HUD Tempur", 13, T.text, 14, 10, -140, true)
@@ -9044,6 +9135,7 @@ dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di kisi halaman Ma
       { "NoFog", "No Fog" }, { "NoShadow", "No Shadow" },
       { "BoostFPS", "Boost FPS" },
       { "GalleonRun", "Galeon Jalur Penuh" },
+      { "AntiAFK", "Anti AFK" },
       { "ExploitWeapon", "Exploit Weapon" } },
     function(k) return UIX.pin[k] == true end,
     function(k, v)
@@ -9317,6 +9409,7 @@ local function u()
     -- putaran tahap yang sedang jalan tidak pernah tahu script sudah dibuang.
     pcall(function() if DUNG.jaStop then DUNG.jaStop() end end)
     pcall(function() if GAL.stop then GAL.stop() end end)
+    pcall(function() if AFK.bukaBawaan then AFK.bukaBawaan() end end)
     alive = false
     for k in pairs(S) do S[k] = false end
     pcall(stopFly)
