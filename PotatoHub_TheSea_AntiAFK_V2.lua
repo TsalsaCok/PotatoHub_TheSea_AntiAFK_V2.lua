@@ -7856,8 +7856,10 @@ local T = {
 -- "rbxassetid://..." kalau berkas PNG di folder ikon sudah diunggah ke Roblox
 -- lewat Creator Dashboard, dan lambangnya akan dipakai di dua tempat
 -- sekaligus: lencana di baris judul dan inti orb. Dibuat 1 Januari 03:32.
--- Diunggah pengguna 1 Januari 05:38.
-local IKON = "rbxassetid://78048362974670"
+-- Diunggah pengguna 1 Januari 05:38. Id pertama, 78048362974670, ternyata
+-- bertipe stiker dan bukan gambar, jadi ImageLabel tidak pernah memuatnya dan
+-- yang terlihat cuma lingkaran gelap. Diganti id gambarnya 1 Januari 06:44.
+local IKON = "rbxassetid://86251509063799"
 
 local hui = (typeof(gethui)=="function") and gethui() or game:GetService("CoreGui")
 local sg = Instance.new("ScreenGui")
