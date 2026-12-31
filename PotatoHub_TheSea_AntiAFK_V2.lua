@@ -8615,7 +8615,26 @@ do
             local y = math.clamp(orb.Position.Y.Offset, r, math.floor(vp.Y) - r)
             orb.Position = UDim2.fromOffset(x, y)
         end
-        orb.Position = UDim2.fromOffset(90, 220)
+        -- Tempat awalnya dihitung dari tinggi layar, bukan angka mati.
+        -- Dulu 220 piksel dari atas, yang kebetulan di tengah pada layar
+        -- 440 piksel saja dan terlihat naik di layar yang lebih tinggi.
+        -- Dilaporkan 1 Januari 03:38. Begitu pengguna menggesernya sendiri,
+        -- perhitungan ini berhenti ikut campur.
+        local function tengahKiri()
+            if orb:GetAttribute("Digeser") == true then return end
+            local ty = 220
+            pcall(function()
+                local cam = Workspace.CurrentCamera
+                local vp = cam and cam.ViewportSize
+                local y = vp and vp.Y
+                if type(y) == "number" and y > 0 then
+                    ty = math.floor(y / 2)
+                end
+            end)
+            orb.Position = UDim2.fromOffset(90, ty)
+            jepit()
+        end
+        tengahKiri()
         hit.InputBegan:Connect(function(i)
             if i.UserInputType == Enum.UserInputType.MouseButton1
                 or i.UserInputType == Enum.UserInputType.Touch then
@@ -8636,13 +8655,16 @@ do
             local d = i.Position - awal
             if math.abs(d.X) + math.abs(d.Y) > 4 then
                 orb:SetAttribute("GeserT", os.clock())
+                orb:SetAttribute("Digeser", true)
             end
             orb.Position = UDim2.fromOffset(mula.X.Offset + d.X,
                                             mula.Y.Offset + d.Y)
             jepit()
         end)
         local cam = Workspace.CurrentCamera
-        if cam then bind(cam:GetPropertyChangedSignal("ViewportSize"), jepit) end
+        if cam then
+            bind(cam:GetPropertyChangedSignal("ViewportSize"), tengahKiri)
+        end
     end
 
     -- animasi: cincin berputar, inti bernapas, denyut mengikuti fitur aktif
