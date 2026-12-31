@@ -8137,37 +8137,55 @@ mark.Font = Enum.Font.GothamBlack
 mark.TextSize = 19
 -- putih kehangatan, bukan warna gelap, supaya huruf di lencana tetap terbaca
 mark.TextColor3 = Color3.fromRGB(255, 248, 238)
-mark.Text = (IKON == "") and "A" or ""
+mark.Text = "A"
 mark.Parent = bar
 do
+    -- Lambang gambaran sendiri selalu dibuat: huruf A dengan ombak
+    -- melintanginya, sama bentuknya dengan berkas PNG-nya. Gambar yang
+    -- diunggah baru menggantikannya kalau ia benar-benar termuat.
+    --
+    -- Dulu gambarnya langsung dipakai dan huruf A-nya dikosongkan, jadi waktu
+    -- asetnya tidak termuat yang tersisa cuma lingkaran gelap tanpa apa-apa.
+    -- Dilaporkan 1 Januari 06:12.
+    local w1 = Instance.new("Frame")
+    w1.Size = UDim2.new(0.74, 0, 0, 3)
+    w1.AnchorPoint = Vector2.new(0.5, 0.5)
+    w1.Position = UDim2.new(0.5, 0, 0.60, 0)
+    w1.BackgroundColor3 = T.cool
+    w1.BorderSizePixel = 0
+    w1.ZIndex = 3
+    w1.Parent = mark
+    Instance.new("UICorner", w1).CornerRadius = UDim.new(1, 0)
+
+    local w2 = w1:Clone()
+    w2.Size = UDim2.new(0.52, 0, 0, 2)
+    w2.Position = UDim2.new(0.5, 0, 0.74, 0)
+    w2.BackgroundTransparency = 0.45
+    w2.Parent = mark
+
     if IKON ~= "" then
-        mark.BackgroundTransparency = 1
         local g = Instance.new("ImageLabel")
         g.Size = UDim2.fromScale(1, 1)
         g.BackgroundTransparency = 1
         g.Image = IKON
         g.ZIndex = 2
+        g.Visible = false
         g.Parent = mark
         Instance.new("UICorner", g).CornerRadius = UDim.new(1, 0)
-    else
-        -- Ombak yang melintangi huruf A, sama seperti di berkas PNG-nya.
-        -- Dua baris ini yang membuat lencananya terbaca sebagai lambang,
-        -- bukan sekadar satu huruf di dalam lingkaran.
-        local w1 = Instance.new("Frame")
-        w1.Size = UDim2.new(0.74, 0, 0, 3)
-        w1.AnchorPoint = Vector2.new(0.5, 0.5)
-        w1.Position = UDim2.new(0.5, 0, 0.60, 0)
-        w1.BackgroundColor3 = T.cool
-        w1.BorderSizePixel = 0
-        w1.ZIndex = 3
-        w1.Parent = mark
-        Instance.new("UICorner", w1).CornerRadius = UDim.new(1, 0)
-
-        local w2 = w1:Clone()
-        w2.Size = UDim2.new(0.52, 0, 0, 2)
-        w2.Position = UDim2.new(0.5, 0, 0.74, 0)
-        w2.BackgroundTransparency = 0.45
-        w2.Parent = mark
+        task.spawn(function()
+            local t0 = os.clock()
+            while os.clock() - t0 < 8 do
+                if g.IsLoaded then
+                    g.Visible = true
+                    mark.Text = ""
+                    mark.BackgroundTransparency = 1
+                    w1.Visible = false
+                    w2.Visible = false
+                    return
+                end
+                task.wait(0.25)
+            end
+        end)
     end
 end
 Instance.new("UICorner", mark).CornerRadius = UDim.new(1, 0)
@@ -8483,18 +8501,9 @@ do
     -- Disamakan dengan lencana dan berkas PNG-nya, 1 Januari 03:32. Dulu
     -- "AH", dan dua lambang yang berbeda untuk satu merek membuat orbnya
     -- tidak langsung dikenali sebagai panel yang sama.
-    inti.Text = (IKON == "") and "A" or ""
+    inti.Text = "A"
     inti.Parent = orb
-    if IKON ~= "" then
-        local g = Instance.new("ImageLabel")
-        g.Size = UDim2.fromScale(0.82, 0.82)
-        g.AnchorPoint = Vector2.new(0.5, 0.5)
-        g.Position = UDim2.fromScale(0.5, 0.5)
-        g.BackgroundTransparency = 1
-        g.Image = IKON
-        g.ZIndex = 2
-        g.Parent = orb
-    else
+    do
         local w1 = Instance.new("Frame")
         w1.Size = UDim2.new(0.46, 0, 0, 3)
         w1.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -8510,6 +8519,32 @@ do
         w2.Position = UDim2.new(0.5, 0, 0.70, 0)
         w2.BackgroundTransparency = 0.45
         w2.Parent = orb
+
+        if IKON ~= "" then
+            local g = Instance.new("ImageLabel")
+            g.Size = UDim2.fromScale(0.94, 0.94)
+            g.AnchorPoint = Vector2.new(0.5, 0.5)
+            g.Position = UDim2.fromScale(0.5, 0.5)
+            g.BackgroundTransparency = 1
+            g.Image = IKON
+            g.ZIndex = 2
+            g.Visible = false
+            g.Parent = orb
+            Instance.new("UICorner", g).CornerRadius = UDim.new(1, 0)
+            task.spawn(function()
+                local t0 = os.clock()
+                while os.clock() - t0 < 8 do
+                    if g.IsLoaded then
+                        g.Visible = true
+                        inti.Visible = false
+                        w1.Visible = false
+                        w2.Visible = false
+                        return
+                    end
+                    task.wait(0.25)
+                end
+            end)
+        end
     end
 
     local jml = Instance.new("TextLabel")
