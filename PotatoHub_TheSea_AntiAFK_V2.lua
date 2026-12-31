@@ -3480,12 +3480,28 @@ do
     task.spawn(function()
         while alive do
             task.wait(1)
-            if S.AutoCorrupt then
+            -- Laporan 31 Desember 11:01: sesudah boss tumbang dan pemain
+            -- kembali ke base, kartu ini berbunyi "menunggu pengumuman, diam
+            -- 12 detik" berulang kali, padahal tidak ada teka-teki apa pun
+            -- lagi.
+            --
+            -- Sebabnya konsol hantu. Saat dungeonnya dibuang, yang dilepas
+            -- cuma model dungeonnya, jadi konsol di dalamnya tetap punya
+            -- induk dan syarat pk.Parent masih lolos. Pemancing ini lalu
+            -- terus menghitung diam pada konsol yang sudah tidak ada di
+            -- dunia. Berbahaya juga, karena lewat 14 detik ia akan menarik
+            -- pemain ke posisi lama konsol itu, padahal pemain sedang di base
+            -- menunggu portal untuk larian berikutnya.
+            --
+            -- Jadi pemancing hanya hidup kalau dungeonnya memang ada, dan
+            -- konsolnya diperiksa masih tertancap di Workspace atau tidak.
+            -- Begitu dungeonnya hilang, daftar konsol dikosongkan.
+            if S.AutoCorrupt and korAkar() then
                 local hp = hrp()
                 for pk, k in pairs(korKonsol) do
                     local diam = os.clock() - (k.hidup or 0)
-                    local nganggur = hp and pk and pk.Parent and not k.sibuk
-                        and #k.urut == 0
+                    local nganggur = hp and pk and pk:IsDescendantOf(Workspace)
+                        and not k.sibuk and #k.urut == 0
                     -- Laporan 31 Desember 10:41: panel berhenti di "urutan
                     -- dikirim, menunggu pengumuman" dan tidak bergerak lagi.
                     -- Lama diamnya sekarang ikut ditulis, supaya kalau macet
@@ -3527,6 +3543,10 @@ do
                             k.hidup = os.clock()
                         end
                     end
+                end
+            elseif not korAkar() then
+                if next(korKonsol) then
+                    for pk in pairs(korKonsol) do korKonsol[pk] = nil end
                 end
             end
         end
