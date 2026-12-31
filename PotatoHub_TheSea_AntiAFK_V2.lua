@@ -7921,17 +7921,26 @@ local function ukurPanel()
     -- pun layarnya, jadi di panel sempit kalimatnya kehabisan tempat lalu
     -- terpotong. Layar sentuh ditambah sedikit karena jari butuh sasaran
     -- yang lebih besar, konsol ditambah banyak karena jarak pandangnya jauh.
-    local skala = math.clamp(w / 560, 0.9, 1.3)
+    -- Diturunkan 1 Januari 04:38. Dengan pembagi 560 dan pagar atas 1,3,
+    -- panel selebar 1040 piksel di layar sentuh menghasilkan pengali 1,36,
+    -- dan pada pengali itu satu layar cuma memuat dua kartu. Terlihat di
+    -- tangkapan layar pengguna: judul "Movement Speed" memenuhi sepertiga
+    -- lebar panel. Dengan pembagi 680 dan pagar 1,12 pengalinya jadi 1,16,
+    -- dan tinggi kartunya ditekan lagi 6 persen di bawah pengali huruf,
+    -- karena huruf yang besar butuh ruang jauh lebih sedikit daripada yang
+    -- diberikan pengali lama. Hasilnya sekitar sepertiga lebih banyak isi
+    -- dalam satu layar, tanpa hurufnya jadi kecil.
+    local skala = math.clamp(w / 680, 0.85, 1.12)
     if alat == "hp" then
-        skala = skala + 0.1
+        skala = skala + 0.08
     elseif alat == "tablet" then
-        skala = skala + 0.06
+        skala = skala + 0.04
     elseif alat == "tv" then
-        skala = skala + 0.25
+        skala = skala + 0.22
     end
     sg:SetAttribute("Alat", alat)
-    sg:SetAttribute("Skala", math.clamp(skala, 0.9, 1.6))
-    sg:SetAttribute("Kartu", math.clamp(skala, 0.95, 1.45))
+    sg:SetAttribute("Skala", math.clamp(skala, 0.85, 1.4))
+    sg:SetAttribute("Kartu", math.clamp(skala * 0.94, 0.88, 1.25))
 
     if m:GetAttribute("Lipat") == true then return end
     m.Size = UDim2.fromOffset(w, h)
@@ -11041,17 +11050,50 @@ geser(pConfig, "Skala Panel", "perbesar atau perkecil seluruh isi panel",
         end
         UIX.scaleObj.Scale = v
     end, "%.2f")
-tombol(pConfig, "Matikan Semua Fitur  [Delete]", "semua saklar dikembalikan ke mati sekaligus",
-    function(b)
+-- Satu jalan untuk dua pintu. Tombol ini dan tombol Delete dulu punya salinan
+-- kodenya sendiri-sendiri, jadi waktu pembatalan ditambahkan ke tombol Delete
+-- pada 1 Januari 03:18, tombol di panel ini tertinggal dan tetap tidak bisa
+-- dibatalkan. Dua perilaku berbeda untuk satu perintah yang sama.
+UIX.matikanSemua = function()
+    if UIX.matiLalu and (os.clock() - (UIX.matiT or 0)) < 4 then
         local n = 0
-        for k, v in pairs(S) do
-            if v == true and UIX.nama[k] then S[k] = false n = n + 1 end
+        for _, k in ipairs(UIX.matiLalu) do
+            S[k] = true
+            n = n + 1
         end
+        UIX.matiLalu = nil
         if UIX.repaintAll then UIX.repaintAll() end
         if UIX.segarChip then pcall(UIX.segarChip) end
-        say("%d fitur dimatikan", n)
-        b.Text = string.format("    %d fitur dimatikan", n)
-        task.delay(2.5, function()
+        return -n
+    end
+    local daftar = {}
+    for k, v in pairs(S) do
+        if v == true and UIX.nama[k] then
+            S[k] = false
+            daftar[#daftar+1] = k
+        end
+    end
+    UIX.matiLalu = (#daftar > 0) and daftar or nil
+    UIX.matiT = os.clock()
+    if UIX.repaintAll then UIX.repaintAll() end
+    if UIX.segarChip then pcall(UIX.segarChip) end
+    return #daftar
+end
+
+tombol(pConfig, "Matikan Semua Fitur  [Delete]", "tekan lagi dalam 4 detik untuk mengembalikan",
+    function(b)
+        local n = UIX.matikanSemua()
+        local kata
+        if n < 0 then
+            kata = string.format("%d fitur dikembalikan", -n)
+        elseif n == 0 then
+            kata = "tidak ada fitur yang menyala"
+        else
+            kata = string.format("%d dimatikan, tekan lagi untuk kembali", n)
+        end
+        say("%s", kata)
+        b.Text = "    " .. kata
+        task.delay(3, function()
             if b and b.Parent then b.Text = "    Matikan Semua Fitur  [Delete]" end
         end)
     end)
@@ -11388,35 +11430,15 @@ end
 
 bind(UIS.InputBegan, function(i, gp)
     if not gp and i.KeyCode == Enum.KeyCode.Delete then
-        -- Mematikan semua fitur sekaligus itu tidak bisa diurungkan, padahal
-        -- satu ketukan salah sudah cukup. Sejak 1 Januari 03:18 yang dimatikan
-        -- dicatat, dan ketukan kedua dalam 4 detik mengembalikannya.
-        if UIX.matiLalu and (os.clock() - (UIX.matiT or 0)) < 4 then
-            local n = 0
-            for _, k in ipairs(UIX.matiLalu) do
-                S[k] = true
-                n = n + 1
-            end
-            UIX.matiLalu = nil
-            if UIX.repaintAll then UIX.repaintAll() end
-            say("%d fitur dikembalikan", n)
-            return
-        end
-        local daftar = {}
-        for k, v in pairs(S) do
-            if v == true and UIX.nama[k] then
-                S[k] = false
-                daftar[#daftar+1] = k
-            end
-        end
-        UIX.matiLalu = (#daftar > 0) and daftar or nil
-        UIX.matiT = os.clock()
-        if UIX.repaintAll then UIX.repaintAll() end
-        if #daftar > 0 then
-            say("%d fitur dimatikan, tekan Delete lagi dalam 4 detik"
-                .. " untuk mengembalikan", #daftar)
-        else
+        -- Jalannya sama persis dengan tombol Matikan Semua Fitur di panel.
+        local n = UIX.matikanSemua and UIX.matikanSemua() or 0
+        if n < 0 then
+            say("%d fitur dikembalikan", -n)
+        elseif n == 0 then
             say("tidak ada fitur yang menyala")
+        else
+            say("%d fitur dimatikan, tekan Delete lagi dalam 4 detik"
+                .. " untuk mengembalikan", n)
         end
     end
     -- B, H, dan C didaftarkan lebih awal di atas. Yang tersisa di sini hanya
