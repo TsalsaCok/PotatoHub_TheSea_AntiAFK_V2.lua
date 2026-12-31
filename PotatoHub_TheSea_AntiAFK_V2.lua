@@ -5393,8 +5393,15 @@ function GAL.bidik(cam, hc)
     local prm = RaycastParams.new()
     prm.FilterType = Enum.RaycastFilterType.Exclude
     prm.FilterDescendantsInstances = {}
-    for sudut = 0, 315, 45 do
-        for _, jarak in ipairs({ 7, 11, 16 }) do
+    -- Laporan 31 Desember 10:18: kalau kursor tidak berubah jadi tangan,
+    -- pemain cukup zoom masuk sedikit dan tangannya muncul. Artinya jarak
+    -- ikut menentukan, bukan cuma sudut, karena pendeteksinya punya batas
+    -- jarak sendiri yang tidak kelihatan di layar. Dulu putarannya sudut di
+    -- luar dan jarak di dalam, jadi sudut pertama yang lolos bisa saja
+    -- dipakai dari 16 stud, padahal sudut berikutnya tersedia dari 7 stud.
+    -- Sekarang dibalik: semua sudut dicoba dari dekat dulu, baru menjauh.
+    for _, jarak in ipairs({ 7, 11, 16 }) do
+        for sudut = 0, 315, 45 do
             if not GAL.on then return nil end
             local r = math.rad(sudut)
             local dari = sasaran + Vector3.new(math.cos(r) * jarak, 4.5,
@@ -5439,8 +5446,17 @@ function GAL.klikTahan(hc, lamanya)
     local md = rawget(getgenv(), "mouse1press")
     local mu = rawget(getgenv(), "mouse1release")
     if typeof(mv) == "function" then
+        -- Sasaran kursor hanya dihitung ulang kalau kursornya benar-benar
+        -- bergerak. Kalau ia kebetulan sudah berada di titik ini, dan itu
+        -- sering terjadi karena tiap percobaan membidik ke tengah kotak yang
+        -- kurang lebih sama, satu perintah pindah tidak menghasilkan gerakan
+        -- apa pun, sasarannya tetap yang lama, dan kliknya mendarat kosong.
+        -- Jadi kursornya digeser dulu ke samping, baru dipulangkan ke
+        -- titiknya, meniru cara pemain menggoyangkan kursor dengan tangan.
+        pcall(mv, titik.X + 12, titik.Y + 12)
+        task.wait(0.05)
         pcall(mv, titik.X, titik.Y)
-        task.wait(0.1)
+        task.wait(0.12)
     end
     if typeof(md) == "function" and typeof(mu) == "function" then
         pcall(md)
@@ -5453,6 +5469,11 @@ function GAL.klikTahan(hc, lamanya)
     -- Cadangan kalau executornya tidak punya tiga fungsi di atas.
     local ok = pcall(function()
         local vim = game:GetService("VirtualInputManager")
+        -- Digoyang dulu, sebabnya sama dengan di jalur mousemoveabs di atas.
+        vim:SendMouseMoveEvent(titik.X + 12, titik.Y + 12, game)
+        task.wait(0.05)
+        vim:SendMouseMoveEvent(titik.X, titik.Y, game)
+        task.wait(0.12)
         vim:SendMouseButtonEvent(titik.X, titik.Y, 0, true, game, 1)
         task.wait(lamanya or 0.5)
         vim:SendMouseButtonEvent(titik.X, titik.Y, 0, false, game, 1)
