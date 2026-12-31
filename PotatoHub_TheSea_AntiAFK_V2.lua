@@ -5588,18 +5588,39 @@ function GAL.klikTahan(hc, lamanya)
     local mv = rawget(getgenv(), "mousemoveabs")
     local md = rawget(getgenv(), "mouse1press")
     local mu = rawget(getgenv(), "mouse1release")
-    if typeof(mv) == "function" then
-        -- Sasaran kursor hanya dihitung ulang kalau kursornya benar-benar
-        -- bergerak. Kalau ia kebetulan sudah berada di titik ini, dan itu
-        -- sering terjadi karena tiap percobaan membidik ke tengah kotak yang
-        -- kurang lebih sama, satu perintah pindah tidak menghasilkan gerakan
-        -- apa pun, sasarannya tetap yang lama, dan kliknya mendarat kosong.
-        -- Jadi kursornya digeser dulu ke samping, baru dipulangkan ke
-        -- titiknya, meniru cara pemain menggoyangkan kursor dengan tangan.
-        pcall(mv, titik.X + 12, titik.Y + 12)
-        task.wait(0.05)
-        pcall(mv, titik.X, titik.Y)
+
+    -- Laporan 31 Desember 10:33: memutar-mutar mouse di sekitar kotaknya,
+    -- tanpa zoom sama sekali, membuatnya kedetect. Jadi gerakan buatan
+    -- sebenarnya dihitung, dan yang meleset itu titiknya. Ada dua sebab, dan
+    -- dua-duanya dibereskan di sini.
+    --
+    -- Pertama, WorldToViewportPoint memberi titik dalam ukuran viewport, yang
+    -- tidak menghitung bilah atas Roblox, sedangkan perintah pindah kursor
+    -- memakai ukuran jendela yang menghitungnya. Selisih setinggi bilah itu
+    -- saja sudah cukup membuat kursor berdiri di atas kotaknya, bukan di
+    -- kotaknya. Jadi inset-nya ditambahkan.
+    local ix, iy = 0, 0
+    pcall(function()
+        local gi = game:GetService("GuiService"):GetGuiInset()
+        ix, iy = gi.X, gi.Y
+    end)
+    local px, py = titik.X + ix, titik.Y + iy
+
+    -- Kedua, satu titik saja terlalu sempit kalau tebakannya masih meleset
+    -- sedikit. Kursornya diputar satu lingkaran kecil dulu, persis seperti
+    -- yang dilakukan pemain dengan tangan, baru berhenti di titiknya.
+    local function sapu(f)
+        for i = 0, 7 do
+            local a = math.rad(i * 45)
+            pcall(f, px + math.cos(a) * 10, py + math.sin(a) * 10)
+            task.wait(0.03)
+        end
+        pcall(f, px, py)
         task.wait(0.12)
+    end
+
+    if typeof(mv) == "function" then
+        sapu(mv)
     end
     if typeof(md) == "function" and typeof(mu) == "function" then
         pcall(md)
@@ -5612,14 +5633,10 @@ function GAL.klikTahan(hc, lamanya)
     -- Cadangan kalau executornya tidak punya tiga fungsi di atas.
     local ok = pcall(function()
         local vim = game:GetService("VirtualInputManager")
-        -- Digoyang dulu, sebabnya sama dengan di jalur mousemoveabs di atas.
-        vim:SendMouseMoveEvent(titik.X + 12, titik.Y + 12, game)
-        task.wait(0.05)
-        vim:SendMouseMoveEvent(titik.X, titik.Y, game)
-        task.wait(0.12)
-        vim:SendMouseButtonEvent(titik.X, titik.Y, 0, true, game, 1)
+        sapu(function(x, y) vim:SendMouseMoveEvent(x, y, game) end)
+        vim:SendMouseButtonEvent(px, py, 0, true, game, 1)
         task.wait(lamanya or 0.5)
-        vim:SendMouseButtonEvent(titik.X, titik.Y, 0, false, game, 1)
+        vim:SendMouseButtonEvent(px, py, 0, false, game, 1)
     end)
     pcall(function() cam.CameraType = jenis end)
     return ok
