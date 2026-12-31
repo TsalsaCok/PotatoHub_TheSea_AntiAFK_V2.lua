@@ -5618,12 +5618,13 @@ function GAL.klikTahan(hc, lamanya)
     local hp = hrp()
     if not hp then return false end
 
-    -- Pendeteksinya dicoba lebih dulu. Kalau berhasil, kamera tidak perlu
-    -- diputar dan kursor tidak perlu dipindah sama sekali.
-    if GAL.picu(hc) then
-        task.wait(0.25)
-        return true
-    end
+    -- Pemicu pendeteksi dari bagian 93 tidak dipanggil lagi. Rekaman
+    -- dump_kotak 31 Desember 11:15 memotret keempat kotak berwarna dan
+    -- ketiganya sama: tidak ada ClickDetector, tidak ada DragDetector, tidak
+    -- ada ProximityPrompt. Jadi memanggilnya cuma menghabiskan satu
+    -- penelusuran model dan menulis pesan yang menyesatkan ke panel.
+    -- GAL.picu sendiri dibiarkan ada, karena berguna kalau nanti ada benda
+    -- lain di galeon yang memang punya pendeteksi.
 
     -- Kamera dipegang penuh selama membidik, kalau tidak skrip kamera bawaan
     -- game akan menarik balik arahnya tiap frame.
@@ -5701,21 +5702,35 @@ end
 -- GiveUpOwnership dengan geseran mini, tanpa Collect sama sekali, karena
 -- kotaknya sudah berdiri di tempatnya dan tinggal dicatat server.
 function GAL.sentuh(warna, f, hc)
-    GAL.lepasTool()
-    task.wait(0.2)
-    -- Angkat sebentar lalu lepas di tempat, pakai kursor.
-    GAL.klikTahan(hc, 0.5)
-    if GAL.tunggu(function() return GAL.beres(warna) end, 2,
-        "sentuhan " .. warna) then
-        return true
-    end
-    -- Baru paketnya, kalau kursor tidak menghasilkan apa-apa.
+    -- Urutannya dibalik 31 Desember 11:15, sesudah rekaman dump_kotak.
+    -- Rekaman itu menutup dua pertanyaan sekaligus.
+    --
+    -- Pertama, kotak berwarna sama sekali tidak punya pendeteksi. Tidak ada
+    -- ClickDetector, tidak ada DragDetector, tidak ada ProximityPrompt. Jadi
+    -- semua usaha mengakali kursor di bagian 92 sampai 95 memang tidak
+    -- menyentuh akar persoalannya.
+    --
+    -- Kedua, kotak yang sudah terparkir di atas warnanya cukup satu paket.
+    -- Tiga kali berturut-turut terekam pola yang sama persis: GiveUpOwnership
+    -- pada HeavyCrate1 dengan geseran mini, lalu 0,1 detik kemudian tempatnya
+    -- kedatangan Occupied dan World_GalleonBoxCorrect. Tanpa Collect, tanpa
+    -- kursor sama sekali.
+    --
+    -- Jadi paket dikirim lebih dulu, dan kursor tinggal jadi cadangan
+    -- terakhir kalau paketnya ternyata tidak dilayani.
     local kunci = "~s" .. tostring(f.Name)
     fire("Collect", kunci)
-    task.wait(0.15)
+    task.wait(0.2)
     fire("GiveUpOwnership", hc, "~v-0.0001,-0.0001,0")
+    if GAL.tunggu(function() return GAL.beres(warna) end, 2,
+        "paket " .. warna) then
+        return true
+    end
+    GAL.lepasTool()
+    task.wait(0.2)
+    GAL.klikTahan(hc, 0.5)
     return GAL.tunggu(function() return GAL.beres(warna) end, 2,
-        "paket " .. warna)
+        "sentuhan " .. warna)
 end
 
 -- Seretan penuh. Inilah cara merah di rekaman: Collect diulang sekitar tiga
@@ -5725,7 +5740,27 @@ function GAL.seret(warna, f, hc, tp)
     GAL.kata("menyeret kotak " .. warna)
     GAL.lepasTool()
     task.wait(0.2)
-    -- Tahan lebih lama, lalu lepas sesudah pindah ke tempatnya.
+    -- Kotak yang masih jauh dari tempatnya terekam begini: Collect diulang
+    -- terus selama pemain berjalan membawanya, lalu satu GiveUpOwnership di
+    -- tempatnya. Jadi jalur paket juga didahulukan di sini, dan kursor
+    -- menyusul belakangan kalau perlu.
+    for _ = 1, 5 do
+        if not GAL.on then return false end
+        fire("Collect", kunci)
+        task.wait(0.25)
+    end
+    GAL.ke(tp + Vector3.new(0, 0, 6), 4)
+    task.wait(0.4)
+    for _ = 1, 4 do
+        if not GAL.on then return false end
+        fire("Collect", kunci)
+        task.wait(0.25)
+    end
+    fire("GiveUpOwnership", hc, "~v-0.0001,-0.0001,0")
+    if GAL.tunggu(function() return GAL.beres(warna) end, 3,
+        "seretan paket " .. warna) then
+        return true
+    end
     GAL.klikTahan(hc, 0.4)
     GAL.ke(tp + Vector3.new(0, 0, 6), 4)
     task.wait(0.5)
