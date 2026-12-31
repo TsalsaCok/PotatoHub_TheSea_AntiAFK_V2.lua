@@ -5421,11 +5421,92 @@ function GAL.bidik(cam, hc)
     return nil
 end
 
+-- Laporan 31 Desember 10:23: goyangan kursor buatan belum menolong, padahal
+-- menggerakkan mouse betulan langsung mengena. Artinya perintah pindah dari
+-- executor tidak dihitung game sebagai gerakan sungguhan, dan mengakali
+-- kursor terus-terusan tidak akan menyelesaikan apa-apa. Jadi pendeteksinya
+-- yang dipicu langsung, tanpa kursor sama sekali.
+--
+-- Sekalian ini jadi pemeriksaannya sendiri: jenis pendeteksi yang ketemu
+-- ditulis ke panel, supaya kalau masih gagal pun langsung kelihatan apa yang
+-- sebenarnya menempel di kotak itu, tanpa perlu merekam dump dulu.
+function GAL.pendeteksi(hc)
+    local m = hc and hc.Parent
+    if not m then return nil end
+    local ada = nil
+    pcall(function()
+        for _, d in ipairs(m:GetDescendants()) do
+            if d:IsA("ClickDetector") or d:IsA("DragDetector")
+                or d:IsA("ProximityPrompt") then
+                ada = d
+                break
+            end
+        end
+    end)
+    return ada
+end
+
+function GAL.picu(hc)
+    local d = GAL.pendeteksi(hc)
+    if not d then
+        if GAL.deteksi ~= "tanpa pendeteksi" then
+            GAL.deteksi = "tanpa pendeteksi"
+            GAL.kata("kotak ini tidak punya pendeteksi, lewat kursor")
+        end
+        return false
+    end
+
+    local nama = tostring(d.ClassName) .. " di "
+        .. tostring(d.Parent and d.Parent.Name or "?")
+
+    -- Zoom pemain menolong, jadi jarak memang ikut menentukan. Batasnya
+    -- dilebarkan dari sisi kita sendiri sebelum dipicu.
+    pcall(function()
+        if d.MaxActivationDistance and d.MaxActivationDistance < 300 then
+            d.MaxActivationDistance = 300
+        end
+    end)
+
+    local f = nil
+    if d:IsA("ProximityPrompt") then
+        pcall(function() d.RequiresLineOfSight = false end)
+        f = rawget(getgenv(), "fireproximityprompt")
+    elseif d:IsA("DragDetector") then
+        f = rawget(getgenv(), "firedragdetector")
+    else
+        f = rawget(getgenv(), "fireclickdetector")
+    end
+
+    if typeof(f) ~= "function" then
+        if GAL.deteksi ~= nama then
+            GAL.deteksi = nama
+            GAL.kata(nama .. ", tapi executor ini tidak punya pemicunya")
+        end
+        return false
+    end
+
+    if GAL.deteksi ~= nama then
+        GAL.deteksi = nama
+        GAL.kata("memicu " .. nama)
+    end
+
+    local ok = pcall(f, d)
+    if not ok then ok = pcall(f, d, 0) end
+    return ok and true or false
+end
+
 function GAL.klikTahan(hc, lamanya)
     local cam = Workspace.CurrentCamera
     if not (cam and hc and hc.Parent) then return false end
     local hp = hrp()
     if not hp then return false end
+
+    -- Pendeteksinya dicoba lebih dulu. Kalau berhasil, kamera tidak perlu
+    -- diputar dan kursor tidak perlu dipindah sama sekali.
+    if GAL.picu(hc) then
+        task.wait(0.25)
+        return true
+    end
 
     -- Kamera dipegang penuh selama membidik, kalau tidak skrip kamera bawaan
     -- game akan menarik balik arahnya tiap frame.
