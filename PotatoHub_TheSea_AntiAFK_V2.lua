@@ -7841,7 +7841,11 @@ local T = {
     dim   = Color3.fromRGB(186, 208, 216),
     acc   = Color3.fromRGB(226, 170, 84),
     ok    = Color3.fromRGB(94, 214, 170),
-    off   = Color3.fromRGB(58, 86, 100),
+    -- Dinaikkan 1 Januari 03:18 dari RGB 58,86,100. Yang lama cuma 2,05
+    -- banding 1 terhadap latar kartu, sedangkan WCAG 1.4.11 meminta minimal
+    -- 3 banding 1 untuk komponen antarmuka, dan tuas adalah komponen
+    -- antarmuka. Yang sekarang 3,67 banding 1.
+    off   = Color3.fromRGB(92, 126, 142),
     line  = Color3.fromRGB(32, 60, 74),
     -- biru pucat untuk nilai dan angka, supaya tidak semuanya kuningan
     cool  = Color3.fromRGB(122, 196, 220),
@@ -7941,6 +7945,16 @@ do
         if c then bind(c:GetPropertyChangedSignal("ViewportSize"), ukurPanel) end
         ukurPanel()
     end)
+end
+
+-- Pengali huruf dipakai dari sini ke bawah, termasuk oleh baris judul.
+-- Dulu ia lahir jauh di bawah, jadi judul, versi, lencana, dan baris kaki
+-- ditulis dengan angka mentah dan tidak ikut besar-kecil antar perangkat.
+local function skalaHuruf(size)
+    -- Pengalinya dihitung ukurPanel dari lebar panel dan kelas perangkatnya.
+    -- 1,25 cuma cadangan kalau atributnya belum sempat ditulis.
+    local s = sg:GetAttribute("Skala") or 1.25
+    return math.max(9, math.floor(size * s + 0.5))
 end
 
 -- ---------- HUD kecil ----------
@@ -8148,11 +8162,11 @@ do
 end
 
 local tt = Instance.new("TextLabel")
-tt.Size = UDim2.fromOffset(112, 22)
+tt.Size = UDim2.fromOffset(140, skalaHuruf(18) + 6)
 tt.Position = UDim2.fromOffset(56, 9)
 tt.BackgroundTransparency = 1
 tt.Font = Enum.Font.GothamBold
-tt.TextSize = 18
+tt.TextSize = skalaHuruf(18)
 tt.TextColor3 = T.text
 tt.TextXAlignment = Enum.TextXAlignment.Left
 tt.Text = "ArchHub"
@@ -8168,11 +8182,11 @@ end
 local ver = Instance.new("TextLabel")
 -- Lebarnya dipendekkan supaya tidak menyelip di bawah kotak cari, yang mulai
 -- di x 222. Dilaporkan 30 Desember 17:03.
-ver.Size = UDim2.fromOffset(112, 17)
+ver.Size = UDim2.fromOffset(112, skalaHuruf(13) + 4)
 ver.Position = UDim2.fromOffset(56, 28)
 ver.BackgroundTransparency = 1
 ver.Font = Enum.Font.Gotham
-ver.TextSize = 13
+ver.TextSize = skalaHuruf(13)
 ver.TextColor3 = T.dim
 ver.TextXAlignment = Enum.TextXAlignment.Left
 ver.Text = "100 Days at Sea"
@@ -8206,7 +8220,7 @@ UIX.nama = {
     AutoCollect = "Auto Collect", ArenaESP = "ESP Arena Natal",
     AutoCorrupt = "Auto Corrupt", CorruptESP = "Petunjuk Corrupt",
     CorruptRun = "Corrupt Jalur Penuh",
-    Speed = "Speed", ESP = "Item ESP", PlayerESP = "Player ESP",
+    Speed = "Kecepatan Gerak", ESP = "Item ESP", PlayerESP = "Player ESP",
     FishESP = "Fish Finder", ReefESP = "ESP Terumbu", NoFog = "No Fog",
     NoShadow = "No Shadow", ExploitWeapon = "Exploit Weapon",
     BoostFPS = "Boost FPS", GalleonRun = "Galeon Jalur Penuh",
@@ -8294,12 +8308,13 @@ end
 -- daripada mengingat sebuah fitur ada di halaman mana.
 do
     local box = Instance.new("TextBox")
-    box.Size = UDim2.fromOffset(206, 30)
+    box.Size = UDim2.fromOffset(206,
+        (sg:GetAttribute("Sentuh") == true) and 44 or 30)
     box.Position = UDim2.fromOffset(222, 12)
     box.BackgroundColor3 = T.card
     box.BorderSizePixel = 0
     box.Font = Enum.Font.Gotham
-    box.TextSize = 14
+    box.TextSize = skalaHuruf(14)
     box.TextColor3 = T.text
     box.PlaceholderText = "cari fitur, misal sniper"
     box.PlaceholderColor3 = T.dim
@@ -8326,7 +8341,7 @@ liveBadge.AnchorPoint = Vector2.new(0, 0)
 liveBadge.Position = UDim2.fromOffset(176, 28)
 liveBadge.BackgroundColor3 = T.card
 liveBadge.Font = Enum.Font.GothamBold
-liveBadge.TextSize = 11
+liveBadge.TextSize = skalaHuruf(11)
 liveBadge.TextColor3 = T.ok
 liveBadge.Text = "READY"
 liveBadge.Parent = bar
@@ -8581,10 +8596,10 @@ do
                     if v == true and UIX.nama[k] then n = n + 1 end
                 end
                 jml.Text = (n > 0) and (tostring(n) .. " aktif") or ""
-                local warna = (n > 0) and T.acc or T.off
+                local warna = (n > 0) and T.ok or T.off
                 cStroke.Color = warna
                 tepi.Color = warna
-                inti.TextColor3 = (n > 0) and T.acc or T.text
+                inti.TextColor3 = (n > 0) and T.ok or T.text
 
                 local napas = 0.5 + 0.35 * math.sin(os.clock() * 2)
                 cStroke.Transparency = napas
@@ -8681,7 +8696,7 @@ do
     -- konsolnya dulu". Dulu ujungnya keluar dari panel, sekarang turun baris.
     txt.TextWrapped = true
     txt.Font = Enum.Font.Gotham
-    txt.TextSize = 12
+    txt.TextSize = skalaHuruf(12)
     txt.TextColor3 = T.dim
     txt.TextXAlignment = Enum.TextXAlignment.Left
     txt.RichText = true
@@ -8689,6 +8704,23 @@ do
     txt.Parent = kaki
     UIX.kaki, UIX.kakiTxt, UIX.kakiTitik = kaki, txt, titik
     UIX.isi = { side, body, kaki }
+
+    -- Kalau pencarian tidak menemukan apa pun, halamannya kosong begitu saja
+    -- dan pengguna tidak tahu apakah panelnya rusak atau memang nihil.
+    local kosong = Instance.new("TextLabel")
+    kosong.Name = "Kosong"
+    kosong.Size = UDim2.new(1, -40, 0, 60)
+    kosong.Position = UDim2.fromOffset(20, 40)
+    kosong.BackgroundTransparency = 1
+    kosong.Font = Enum.Font.Gotham
+    kosong.TextSize = 13
+    kosong.TextColor3 = T.dim
+    kosong.TextWrapped = true
+    kosong.Visible = false
+    kosong.ZIndex = 4
+    kosong.Text = ""
+    kosong.Parent = body
+    UIX.kosong = kosong
 
     -- Lebar sidebar ikut lebar panel, bukan angka mati. Dulu 150 piksel apa
     -- pun layarnya, jadi di panel hp yang cuma 300-an piksel ia memakan
@@ -8741,7 +8773,8 @@ do
         if UIX.cari then
             UIX.cari.Position = UDim2.fromOffset(mulai, 12)
             UIX.cari.Size = UDim2.fromOffset(
-                math.max(90, lw - mulai - sisaKanan), 30)
+                math.max(90, lw - mulai - sisaKanan),
+                (sg:GetAttribute("Sentuh") == true) and 44 or 30)
         end
     end
     UIX.tataIsi()
@@ -8917,7 +8950,10 @@ local function judul(page, txt)
 
     local l = Instance.new("TextButton")
     l.Name = "Hdr"
-    l.Size = UDim2.new(1, 0, 0, 26)
+    -- Baris judul kelompok itu sendiri tombolnya, jadi tingginya harus
+    -- memenuhi ukuran sentuh minimal. Tanda lipat di ujungnya cuma ikon.
+    l.Size = UDim2.new(1, 0, 0,
+        (sg:GetAttribute("Sentuh") == true) and 44 or 26)
     l.BackgroundTransparency = 1
     l.AutoButtonColor = false
     l.Font = Enum.Font.GothamBold
@@ -9039,11 +9075,6 @@ local function kartu(page, tinggi)
     st.Transparency = 0.35
     f:SetAttribute("Tepi", true)
 
-    -- Gradien tipis dari kiri, kesan cahaya yang jatuh ke permukaan air.
-    local g = Instance.new("UIGradient", f)
-    g.Color = ColorSequence.new(T.card2, T.card)
-    g.Rotation = 12
-
     -- Garis aksen di tepi kiri, muncul saat kursor lewat.
     local tepi = Instance.new("Frame")
     tepi.Name = "TepiAksen"
@@ -9075,13 +9106,6 @@ end
 -- di puluhan pemanggilan. Pengguna melaporkan 30 Desember 10:18 harus mendekat
 -- ke layar untuk membaca. Faktornya 1,25, jadi judul kartu 13 jadi 16 dan
 -- keterangan 11 jadi 14.
-local function skalaHuruf(size)
-    -- Pengalinya dihitung ukurPanel dari lebar panel dan kelas perangkatnya.
-    -- 1,25 cuma cadangan kalau atributnya belum sempat ditulis.
-    local s = sg:GetAttribute("Skala") or 1.25
-    return math.max(9, math.floor(size * s + 0.5))
-end
-
 local function teks(parent, txt, size, warna, x, y, w, tebal)
     local l = Instance.new("TextLabel")
     size = skalaHuruf(size)
@@ -9175,7 +9199,7 @@ local function saklar(page, key, nama, ket)
     local pegas = TweenInfo.new(0.26, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
     local lembut = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
     local kilau = Instance.new("UIStroke", track)
-    kilau.Color = T.acc
+    kilau.Color = T.ok
     kilau.Thickness = 0
     kilau.Transparency = 0.2
     local onLalu = nil
@@ -9186,7 +9210,7 @@ local function saklar(page, key, nama, ket)
         local tujuan = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
         if berubah then
             TSS:Create(track, lembut,
-                { BackgroundColor3 = on and T.acc or T.off }):Play()
+                { BackgroundColor3 = on and T.ok or T.off }):Play()
             TSS:Create(knob, pegas, { Position = tujuan }):Play()
             if on then
                 -- pendar sebentar saat dinyalakan
@@ -9196,10 +9220,10 @@ local function saklar(page, key, nama, ket)
                     { Thickness = 0, Transparency = 1 }):Play()
             end
         else
-            track.BackgroundColor3 = on and T.acc or T.off
+            track.BackgroundColor3 = on and T.ok or T.off
             knob.Position = tujuan
         end
-        judulTxt.TextColor3 = on and T.acc or T.text
+        judulTxt.TextColor3 = on and T.ok or T.text
     end
     cat()
     -- Didaftarkan ke denyut bersama: kartu fitur yang hidup berdenyut pelan,
@@ -9262,9 +9286,9 @@ local function saklarVar(page, nama, ket, ambil, pasang)
 
     local function cat()
         local on = ambil() == true
-        track.BackgroundColor3 = on and T.acc or T.off
+        track.BackgroundColor3 = on and T.ok or T.off
         knob.Position = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
-        judulTxt.TextColor3 = on and T.acc or T.text
+        judulTxt.TextColor3 = on and T.ok or T.text
     end
     cat()
 
@@ -9290,7 +9314,7 @@ end
 -- memilih target ESP, di situ tiap baris berlaku seperti centang.
 local function dropdown(page, nama, ket, opsi, ambil, pasang, banyak)
     local tinggiTutup = 58
-    local barisT = (sg:GetAttribute("Sentuh") == true) and 34 or 28
+    local barisT = (sg:GetAttribute("Sentuh") == true) and 44 or 28
     local f = kartu(page, tinggiTutup)
     local dasar = f.Size.Y.Offset
     teks(f, nama, 13, T.text, 14, 10, -150, true)
@@ -9376,7 +9400,7 @@ local function dropdown(page, nama, ket, opsi, ambil, pasang, banyak)
         end
         for _, b in ipairs(baris) do
             local hidup = banyak and ambil(b.nilai) or (ambil() == b.nilai)
-            b.btn.TextColor3 = hidup and T.acc or T.dim
+            b.btn.TextColor3 = hidup and T.ok or T.dim
             b.btn.BackgroundColor3 = hidup and T.card2 or T.card
             b.btn.BackgroundTransparency = hidup and 0.1 or 0.5
         end
@@ -9600,14 +9624,20 @@ local pMaterial = tab("material", "Bahan")
 local pCorrupt = tab("corrupt", "Corrupt")
 local pCombat = tab("combat", "Tempur")
 local pHidup  = tab("hidup",  "Bertahan")
-local pPlayer = tab("player", "Pemain")
+local pPlayer = tab("player", "Gerak")
 local pVisual = tab("dunia",  "Tampilan")
 local pConfig = tab("config", "Pengaturan")
 -- Peti dan Auto Collect pindah ke tabnya sendiri atas permintaan pengguna
 -- 29 Desember 19:52. Gerak tetap di Dunia.
-local pChest  = pPlayer
+-- Peti dan Auto Collect pindah ke halaman Bahan, 1 Januari 03:25. Keduanya
+-- soal barang, sama seperti Tas dan Bahan, sedangkan halaman Pemain dulu
+-- mencampur barang, perpindahan, dan sesi sekaligus: 14 kontrol dalam 5 seksi
+-- yang tidak punya satu benang merah pun.
+local pChest  = pMaterial
 -- Gerak dan Base TP dipindah ke tab Player, permintaan 30 Desember 12:02.
-local pMove   = pChest
+-- Sejak pemindahan di atas, halaman itu memang tinggal soal perpindahan, jadi
+-- namanya pun jadi Gerak.
+local pMove   = pPlayer
 
 -- Penyaring. Satu fungsi yang menentukan kartu mana yang terlihat, dengan dua
 -- aturan sekaligus: kata yang sedang dicari, dan seksi yang sedang dilipat.
@@ -9673,6 +9703,7 @@ end
 -- disembunyikan seluruhnya, jadi hasil pencarian tetap rapat.
 UIX.terapkan = function()
     local kata = string.lower(UIX.cari and UIX.cari.Text or "")
+    local kena = 0
     local function cocok(c)
         if kata == "" then return true end
         for _, d in ipairs(c:GetDescendants()) do
@@ -9724,6 +9755,18 @@ UIX.terapkan = function()
             else
                 b.Text = "       " .. label .. "  (" .. tostring(jml) .. ")"
             end
+        end
+        if id == aktif then kena = jml end
+    end
+    if UIX.kosong then
+        if kata ~= "" and kena == 0 then
+            UIX.kosong.Text = "tidak ada fitur yang cocok dengan \""
+                .. UIX.cari.Text .. "\" di halaman ini."
+                .. " Angka di sebelah nama halaman lain"
+                .. " menunjukkan di mana hasilnya ada."
+            UIX.kosong.Visible = true
+        else
+            UIX.kosong.Visible = false
         end
     end
 end
@@ -9829,9 +9872,9 @@ do
             if b and b.Parent and b.Visible then
                 local key = b:GetAttribute("Kunci")
                 local on = key and S[key] == true
-                b.TextColor3 = on and T.acc or T.dim
+                b.TextColor3 = on and T.ok or T.dim
                 local lampu = b:FindFirstChild("Lampu")
-                if lampu then lampu.BackgroundColor3 = on and T.acc or T.off end
+                if lampu then lampu.BackgroundColor3 = on and T.ok or T.off end
             end
         end
     end
@@ -9869,7 +9912,11 @@ tombol(pMain, "Discord - Salin Undangan", "discord.gg/SgBZtPnTkd", function(b)
 end)
 
 -- Combat
-judul(pCombat, "Exploit Class Settings")
+-- Dulu "Exploit Class Settings", satu-satunya judul seksi berbahasa Inggris
+-- di antara Senjata, Peti, Gerak, Tas, dan Bahan, sekaligus menampung 11 dari
+-- 16 kontrol halaman ini. Dipecah jadi Auto Shot dan Lanjutan, 1 Januari
+-- 03:25.
+judul(pCombat, "Auto Shot")
 saklar(pCombat, "AutoShot", "Auto Shot", "tembak musuh terdekat, senjata dipegang")
 tombol(pCombat, "TES 1 TEMBAK", "uji satu paket, lapor HP sebelum dan sesudah", function(b)
     b.Text = "    menguji..."
@@ -9889,11 +9936,6 @@ geser(pCombat, "Jeda Siklus", "detik antar siklus, 0,1 ikut tick server",
 
 geser(pCombat, "Max Targets", "batas musuh atau titik tiap putaran",
     1, 20, 1, function() return MAX_TARGETS end, function(v) MAX_TARGETS = v end, "%d")
-saklar(pCombat, "ExploitWeapon", "Exploit Weapon",
-    "client tidak pernah menghalangi tembakan")
-saklar(pCombat, "AntiLag", "Anti Lag",
-    "hemat beban, damage tidak berubah")
-
 dropdown(pCombat, "Mode Tembak",
     "serbu tercepat, sapu serentak, pintar berhitung",
     { { "serbu", "Serbu" }, { "pintar", "Pintar" }, { "sapu", "Sapu" } },
@@ -9905,6 +9947,14 @@ dropdown(pCombat, "Mode Bidik",
 saklarVar(pCombat, "Rotasi Senjata",
     "senjata baru langsung dapat jatah penuh",
     function() return ROTASI_GUN end, function(v) ROTASI_GUN = v end)
+
+-- Dua saklar yang mengubah cara kerjanya, bukan sasarannya, jadi tempatnya
+-- memang terpisah dari pengaturan bidikan di atas.
+judul(pCombat, "Lanjutan")
+saklar(pCombat, "ExploitWeapon", "Exploit Weapon",
+    "client tidak pernah menghalangi tembakan")
+saklar(pCombat, "AntiLag", "Anti Lag",
+    "hemat beban, damage tidak berubah")
 
 
 judul(pCombat, "Senjata")
@@ -10221,7 +10271,7 @@ saklar(pMove, "Fly", "Fly  [C]", "WASD, Space naik, Ctrl turun")
 geser(pMove, "Kecepatan Terbang", "dipakai fitur Fly, Shift dua kali lipat",
     20, 400, 10,
     function() return FLY_SPEED end, function(v) FLY_SPEED = v end, "%d")
-saklar(pMove, "Speed", "Movement Speed",
+saklar(pMove, "Speed", "Kecepatan Gerak",
     "WalkSpeed dipatok, kebal reset game")
 geser(pMove, "Kecepatan Jalan", "WalkSpeed, bawaan game 16", 16, 200, 2,
     function() return WALK_SPEED end, function(v) WALK_SPEED = v end, "%d")
@@ -10235,26 +10285,31 @@ tombol(pMove, "BASE TP", "kembali ke titik awal script", function(b)
 end)
 
 -- Visual
-judul(pMove, "Sesi")
-saklar(pMove, "AntiAFK", "Anti AFK",
+-- Sesi pindah ke Pengaturan, 1 Januari 03:25. Anti AFK itu soal sesi main,
+-- bukan soal perpindahan, jadi tempatnya memang bukan di halaman Gerak.
+judul(pConfig, "Sesi")
+saklar(pConfig, "AntiAFK", "Anti AFK",
     "menahan tendangan menganggur 20 menit")
 
 do
-    local f = kartu(pMove, 46)
+    local f = kartu(pConfig, 46)
     teks(f, "Keadaan Anti AFK", 12, T.dim, 14, 8, -20)
-    local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
+    local lbl = teks(f, "mati", 12, T.ok, 14, 24, -20, true)
     bungkus(f, lbl)
     repaints[#repaints+1] = function()
         local t = AFK.tampil and AFK.tampil() or "mati"
         lbl.Text = t
-        lbl.TextColor3 = (t == "mati") and T.dim or T.acc
+        -- Hijau berarti hidup, mengikuti aturan warna yang ditetapkan
+        -- dalam kajian 1 Januari.
+        lbl.TextColor3 = (t == "mati") and T.dim or T.ok
     end
 end
 
 judul(pVisual, "HUD")
 local hudCard = kartu(pVisual, 58)
 teks(hudCard, "HUD Tempur", 13, T.text, 14, 10, -140, true)
-teks(hudCard, "panel kecil: musuh dalam jangkauan, dmg pamungkas, laju paket", 11, T.dim, 14, 30, -140)
+teks(hudCard, "musuh terdekat, damage pamungkas, laju paket",
+    11, T.dim, 14, 30, -140)
 local hudBtn = Instance.new("TextButton")
 hudBtn.Size = UDim2.fromOffset(120, 26)
 hudBtn.AnchorPoint = Vector2.new(1, 0.5)
@@ -10770,7 +10825,23 @@ tombol(pConfig, "Muat Preset", "pakai setelan dari preset yang dipilih", functio
         if b and b.Parent then b.Text = "    Muat Preset" end
     end)
 end)
-tombol(pConfig, "Hapus Preset", "buang file preset yang dipilih", function(b)
+tombol(pConfig, "Hapus Preset", "tekan dua kali, berkasnya hilang", function(b)
+    -- Dua klik, sama seperti tombol keluar. Sebelum 1 Januari 03:18 tombol
+    -- ini menghapus berkas seketika, padahal tombol keluar yang akibatnya
+    -- lebih ringan justru minta konfirmasi. Keadaannya dititip di attribute
+    -- supaya tidak perlu variabel baru di luar fungsinya.
+    if b:GetAttribute("Minta") ~= true then
+        b:SetAttribute("Minta", true)
+        b.Text = "    tekan lagi untuk hapus " .. tostring(KON.nama)
+        task.delay(3, function()
+            if b and b.Parent and b:GetAttribute("Minta") == true then
+                b:SetAttribute("Minta", false)
+                b.Text = "    Hapus Preset"
+            end
+        end)
+        return
+    end
+    b:SetAttribute("Minta", false)
     local ok, kenapa = KON.hapus(KON.nama)
     say("%s", kenapa)
     b.Text = "    " .. kenapa
@@ -11054,7 +11125,7 @@ bind(RunS.Heartbeat, function()
     local want = (nyala == 0) and "READY" or (nyala .. " AKTIF")
     if liveBadge.Text ~= want then
         liveBadge.Text = want
-        liveBadge.TextColor3 = (nyala == 0) and T.ok or T.acc
+        liveBadge.TextColor3 = (nyala == 0) and T.dim or T.ok
         -- berdenyut sebentar tiap kali angkanya berubah
         local TSB = game:GetService("TweenService")
         liveBadge.Size = UDim2.fromOffset(88, 22)
@@ -11118,7 +11189,7 @@ bind(RunS.Heartbeat, function()
             abu, math.floor(tonumber(att("Streak")) or 0),
             abu, math.floor(BOOST.fps or 0),
             abu, nyala)
-        UIX.kakiTitik.BackgroundColor3 = (nyala > 0) and T.acc or T.off
+        UIX.kakiTitik.BackgroundColor3 = (nyala > 0) and T.ok or T.off
     end
 end)
 
@@ -11164,7 +11235,9 @@ getgenv().__ARCH_HUB = getgenv().__POTATO_SEA
 do
     local x = Instance.new("TextButton")
     x.Name = "Close"
-    x.Size = UDim2.fromOffset(26, 26)
+    x.Size = UDim2.fromOffset(
+        (sg:GetAttribute("Sentuh") == true) and 40 or 26,
+        (sg:GetAttribute("Sentuh") == true) and 40 or 26)
     x.AnchorPoint = Vector2.new(1, 0.5)
     x.Position = UDim2.new(1, -14, 0.5, 0)
     x.BackgroundColor3 = Color3.fromRGB(44, 50, 60)
@@ -11203,12 +11276,36 @@ end
 
 bind(UIS.InputBegan, function(i, gp)
     if not gp and i.KeyCode == Enum.KeyCode.Delete then
-        local n = 0
-        for k, v in pairs(S) do
-            if v == true and UIX.nama[k] then S[k] = false n = n + 1 end
+        -- Mematikan semua fitur sekaligus itu tidak bisa diurungkan, padahal
+        -- satu ketukan salah sudah cukup. Sejak 1 Januari 03:18 yang dimatikan
+        -- dicatat, dan ketukan kedua dalam 4 detik mengembalikannya.
+        if UIX.matiLalu and (os.clock() - (UIX.matiT or 0)) < 4 then
+            local n = 0
+            for _, k in ipairs(UIX.matiLalu) do
+                S[k] = true
+                n = n + 1
+            end
+            UIX.matiLalu = nil
+            if UIX.repaintAll then UIX.repaintAll() end
+            say("%d fitur dikembalikan", n)
+            return
         end
+        local daftar = {}
+        for k, v in pairs(S) do
+            if v == true and UIX.nama[k] then
+                S[k] = false
+                daftar[#daftar+1] = k
+            end
+        end
+        UIX.matiLalu = (#daftar > 0) and daftar or nil
+        UIX.matiT = os.clock()
         if UIX.repaintAll then UIX.repaintAll() end
-        say("%d fitur dimatikan", n)
+        if #daftar > 0 then
+            say("%d fitur dimatikan, tekan Delete lagi dalam 4 detik"
+                .. " untuk mengembalikan", #daftar)
+        else
+            say("tidak ada fitur yang menyala")
+        end
     end
     -- B, H, dan C didaftarkan lebih awal di atas. Yang tersisa di sini hanya
     -- yang memang butuh u(), karena fungsi unload lahir tepat di atas baris ini.
