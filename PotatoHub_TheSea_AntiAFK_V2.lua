@@ -3155,70 +3155,25 @@ do
     -- berkedip pendek, 0,05 sampai 0,15 detik. Jadi tekanan yang hilang
     -- karena jarak atau lag bisa dikenali, dan diulang sekali.
     local function korTekan(p, urut)
-        local k = korKonsol[p]
         korPapan.tekan = 0
         korPapan.total = #urut
+        korPapan.ulang = 0
+        korPapan.dobel = 0
         for _, n in ipairs(urut) do
             if not S.AutoCorrupt then return false end
             local pr = korPrompt(p, n)
             if not pr then
-                korPesan = "prompt tombol " .. tostring(n) .. " tidak ada, mendekatlah ke konsolnya"
+                korPesan = "prompt tombol " .. tostring(n)
+                    .. " tidak ada, mendekatlah ke konsolnya"
                 return false
             end
             if type(fireproximityprompt) ~= "function" then
                 korPesan = "executor ini tidak punya fireproximityprompt"
                 return false
             end
-
-            local sebelum = k and k.umpan[n] or 0
             pcall(fireproximityprompt, pr)
-
-            -- Laporan 31 Desember 14:37: yang kurang pas penekanannya, bukan
-            -- pembacaannya. Dan memang di sinilah lubangnya.
-            --
-            -- Jendela tunggunya dulu cuma 0,4 detik. Kedipan umpan baliknya
-            -- sendiri berlangsung 0,05 sampai 0,15 detik, tapi yang menentukan
-            -- bukan lamanya, melainkan kapan ia sampai: kalau klien tersendat
-            -- sepersekian detik saja, kedipan yang sah datang terlambat,
-            -- dikira hilang, lalu tombolnya ditekan sekali lagi. Tekanan
-            -- kedua itu masuk sebagai warna tambahan, urutannya jadi lebih
-            -- panjang satu, dan babaknya dinyatakan salah. Di peragaan 3
-            -- paling sering kena karena tekanannya paling banyak.
-            --
-            -- Jendelanya dilebarkan jadi 1 detik, dan ulangannya dibatasi
-            -- sekali. Sesudah mengulang, kalau ternyata kedipannya bertambah
-            -- dua, berarti dua-duanya masuk dan babak ini sudah pasti salah.
-            -- Itu tidak bisa dibatalkan, tapi sekarang ketahuan dan ditulis
-            -- ke panel, bukan dibiarkan jadi kegagalan tanpa sebab.
-            local sampai = os.clock() + 1
-            while os.clock() < sampai do
-                if k and k.umpan[n] > sebelum then break end
-                task.wait(0.03)
-            end
-            if k and k.umpan[n] <= sebelum then
-                korPapan.ulang = (korPapan.ulang or 0) + 1
-                korPesan = "tekanan " .. tostring(n) .. " tidak terbaca, diulang"
-                pcall(fireproximityprompt, pr)
-                local sampai2 = os.clock() + 0.8
-                while os.clock() < sampai2 do
-                    if k and k.umpan[n] > sebelum then break end
-                    task.wait(0.03)
-                end
-                if k and k.umpan[n] >= sebelum + 2 then
-                    korPapan.dobel = (korPapan.dobel or 0) + 1
-                    korPesan = "tekanan " .. tostring(n)
-                        .. " terlanjur dobel, babak ini akan salah"
-                end
-            end
-
             korPapan.tekan = korPapan.tekan + 1
-
-            -- Jeda antar tekanan 0,9 detik, dipasang pengguna 30 Desember
-            -- 19:52 sesudah mencoba sendiri. Jeda ini dihitung sesudah
-            -- umpan balik tekanan datang, jadi jarak nyata dari tekanan ke
-            -- tekanan sekitar 1 detik, dekat dengan tempo peragaan di
-            -- monitor yang terukur 0,95 detik.
-            task.wait(0.9)
+            task.wait(0.7)
         end
         return true
     end
@@ -3366,149 +3321,33 @@ do
 
     -- Memutuskan kapan menekan. Dipanggil dari putaran utama, tapi bacaannya
     -- sendiri tidak lagi bergantung pada seberapa sering ini dipanggil.
+    -- Disederhanakan 31 Desember 14:56 atas permintaan pengguna: tidak perlu
+    -- ketat-ketat. Semua aturan tambahan yang menumpuk sepanjang hari ini
+    -- dicabut, yaitu hitungan panjang yang harus, pemeriksaan awalan terhadap
+    -- urutan yang sudah terbukti, aturan bacaan pendek yang diulang tiga
+    -- kali, dan penebakan warna ekor.
+    --
+    -- Yang tersisa satu kalimat: baca peragaannya, lalu tekan apa yang
+    -- terbaca. Kalau bacaannya meleset, babaknya dinyatakan salah oleh game
+    -- dan diulang dari awal, dan itu memang cara teka-teki ini bekerja. Lebih
+    -- baik mengulang satu babak daripada membeku karena aturan kita sendiri,
+    -- yang persis terjadi di bagian 90 dan 103.
     local function korPeriksa(p)
         local k = korDengar(p)
         if k.sibuk or #k.urut == 0 then return end
 
-        -- Tiap babak mengulang urutan yang sudah terbukti benar lalu menambah
-        -- satu warna. Terbaca jelas di dump_console: 2, lalu 2-4, lalu
-        -- 2-4-4, lalu 2-4-4-2. Jadi panjang peragaan babak ini sudah
-        -- diketahui sebelum dibaca, dan panjang itulah penentu kapan menekan,
-        -- bukan lamanya sunyi.
-        local harus = #k.benar + 1
-        local diam = os.clock() - k.akhir
-
-        if #k.urut >= harus then
-            -- Jumlahnya sudah lengkap, tapi lengkap menurut hitungan
-            -- jumlah benar ditambah satu, dan hitungan itu bisa tertinggal
-            -- satu babak kalau pengumuman hijau sempat terlewat. Jadi yang
-            -- menentukan tetap peragaannya sendiri: ditunggu sampai benar
-            -- benar tidak ada nyala baru.
-            --
-            -- Sunyinya 1,5 detik. Dilaporkan 30 Desember 20:25: warna
-            -- terakhir sering belum terbaca waktu pemecahnya sudah beralih
-            -- menekan. Sebabnya sunyi penutup yang lama cuma 0,6 detik,
-            -- padahal jarak antar nyala 0,95 detik dari nyala ke nyala, dan
-            -- hitungannya dimulai dari saat kotak menyala, bukan saat padam.
-            -- Dengan 1,5 detik, nyala berikutnya yang seharusnya datang di
-            -- 0,95 detik pasti sudah lewat lebih dulu.
-            if diam <= 1.5 then return end
-        else
-            -- Belum lengkap. Dulu bacaan dibuang setelah 1,2 detik sunyi,
-            -- padahal jarak antar nyala sendiri 0,95 detik, jadi satu
-            -- sendatan saja sudah memotong peragaan di tengah. Sekarang
-            -- ditunggu 3 detik.
-            if diam <= 3 then return end
-            local namaK = {}
-            for _, j in ipairs(k.urut) do namaK[#namaK+1] = KOR_NAMA[j] or j end
-            k.gagal = table.concat(namaK, " ")
-            korPapan.gagal = k.gagal
-
-            -- Dirombak 31 Desember 14:20. Laporan: peragaan 3 jadi sering
-            -- salah sejak aturan "bacaan pendek yang sama tiga kali dipakai
-            -- apa adanya" dipasang pagi tadi. Aturan itu memang keliru, dan
-            -- sekarang jelas kenapa.
-            --
-            -- Kalau bacaan pendek itu kebetulan sama persis dengan urutan
-            -- yang sudah terbukti benar, menekannya apa adanya adalah hal
-            -- terburuk yang bisa dilakukan. Server menerima semua tekanan itu
-            -- sebagai benar, lalu menunggu satu tekanan lagi yang tidak
-            -- pernah datang. Tidak ada hijau, tidak ada merah, konsolnya
-            -- membeku. Itu persis macet "urutan dikirim, menunggu pengumuman"
-            -- yang dilaporkan 31 Desember 10:41, dan di peragaan 3 paling
-            -- sering kena karena urutannya paling panjang.
-            --
-            -- Dasar yang benar ada di aturan teka-tekinya sendiri: tiap babak
-            -- adalah urutan babak sebelumnya ditambah SATU warna di ujung.
-            -- Jadi awalannya tidak perlu dibaca ulang, ia sudah terbukti dan
-            -- tersimpan di k.benar. Yang benar-benar perlu dibaca cuma warna
-            -- terakhirnya.
-            --
-            -- Dari situ ada tiga keadaan.
-            local L = #k.benar
-            local cocok = true
-            for i = 1, math.min(L, #k.urut) do
-                if k.urut[i] ~= k.benar[i] then
-                    cocok = false
-                    break
-                end
-            end
-
-            if #k.urut == 0 then
-                korPesan = "tidak ada warna terbaca, menunggu peragaan ulang"
-                k.akhir = 0
-                korPapan.warna = "-"
-                korPapan.total = 0
-                return
-            end
-
-            local susun = {}
-            if L > 0 and cocok and #k.urut > L then
-                -- Bacaan lebih panjang dari yang sudah terbukti benar, jadi
-                -- ekornya ikut terbaca. Awalannya diambil dari yang sudah
-                -- terbukti dan ekornya dari bacaan, sehingga warna tengah
-                -- yang terlewat tidak merusak apa pun.
-                for i = 1, L do susun[i] = k.benar[i] end
-                susun[L + 1] = k.urut[#k.urut]
-                korPesan = string.format(
-                    "bacaan %d dari %d warna, awalannya dipakai dari yang sudah benar",
-                    #k.urut, harus)
-            elseif L > 0 and cocok then
-                -- Bacaan tidak lebih panjang dari yang sudah terbukti benar,
-                -- berarti justru warna barunya yang terlewat. Menekan bacaan
-                -- ini membekukan konsol, jadi ekornya ditebak. Tebakannya
-                -- digilir satu sampai empat, supaya tebakan yang sudah gagal
-                -- tidak diulang terus.
-                for i = 1, L do susun[i] = k.benar[i] end
-                k.tebak = ((k.tebak or 0) % 4) + 1
-                susun[L + 1] = k.tebak
-                korPesan = string.format(
-                    "warna terakhir terlewat, ekornya ditebak %s",
-                    KOR_NAMA[k.tebak] or k.tebak)
-            else
-                -- Awalannya tidak cocok dengan yang terbukti benar. Berarti
-                -- babaknya memang sudah diulang dari awal oleh game, dan
-                -- hitungan lama yang keliru. Bacaannya dipakai apa adanya dan
-                -- hitungannya dibuang.
-                for i = 1, #k.urut do susun[i] = k.urut[i] end
-                k.benar = {}
-                korPesan = string.format(
-                    "awalan tidak cocok, hitungan dibuang dan bacaan %d warna dipakai",
-                    #k.urut)
-            end
-            k.urut = susun
-        end
+        -- Peragaannya dianggap selesai kalau sudah 1,5 detik tidak ada nyala
+        -- baru. Jarak antar nyala terukur 0,95 detik, jadi 1,5 detik sudah
+        -- melewatinya dengan selisih yang cukup.
+        if (os.clock() - k.akhir) <= 1.5 then return end
 
         local urut = k.urut
         k.urut = {}
-
-        -- Bacaan yang lebih panjang dari hitungan tidak lagi dibuang.
-        -- Peragaannya sendiri yang benar, dan hitungan jumlah benar hanya
-        -- dipakai sebagai batas bawah, supaya bacaan yang jelas kurang tidak
-        -- ikut ditekan. Pemeriksaan awalan di bawah tetap menjaga
-        -- kebenarannya.
-        if #urut > harus then
-            korPesan = string.format("bacaan %d warna, lebih panjang dari hitungan %d, dipakai apa adanya",
-                #urut, harus)
-        end
-
-        -- Awalannya harus sama dengan urutan yang sudah terbukti benar.
-        for i = 1, #k.benar do
-            if urut[i] ~= k.benar[i] then
-                korPesan = "bacaan tidak cocok dengan urutan sebelumnya, diulang"
-                k.benar = {}
-                return
-            end
-        end
 
         k.sibuk = true
         local nama = {}
         for _, n in ipairs(urut) do nama[#nama+1] = KOR_NAMA[n] or n end
         korPesan = "menekan " .. table.concat(nama, ", ")
-        -- Dicatat sebelum menekan, bukan sesudah. Kalau korTekan berhenti
-        -- di tengah karena satu prompt tidak ada, dulu k.kirim tertinggal
-        -- kosong, lalu pengumuman hijau tidak mengunci apa pun dan hitungan
-        -- jumlah benar tertinggal satu babak di belakang.
         k.kirim = urut
         k.hidup = os.clock()
         task.spawn(function()
@@ -3516,8 +3355,6 @@ do
             if ok then
                 korPesan = "urutan dikirim, menunggu pengumuman"
             end
-            -- Kedipan umpan balik tekanan sendiri sudah tersaring oleh
-            -- bendera sibuk, jadi tidak ada lagi pembekuan bacaan di sini.
             k.urut = {}
             k.akhir = 0
             k.sibuk = false
