@@ -8103,14 +8103,14 @@ do
 end
 
 local tt = Instance.new("TextLabel")
-tt.Size = UDim2.fromOffset(112, 22)
+tt.Size = UDim2.fromOffset(220, 22)
 tt.Position = UDim2.fromOffset(56, 9)
 tt.BackgroundTransparency = 1
 tt.Font = Enum.Font.GothamBold
 tt.TextSize = 18
 tt.TextColor3 = T.text
 tt.TextXAlignment = Enum.TextXAlignment.Left
-tt.Text = "ArchHub"
+tt.Text = "A R C H H U B"
 tt.Parent = bar
 do
     -- Gradien pada tulisan judulnya, dari aksen ke putih hangat, supaya
@@ -8123,7 +8123,7 @@ end
 local ver = Instance.new("TextLabel")
 -- Lebarnya dipendekkan supaya tidak menyelip di bawah kotak cari, yang mulai
 -- di x 222. Dilaporkan 30 Desember 17:03.
-ver.Size = UDim2.fromOffset(112, 17)
+ver.Size = UDim2.fromOffset(158, 17)
 ver.Position = UDim2.fromOffset(56, 28)
 ver.BackgroundTransparency = 1
 ver.Font = Enum.Font.Gotham
@@ -8276,12 +8276,12 @@ end
 -- Lencana keadaan tidak dibuang, cuma pindah ke bawah judul, karena isinya
 -- masih dipakai: ia menghitung berapa fitur yang sedang hidup.
 local liveBadge = Instance.new("TextLabel")
-liveBadge.Size = UDim2.fromOffset(80, 18)
+liveBadge.Size = UDim2.fromOffset(84, 20)
 liveBadge.AnchorPoint = Vector2.new(0, 0)
-liveBadge.Position = UDim2.fromOffset(176, 28)
+liveBadge.Position = UDim2.fromOffset(176, 27)
 liveBadge.BackgroundColor3 = T.card
 liveBadge.Font = Enum.Font.GothamBold
-liveBadge.TextSize = 11
+liveBadge.TextSize = 12
 liveBadge.TextColor3 = T.ok
 liveBadge.Text = "READY"
 liveBadge.Parent = bar
@@ -8293,10 +8293,50 @@ Instance.new("UICorner", liveBadge).CornerRadius = UDim.new(1, 0)
 -- kecil dibuang. Menyembunyikan panel sekarang lewat kotak kecilkan di tengah
 -- bawah panel, orb, atau tombol B, yang ketiganya sudah ada.
 
--- Pegangan mengecilkan di tepi bawah panel dicabut 1 Januari 02:36. Yang
--- dimaksud pengguna ternyata orb yang sudah ada, bukan kotak baru, dan orb
--- itu sekarang menempel di tengah atas panel. Dua pegangan untuk satu arti
--- cuma menambah ramai, apalagi yang di bawah menindih bilah barang game.
+do
+    -- Pegangan mengecilkan di tengah panel, permintaan 1 Januari 02:17.
+    -- Ia anak dari panel dan duduk di tengah bawah dengan AnchorPoint 0,5,
+    -- jadi ia mengikuti tengah panel sendirinya, ke mana pun panel digeser
+    -- atau berapa pun ukurannya, tanpa perlu dihitung ulang. Separuh
+    -- badannya menyembul keluar tepi bawah, supaya terbaca sebagai tarikan.
+    -- Karena ia anak panel, ia hanya ada saat panelnya terbuka.
+    local tarik = Instance.new("TextButton")
+    tarik.Name = "TarikKecil"
+    tarik.Size = UDim2.fromOffset(96, 24)
+    tarik.AnchorPoint = Vector2.new(0.5, 0.5)
+    tarik.Position = UDim2.new(0.5, 0, 1, 0)
+    tarik.BackgroundColor3 = T.card2
+    tarik.BorderSizePixel = 0
+    tarik.AutoButtonColor = false
+    tarik.Font = Enum.Font.GothamBold
+    tarik.TextSize = 12
+    tarik.TextColor3 = T.dim
+    tarik.Text = "kecilkan"
+    tarik.ZIndex = 5
+    tarik.Parent = m
+    Instance.new("UICorner", tarik).CornerRadius = UDim.new(1, 0)
+    local ts = Instance.new("UIStroke", tarik)
+    ts.Color = T.acc
+    ts.Thickness = 1
+    ts.Transparency = 0.55
+
+    local TST = game:GetService("TweenService")
+    local pelan = TweenInfo.new(0.16, Enum.EasingStyle.Quad,
+        Enum.EasingDirection.Out)
+    tarik.MouseEnter:Connect(function()
+        TST:Create(tarik, pelan, { BackgroundColor3 = T.acc }):Play()
+        TST:Create(ts, pelan, { Transparency = 0 }):Play()
+        tarik.TextColor3 = T.side
+    end)
+    tarik.MouseLeave:Connect(function()
+        TST:Create(tarik, pelan, { BackgroundColor3 = T.card2 }):Play()
+        TST:Create(ts, pelan, { Transparency = 0.55 }):Play()
+        tarik.TextColor3 = T.dim
+    end)
+    tarik.MouseButton1Click:Connect(function()
+        if UIX.keOrb then UIX.keOrb() end
+    end)
+end
 
 -- ---------- orb ArchHub ----------
 -- Mengecilkan panel tidak lagi menyisakan baris judul, tapi menyusut jadi satu
@@ -8391,13 +8431,7 @@ do
     hit.Text = ""
     hit.Parent = orb
 
-    -- Ukuran orb ikut kelas perangkat, lewat pengali yang sama dengan huruf
-    -- panel, supaya di hp dan di konsol ia tidak jadi titik kecil.
-    -- Permintaan 1 Januari 02:36: orbnya responsif.
-    local BESAR = math.clamp(
-        math.floor(62 * ((sg:GetAttribute("Skala") or 1.25) / 1.25) + 0.5),
-        52, 92)
-    if sg:GetAttribute("Sentuh") == true then BESAR = BESAR + 10 end
+    local BESAR = (sg:GetAttribute("Sentuh") == true) and 72 or 62
     local KECIL = math.floor(BESAR * 0.62)
     -- Saat panel terbuka, orbnya kecil saja, supaya tidak menutupi layar.
     orb.Size = UDim2.fromOffset(KECIL, KECIL)
@@ -8432,11 +8466,6 @@ do
         -- Orbnya tidak lagi menghilang, cuma mengecil, karena dialah tombol
         -- minimize sekarang.
         TS:Create(orb, halus, { Size = UDim2.fromOffset(KECIL, KECIL) }):Play()
-        -- Ditunda sebentar, supaya ukuran orbnya sudah mengecil waktu
-        -- tempatnya dihitung.
-        task.delay(0.2, function()
-            if UIX.orbKePanel then UIX.orbKePanel() end
-        end)
     end
 
     -- B dan H juga dipindah ke sini, dengan alasan yang sama seperti C.
@@ -8501,26 +8530,6 @@ do
             orb.Position = UDim2.fromOffset(x, y)
         end
         orb.Position = UDim2.fromOffset(90, 220)
-
-        -- Saat panelnya terbuka, orb tidak lagi berdiri sendiri di layar,
-        -- melainkan menempel di tengah atas panel dan ikut ke mana pun panel
-        -- digeser atau berubah ukuran. Permintaan 1 Januari 02:36.
-        UIX.orbKePanel = function()
-            if UIX.kecil or not m.Visible then return end
-            pcall(function()
-                local ap, as = m.AbsolutePosition, m.AbsoluteSize
-                local r = orb.AbsoluteSize.X * 0.5
-                if type(r) ~= "number" or r <= 0 then return end
-                orb.Position = UDim2.fromOffset(
-                    math.floor(ap.X + as.X * 0.5),
-                    math.floor(ap.Y - r - 12))
-            end)
-            jepit()
-        end
-        bind(m:GetPropertyChangedSignal("AbsolutePosition"), UIX.orbKePanel)
-        bind(m:GetPropertyChangedSignal("AbsoluteSize"), UIX.orbKePanel)
-        task.defer(UIX.orbKePanel)
-
         hit.InputBegan:Connect(function(i)
             if i.UserInputType == Enum.UserInputType.MouseButton1
                 or i.UserInputType == Enum.UserInputType.Touch then
@@ -8536,10 +8545,6 @@ do
         end)
         bind(UIS.InputChanged, function(i)
             if not geser then return end
-            -- Saat panel terbuka, tempat orb ditentukan panelnya, jadi
-            -- geseran diabaikan. Panelnya sendiri tetap bisa digeser, dan
-            -- orbnya ikut.
-            if not UIX.kecil and m.Visible then return end
             if i.UserInputType ~= Enum.UserInputType.MouseMovement
                 and i.UserInputType ~= Enum.UserInputType.Touch then return end
             local d = i.Position - awal
@@ -8707,19 +8712,15 @@ do
         -- yang paling sempit yang kurang penting disembunyikan dulu: lencana
         -- keadaan, lalu baris versi, lalu nama panelnya, karena lencana A
         -- sudah cukup sebagai penanda.
-        -- Lencana keadaan duduk di x 176 sampai 256, jadi kotak carinya
-        -- harus mulai sesudah itu. Dilaporkan 1 Januari 02:36: di lebar
-        -- panel biasa keduanya bertindihan, karena kotak cari masih mulai
-        -- di 222 peninggalan tata letak lama.
         local sisaKanan = 54
-        local mulai = 272
+        local mulai = 222
         if lw < 430 then
             mulai = 52
             tt.Visible = false
             ver.Visible = false
             liveBadge.Visible = false
         elseif lw < 560 then
-            mulai = 180
+            mulai = 200
             tt.Visible = true
             ver.Visible = true
             liveBadge.Visible = false
@@ -11045,10 +11046,10 @@ bind(RunS.Heartbeat, function()
         liveBadge.TextColor3 = (nyala == 0) and T.ok or T.acc
         -- berdenyut sebentar tiap kali angkanya berubah
         local TSB = game:GetService("TweenService")
-        liveBadge.Size = UDim2.fromOffset(88, 22)
+        liveBadge.Size = UDim2.fromOffset(92, 24)
         TSB:Create(liveBadge,
             TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-            { Size = UDim2.fromOffset(80, 18) }):Play()
+            { Size = UDim2.fromOffset(84, 20) }):Play()
     end
 end)
 
