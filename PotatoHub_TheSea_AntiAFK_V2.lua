@@ -7856,7 +7856,8 @@ local T = {
 -- "rbxassetid://..." kalau berkas PNG di folder ikon sudah diunggah ke Roblox
 -- lewat Creator Dashboard, dan lambangnya akan dipakai di dua tempat
 -- sekaligus: lencana di baris judul dan inti orb. Dibuat 1 Januari 03:32.
-local IKON = ""
+-- Diunggah pengguna 1 Januari 05:38.
+local IKON = "rbxassetid://78048362974670"
 
 local hui = (typeof(gethui)=="function") and gethui() or game:GetService("CoreGui")
 local sg = Instance.new("ScreenGui")
@@ -8140,6 +8141,7 @@ mark.Text = (IKON == "") and "A" or ""
 mark.Parent = bar
 do
     if IKON ~= "" then
+        mark.BackgroundTransparency = 1
         local g = Instance.new("ImageLabel")
         g.Size = UDim2.fromScale(1, 1)
         g.BackgroundTransparency = 1
