@@ -3105,7 +3105,8 @@ do
     -- Papan baca untuk panel. Pemecahnya bekerja jauh dari pandangan
     -- pemain, jadi apa yang dibacanya dan sudah berapa tombol ditekan
     -- harus kelihatan, seperti permintaan 30 Desember 19:15.
-    local korPapan = { konsol = "-", warna = "-", tekan = 0, total = 0 }
+    local korPapan = { konsol = "-", warna = "-", tekan = 0, total = 0,
+                       gagal = "" }
 
     local function korAkar()
         local ic = Workspace:FindFirstChild("IslandContainer")
@@ -3201,7 +3202,7 @@ do
         if not k then
             k = { umpan = { 0, 0, 0, 0 }, urut = {}, benar = {}, akhir = 0,
                   sibuk = false, dengar = false, kirim = nil,
-                  umum = false, umumAt = 0 }
+                  umum = false, umumAt = 0, hidup = os.clock() }
             korKonsol[p] = k
         end
         if k.dengar then return k end
@@ -3258,6 +3259,7 @@ do
                     -- Sisanya pasti langkah peragaan, berapa pun lamanya.
                     k.urut[#k.urut+1] = n
                     k.akhir = kini
+                    k.hidup = kini
                     korPesan = string.format("membaca urutan, %d warna", #k.urut)
                     local nama = {}
                     for _, j in ipairs(k.urut) do
@@ -3344,8 +3346,12 @@ do
             -- sendatan saja sudah memotong peragaan di tengah. Sekarang
             -- ditunggu 3 detik.
             if diam <= 3 then return end
-            korPesan = string.format("bacaan cuma %d dari %d warna, menunggu peragaan ulang",
-                #k.urut, harus)
+            local namaK = {}
+            for _, j in ipairs(k.urut) do namaK[#namaK+1] = KOR_NAMA[j] or j end
+            k.gagal = table.concat(namaK, " ")
+            korPesan = string.format("bacaan cuma %d dari %d warna (%s), menunggu peragaan ulang",
+                #k.urut, harus, k.gagal)
+            korPapan.gagal = k.gagal
             k.urut = {}
             k.akhir = 0
             korPapan.warna = "-"
@@ -3384,6 +3390,7 @@ do
         -- kosong, lalu pengumuman hijau tidak mengunci apa pun dan hitungan
         -- jumlah benar tertinggal satu babak di belakang.
         k.kirim = urut
+        k.hidup = os.clock()
         task.spawn(function()
             local ok = korTekan(p, urut)
             if ok then
@@ -3396,6 +3403,51 @@ do
             k.sibuk = false
         end)
     end
+
+    -- Pemancing peragaan macet. Laporan 31 Desember 09:31: di peragaan 3
+    -- script berhenti total tanpa menekan apa pun, dan baru jalan lagi
+    -- sesudah pengguna menekan tombol asal dengan tangan.
+    --
+    -- Sebabnya saling menunggu. Kalau satu warna terlewat, bacaan yang kurang
+    -- dibuang dan pembacanya menunggu peragaan diulang. Tapi peragaan di game
+    -- ini tidak mengulang sendiri, ia mengulang kalau pemain menekan tombol.
+    -- Jadi script menunggu peragaan, game menunggu tekanan, dan tidak ada
+    -- yang bergerak.
+    --
+    -- Jalan keluarnya persis seperti yang dikerjakan pengguna dengan tangan:
+    -- tekan satu tombol dengan sengaja supaya peragaannya diulang. Tekanan
+    -- itu memang salah, tapi salah di situ tidak merugikan, karena babaknya
+    -- memang sedang macet dan satu-satunya jalan keluar adalah mengulang.
+    local KOR_DIAM = 14
+
+    task.spawn(function()
+        while alive do
+            task.wait(1)
+            if S.AutoCorrupt then
+                local hp = hrp()
+                for pk, k in pairs(korKonsol) do
+                    if hp and pk and pk.Parent and not k.sibuk
+                        and #k.urut == 0
+                        and (os.clock() - (k.hidup or 0)) > KOR_DIAM then
+                        -- Hanya konsol yang benar-benar di dekat pemain,
+                        -- supaya konsol lain di ruangan lain tidak ikut
+                        -- tertekan dari jauh.
+                        local pv = pivotOf(pk)
+                        if pv and (pv - hp.Position).Magnitude < 60 then
+                            local pr = korPrompt(pk, 1)
+                            if pr and type(fireproximityprompt) == "function" then
+                                korPesan = "peragaan diam " .. tostring(KOR_DIAM)
+                                    .. " detik, dipancing ulang"
+                                pcall(fireproximityprompt, pr)
+                                k.hidup = os.clock()
+                                k.benar = {}
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
 
     local function korBuang(inst)
         local m = korTanda[inst]
@@ -9512,6 +9564,12 @@ do
         lw.Text = "Warna : " .. tostring(d.warna)
         lt.Text = string.format("Tekan : %d dari %d", d.tekan or 0, d.total or 0)
         lw.TextColor3 = (d.warna ~= "-") and T.acc or T.dim
+        -- Bacaan terakhir yang kurang panjang ikut ditampilkan, supaya kalau
+        -- peragaannya macet langsung kelihatan warna ke berapa yang terlewat.
+        if d.warna == "-" and d.gagal and d.gagal ~= "" then
+            lw.Text = "Warna : kurang (" .. tostring(d.gagal) .. ")"
+            lw.TextColor3 = Color3.fromRGB(226, 170, 84)
+        end
     end
 end
 
