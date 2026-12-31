@@ -8841,7 +8841,7 @@ do
         -- harus mulai sesudah itu. Dilaporkan 1 Januari 02:36: di lebar
         -- panel biasa keduanya bertindihan, karena kotak cari masih mulai
         -- di 222 peninggalan tata letak lama.
-        local sisaKanan = 54
+        local sisaKanan = (sg:GetAttribute("Sentuh") == true) and 116 or 54
         local mulai = 272
         if lw < 430 then
             mulai = 52
@@ -11323,11 +11323,10 @@ getgenv().__ARCH_HUB = getgenv().__POTATO_SEA
 do
     local x = Instance.new("TextButton")
     x.Name = "Close"
-    x.Size = UDim2.fromOffset(
-        (sg:GetAttribute("Sentuh") == true) and 40 or 26,
-        (sg:GetAttribute("Sentuh") == true) and 40 or 26)
+    local sth = sg:GetAttribute("Sentuh") == true
+    x.Size = UDim2.fromOffset(sth and 44 or 26, sth and 44 or 26)
     x.AnchorPoint = Vector2.new(1, 0.5)
-    x.Position = UDim2.new(1, -14, 0.5, 0)
+    x.Position = UDim2.new(1, sth and -12 or -14, 0.5, 0)
     x.BackgroundColor3 = Color3.fromRGB(44, 50, 60)
     x.BorderSizePixel = 0
     x.AutoButtonColor = false
@@ -11344,6 +11343,31 @@ do
     local minta = false
     x.MouseEnter:Connect(function() x.BackgroundColor3 = Color3.fromRGB(70, 30, 34) end)
     x.MouseLeave:Connect(function() x.BackgroundColor3 = Color3.fromRGB(44, 50, 60) end)
+    if sth then
+        local kecil = Instance.new("TextButton")
+        kecil.Name = "KecilkanSentuh"
+        kecil.Size = UDim2.fromOffset(44, 44)
+        kecil.AnchorPoint = Vector2.new(1, 0.5)
+        kecil.Position = UDim2.new(1, -64, 0.5, 0)
+        kecil.BackgroundColor3 = T.card
+        kecil.BorderSizePixel = 0
+        kecil.AutoButtonColor = false
+        kecil.Font = Enum.Font.GothamBold
+        kecil.TextSize = 20
+        kecil.TextColor3 = T.text
+        kecil.Text = "-"
+        kecil.ZIndex = 3
+        kecil.Parent = bar
+        Instance.new("UICorner", kecil).CornerRadius = UDim.new(0, 10)
+        local ks = Instance.new("UIStroke", kecil)
+        ks.Color = T.line
+        ks.Thickness = 1
+        ks.Transparency = 0.4
+        kecil.MouseButton1Click:Connect(function()
+            if UIX.keOrb then UIX.keOrb() end
+        end)
+    end
+
     x.MouseButton1Click:Connect(function()
         if not minta then
             minta = true
