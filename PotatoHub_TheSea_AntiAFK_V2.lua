@@ -5205,7 +5205,11 @@ function GAL.tunggu(cek, batas, label)
             GAL.kata((label or "penanda") .. " tidak datang, mencoba ulang")
             return false
         end
-        task.wait(0.3)
+        -- Dirapatkan dari 0,3 jadi 0,1 detik, 31 Desember 15:05. Pengakuan
+        -- server datang 0,11 detik sesudah paketnya, terukur di dump_kotak,
+        -- jadi memeriksa tiap 0,3 detik membuang waktu yang sebenarnya tidak
+        -- perlu ada di tiap kotak.
+        task.wait(0.1)
     end
     return false
 end
@@ -5671,15 +5675,15 @@ function GAL.sentuh(warna, f, hc)
     -- terakhir kalau paketnya ternyata tidak dilayani.
     local kunci = "~s" .. tostring(f.Name)
     fire("Collect", kunci)
-    task.wait(0.2)
+    task.wait(0.1)
     fire("GiveUpOwnership", hc, "~v-0.0001,-0.0001,0")
     if GAL.tunggu(function() return GAL.beres(warna) end, 2,
         "paket " .. warna) then
         return true
     end
     GAL.lepasTool()
-    task.wait(0.2)
-    GAL.klikTahan(hc, 0.5)
+    task.wait(0.1)
+    GAL.klikTahan(hc, 0.4)
     return GAL.tunggu(function() return GAL.beres(warna) end, 2,
         "sentuhan " .. warna)
 end
@@ -5695,17 +5699,22 @@ function GAL.seret(warna, f, hc, tp)
     -- terus selama pemain berjalan membawanya, lalu satu GiveUpOwnership di
     -- tempatnya. Jadi jalur paket juga didahulukan di sini, dan kursor
     -- menyusul belakangan kalau perlu.
-    for _ = 1, 5 do
+    -- Dirapatkan 31 Desember 15:05, permintaan pengguna. Di rekaman manual,
+    -- Collect dikirim tiap 0,3 detik hanya karena itu tempo pemain berjalan
+    -- membawanya. Kita tidak berjalan, kita teleport, jadi jumlah dan jedanya
+    -- dipangkas: tiga kali sebelum pindah dan tiga kali sesudahnya sudah
+    -- cukup untuk memegang kepemilikannya.
+    for _ = 1, 3 do
         if not GAL.on then return false end
         fire("Collect", kunci)
-        task.wait(0.25)
+        task.wait(0.12)
     end
     GAL.ke(tp + Vector3.new(0, 0, 6), 4)
-    task.wait(0.4)
-    for _ = 1, 4 do
+    task.wait(0.25)
+    for _ = 1, 3 do
         if not GAL.on then return false end
         fire("Collect", kunci)
-        task.wait(0.25)
+        task.wait(0.12)
     end
     fire("GiveUpOwnership", hc, "~v-0.0001,-0.0001,0")
     if GAL.tunggu(function() return GAL.beres(warna) end, 3,
@@ -5768,7 +5777,7 @@ function GAL.taruh(warna)
             GAL.kata(string.format("kotak %s nomor %d dari %d", warna, i,
                 #daftar))
             GAL.ke(a.hc.Position + Vector3.new(0, 0, 5), 4)
-            task.wait(0.7)
+            task.wait(0.3)
             if GAL.sentuh(warna, a.f, a.hc) then return true end
             if GAL.seret(warna, a.f, a.hc, tp) then return true end
         end
@@ -5786,7 +5795,7 @@ function GAL.tahapKotak()
             if coba == 2 then
                 GAL.kata("kotak " .. w .. " belum masuk, warna berikutnya")
             end
-            task.wait(1)
+            task.wait(0.4)
         end
     end
     -- Penentunya catatan warna kita sendiri, atau bossnya memang sudah ada.
@@ -9753,25 +9762,10 @@ do
     end
 end
 
--- Kartu keadaan. Pemecah urutan bekerja di luar pandangan pemain, jadi apa
--- yang sedang dibacanya harus kelihatan, termasuk saat ia menolak bekerja
--- karena konsolnya terlalu jauh.
-do
-    local f = kartu(pCorrupt, 46)
-    teks(f, "Keadaan Corrupt", 12, T.dim, 14, 8, -20)
-    local lbl = teks(f, "mati", 13, T.acc, 14, 24, -20, true)
-    bungkus(f, lbl)
-    repaints[#repaints+1] = function()
-        if not (S.AutoCorrupt or S.CorruptESP) then
-            lbl.Text = "mati"
-            lbl.TextColor3 = T.dim
-            return
-        end
-        local pesan = DUNG.korPesan and DUNG.korPesan() or ""
-        lbl.Text = (pesan ~= "") and pesan or "menunggu peragaan"
-        lbl.TextColor3 = T.acc
-    end
-end
+-- Kartu Keadaan Corrupt dicabut 31 Desember 15:15. Kalimatnya ditulis untuk
+-- melacak bug, bukan untuk dibaca sambil bermain, dan pengguna menyatakan
+-- justru bikin pusing. DUNG.korPesan masih ada dan masih diisi, jadi kartunya
+-- gampang dipasang lagi kalau suatu saat perlu melacak sesuatu.
 
 -- Papan urutan warna, permintaan 30 Desember 19:15. Tiga baris: konsol yang
 -- sedang dikerjakan, warna yang sudah terbaca, dan sudah berapa tombol
