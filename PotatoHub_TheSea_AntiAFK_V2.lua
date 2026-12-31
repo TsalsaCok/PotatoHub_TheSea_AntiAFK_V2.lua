@@ -7851,6 +7851,13 @@ local T = {
     cool  = Color3.fromRGB(122, 196, 220),
 }
 
+-- Lencana ArchHub. Kosongkan untuk memakai lambang yang digambar sendiri dari
+-- komponen panel, yaitu huruf A dengan ombak melintanginya. Isi dengan
+-- "rbxassetid://..." kalau berkas PNG di folder ikon sudah diunggah ke Roblox
+-- lewat Creator Dashboard, dan lambangnya akan dipakai di dua tempat
+-- sekaligus: lencana di baris judul dan inti orb. Dibuat 1 Januari 03:32.
+local IKON = ""
+
 local hui = (typeof(gethui)=="function") and gethui() or game:GetService("CoreGui")
 local sg = Instance.new("ScreenGui")
 sg.Name = "ArchHub"
@@ -8120,8 +8127,38 @@ mark.Font = Enum.Font.GothamBlack
 mark.TextSize = 19
 -- putih kehangatan, bukan warna gelap, supaya huruf di lencana tetap terbaca
 mark.TextColor3 = Color3.fromRGB(255, 248, 238)
-mark.Text = "A"
+mark.Text = (IKON == "") and "A" or ""
 mark.Parent = bar
+do
+    if IKON ~= "" then
+        local g = Instance.new("ImageLabel")
+        g.Size = UDim2.fromScale(1, 1)
+        g.BackgroundTransparency = 1
+        g.Image = IKON
+        g.ZIndex = 2
+        g.Parent = mark
+        Instance.new("UICorner", g).CornerRadius = UDim.new(1, 0)
+    else
+        -- Ombak yang melintangi huruf A, sama seperti di berkas PNG-nya.
+        -- Dua baris ini yang membuat lencananya terbaca sebagai lambang,
+        -- bukan sekadar satu huruf di dalam lingkaran.
+        local w1 = Instance.new("Frame")
+        w1.Size = UDim2.new(0.74, 0, 0, 3)
+        w1.AnchorPoint = Vector2.new(0.5, 0.5)
+        w1.Position = UDim2.new(0.5, 0, 0.60, 0)
+        w1.BackgroundColor3 = T.cool
+        w1.BorderSizePixel = 0
+        w1.ZIndex = 3
+        w1.Parent = mark
+        Instance.new("UICorner", w1).CornerRadius = UDim.new(1, 0)
+
+        local w2 = w1:Clone()
+        w2.Size = UDim2.new(0.52, 0, 0, 2)
+        w2.Position = UDim2.new(0.5, 0, 0.74, 0)
+        w2.BackgroundTransparency = 0.45
+        w2.Parent = mark
+    end
+end
 Instance.new("UICorner", mark).CornerRadius = UDim.new(1, 0)
 do
     local g = Instance.new("UIGradient", mark)
@@ -8432,8 +8469,37 @@ do
     inti.Font = Enum.Font.GothamBlack
     inti.TextSize = 20
     inti.TextColor3 = T.acc
-    inti.Text = "AH"
+    -- Disamakan dengan lencana dan berkas PNG-nya, 1 Januari 03:32. Dulu
+    -- "AH", dan dua lambang yang berbeda untuk satu merek membuat orbnya
+    -- tidak langsung dikenali sebagai panel yang sama.
+    inti.Text = (IKON == "") and "A" or ""
     inti.Parent = orb
+    if IKON ~= "" then
+        local g = Instance.new("ImageLabel")
+        g.Size = UDim2.fromScale(0.82, 0.82)
+        g.AnchorPoint = Vector2.new(0.5, 0.5)
+        g.Position = UDim2.fromScale(0.5, 0.5)
+        g.BackgroundTransparency = 1
+        g.Image = IKON
+        g.ZIndex = 2
+        g.Parent = orb
+    else
+        local w1 = Instance.new("Frame")
+        w1.Size = UDim2.new(0.46, 0, 0, 3)
+        w1.AnchorPoint = Vector2.new(0.5, 0.5)
+        w1.Position = UDim2.new(0.5, 0, 0.58, 0)
+        w1.BackgroundColor3 = T.cool
+        w1.BorderSizePixel = 0
+        w1.ZIndex = 4
+        w1.Parent = orb
+        Instance.new("UICorner", w1).CornerRadius = UDim.new(1, 0)
+
+        local w2 = w1:Clone()
+        w2.Size = UDim2.new(0.32, 0, 0, 2)
+        w2.Position = UDim2.new(0.5, 0, 0.70, 0)
+        w2.BackgroundTransparency = 0.45
+        w2.Parent = orb
+    end
 
     local jml = Instance.new("TextLabel")
     jml.Size = UDim2.new(1, 0, 0, 12)
