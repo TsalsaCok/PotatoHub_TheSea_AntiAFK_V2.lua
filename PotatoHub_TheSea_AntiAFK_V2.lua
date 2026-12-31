@@ -8103,14 +8103,14 @@ do
 end
 
 local tt = Instance.new("TextLabel")
-tt.Size = UDim2.fromOffset(220, 22)
+tt.Size = UDim2.fromOffset(112, 22)
 tt.Position = UDim2.fromOffset(56, 9)
 tt.BackgroundTransparency = 1
 tt.Font = Enum.Font.GothamBold
 tt.TextSize = 18
 tt.TextColor3 = T.text
 tt.TextXAlignment = Enum.TextXAlignment.Left
-tt.Text = "A R C H H U B"
+tt.Text = "ArchHub"
 tt.Parent = bar
 do
     -- Gradien pada tulisan judulnya, dari aksen ke putih hangat, supaya
@@ -8123,7 +8123,7 @@ end
 local ver = Instance.new("TextLabel")
 -- Lebarnya dipendekkan supaya tidak menyelip di bawah kotak cari, yang mulai
 -- di x 222. Dilaporkan 30 Desember 17:03.
-ver.Size = UDim2.fromOffset(158, 17)
+ver.Size = UDim2.fromOffset(112, 17)
 ver.Position = UDim2.fromOffset(56, 28)
 ver.BackgroundTransparency = 1
 ver.Font = Enum.Font.Gotham
@@ -8276,12 +8276,12 @@ end
 -- Lencana keadaan tidak dibuang, cuma pindah ke bawah judul, karena isinya
 -- masih dipakai: ia menghitung berapa fitur yang sedang hidup.
 local liveBadge = Instance.new("TextLabel")
-liveBadge.Size = UDim2.fromOffset(84, 20)
+liveBadge.Size = UDim2.fromOffset(80, 18)
 liveBadge.AnchorPoint = Vector2.new(0, 0)
-liveBadge.Position = UDim2.fromOffset(176, 27)
+liveBadge.Position = UDim2.fromOffset(176, 28)
 liveBadge.BackgroundColor3 = T.card
 liveBadge.Font = Enum.Font.GothamBold
-liveBadge.TextSize = 12
+liveBadge.TextSize = 11
 liveBadge.TextColor3 = T.ok
 liveBadge.Text = "READY"
 liveBadge.Parent = bar
@@ -8293,50 +8293,10 @@ Instance.new("UICorner", liveBadge).CornerRadius = UDim.new(1, 0)
 -- kecil dibuang. Menyembunyikan panel sekarang lewat kotak kecilkan di tengah
 -- bawah panel, orb, atau tombol B, yang ketiganya sudah ada.
 
-do
-    -- Pegangan mengecilkan di tengah panel, permintaan 1 Januari 02:17.
-    -- Ia anak dari panel dan duduk di tengah bawah dengan AnchorPoint 0,5,
-    -- jadi ia mengikuti tengah panel sendirinya, ke mana pun panel digeser
-    -- atau berapa pun ukurannya, tanpa perlu dihitung ulang. Separuh
-    -- badannya menyembul keluar tepi bawah, supaya terbaca sebagai tarikan.
-    -- Karena ia anak panel, ia hanya ada saat panelnya terbuka.
-    local tarik = Instance.new("TextButton")
-    tarik.Name = "TarikKecil"
-    tarik.Size = UDim2.fromOffset(96, 24)
-    tarik.AnchorPoint = Vector2.new(0.5, 0.5)
-    tarik.Position = UDim2.new(0.5, 0, 1, 0)
-    tarik.BackgroundColor3 = T.card2
-    tarik.BorderSizePixel = 0
-    tarik.AutoButtonColor = false
-    tarik.Font = Enum.Font.GothamBold
-    tarik.TextSize = 12
-    tarik.TextColor3 = T.dim
-    tarik.Text = "kecilkan"
-    tarik.ZIndex = 5
-    tarik.Parent = m
-    Instance.new("UICorner", tarik).CornerRadius = UDim.new(1, 0)
-    local ts = Instance.new("UIStroke", tarik)
-    ts.Color = T.acc
-    ts.Thickness = 1
-    ts.Transparency = 0.55
-
-    local TST = game:GetService("TweenService")
-    local pelan = TweenInfo.new(0.16, Enum.EasingStyle.Quad,
-        Enum.EasingDirection.Out)
-    tarik.MouseEnter:Connect(function()
-        TST:Create(tarik, pelan, { BackgroundColor3 = T.acc }):Play()
-        TST:Create(ts, pelan, { Transparency = 0 }):Play()
-        tarik.TextColor3 = T.side
-    end)
-    tarik.MouseLeave:Connect(function()
-        TST:Create(tarik, pelan, { BackgroundColor3 = T.card2 }):Play()
-        TST:Create(ts, pelan, { Transparency = 0.55 }):Play()
-        tarik.TextColor3 = T.dim
-    end)
-    tarik.MouseButton1Click:Connect(function()
-        if UIX.keOrb then UIX.keOrb() end
-    end)
-end
+-- Pegangan mengecilkan di tepi bawah panel dicabut 1 Januari 02:36. Yang
+-- dimaksud pengguna ternyata orb yang sudah ada, bukan kotak baru, dan orb
+-- itu sekarang menempel di tengah atas panel. Dua pegangan untuk satu arti
+-- cuma menambah ramai, apalagi yang di bawah menindih bilah barang game.
 
 -- ---------- orb ArchHub ----------
 -- Mengecilkan panel tidak lagi menyisakan baris judul, tapi menyusut jadi satu
@@ -8712,15 +8672,19 @@ do
         -- yang paling sempit yang kurang penting disembunyikan dulu: lencana
         -- keadaan, lalu baris versi, lalu nama panelnya, karena lencana A
         -- sudah cukup sebagai penanda.
+        -- Lencana keadaan duduk di x 176 sampai 256, jadi kotak carinya
+        -- harus mulai sesudah itu. Dilaporkan 1 Januari 02:36: di lebar
+        -- panel biasa keduanya bertindihan, karena kotak cari masih mulai
+        -- di 222 peninggalan tata letak lama.
         local sisaKanan = 54
-        local mulai = 222
+        local mulai = 272
         if lw < 430 then
             mulai = 52
             tt.Visible = false
             ver.Visible = false
             liveBadge.Visible = false
         elseif lw < 560 then
-            mulai = 200
+            mulai = 180
             tt.Visible = true
             ver.Visible = true
             liveBadge.Visible = false
@@ -11046,10 +11010,10 @@ bind(RunS.Heartbeat, function()
         liveBadge.TextColor3 = (nyala == 0) and T.ok or T.acc
         -- berdenyut sebentar tiap kali angkanya berubah
         local TSB = game:GetService("TweenService")
-        liveBadge.Size = UDim2.fromOffset(92, 24)
+        liveBadge.Size = UDim2.fromOffset(88, 22)
         TSB:Create(liveBadge,
             TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-            { Size = UDim2.fromOffset(84, 20) }):Play()
+            { Size = UDim2.fromOffset(80, 18) }):Play()
     end
 end)
 
