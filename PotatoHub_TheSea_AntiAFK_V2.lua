@@ -8609,15 +8609,19 @@ end
 -- ke beberapa baris, kartunya ikut bertambah tinggi, dan benda yang berdiri
 -- di bawah keterangan digeser turun sebanyak tambahannya. Lebar kartu bisa
 -- berubah, jadi perhitungannya diulang tiap kali tinggi teksnya berubah.
-local function ketTeks(f, txt, x, y, w)
-    local l = teks(f, txt, 11, T.dim, x, y, w)
+-- Permintaan 31 Desember 10:08: keterangan di panel jangan sampai terputus,
+-- karena yang terpotong justru ujung kalimatnya, dan di kartu Keadaan Corrupt
+-- ujung itulah yang memuat warna terakhir. Isi ketTeks dikeluarkan jadi
+-- pembungkus umum, supaya label mana pun bisa ikut turun baris, bukan cuma
+-- keterangan fitur.
+local function bungkus(f, l, y)
     l.TextTruncate = Enum.TextTruncate.None
     l.TextWrapped = true
     l.TextYAlignment = Enum.TextYAlignment.Top
     l.AutomaticSize = Enum.AutomaticSize.Y
     local satu = l.Size.Y.Offset
     local lalu = 0
-    local batas = y + satu
+    local batas = (y or l.Position.Y.Offset) + satu
     local function atur()
         local tambah = math.max(0, l.AbsoluteSize.Y - satu)
         local beda = tambah - lalu
@@ -8637,6 +8641,10 @@ local function ketTeks(f, txt, x, y, w)
     -- ikut tergeser.
     task.defer(atur)
     return l
+end
+
+local function ketTeks(f, txt, x, y, w)
+    return bungkus(f, teks(f, txt, 11, T.dim, x, y, w), y)
 end
 
 -- saklar on/off, sama gayanya dengan yang di gambar
@@ -9515,6 +9523,7 @@ do
     local f = kartu(pCorrupt, 46)
     teks(f, "Tahap Larian", 12, T.dim, 14, 8, -20)
     local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
+    bungkus(f, lbl)
     repaints[#repaints+1] = function()
         local t = DUNG.jaKeadaan and DUNG.jaKeadaan() or "mati"
         lbl.Text = t
@@ -9529,6 +9538,7 @@ do
     local f = kartu(pCorrupt, 46)
     teks(f, "Keadaan Corrupt", 12, T.dim, 14, 8, -20)
     local lbl = teks(f, "mati", 13, T.acc, 14, 24, -20, true)
+    bungkus(f, lbl)
     repaints[#repaints+1] = function()
         if not (S.AutoCorrupt or S.CorruptESP) then
             lbl.Text = "mati"
@@ -9551,6 +9561,9 @@ do
     local lk = teks(f, "Konsol : -", 12, T.text, 14, 24, -20, true)
     local lw = teks(f, "Warna : -", 12, T.acc, 14, 40, -20, true)
     local lt = teks(f, "Tekan : 0 dari 0", 12, T.text, 14, 56, -20, true)
+    bungkus(f, lk)
+    bungkus(f, lw)
+    bungkus(f, lt)
     repaints[#repaints+1] = function()
         local d = DUNG.korPapan and DUNG.korPapan() or nil
         if not d or not (S.AutoCorrupt or S.CorruptESP) then
@@ -9587,6 +9600,8 @@ do
     teks(f, "Tahap Galeon", 12, T.dim, 14, 8, -20)
     local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
     local jam = teks(f, "Sisa waktu : -", 11, T.dim, 14, 42, -20)
+    bungkus(f, lbl)
+    bungkus(f, jam)
     repaints[#repaints+1] = function()
         local t = GAL.keadaan and GAL.keadaan() or "mati"
         lbl.Text = t
@@ -9647,6 +9662,8 @@ do
     teks(f, "Keadaan Bahan", 12, T.dim, 14, 8, -20)
     local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
     local hit = teks(f, "tas 0, grinder 0, campfire 0", 11, T.dim, 14, 42, -20)
+    bungkus(f, lbl)
+    bungkus(f, hit)
     repaints[#repaints+1] = function()
         lbl.Text = MAT.tampil and MAT.tampil() or "mati"
         hit.Text = string.format("tas %d, grinder %d, campfire %d, peti %d, antar %d",
@@ -9659,6 +9676,7 @@ do
     local f = kartu(pMaterial, 46)
     teks(f, "Hasil Uji Jarak Jauh", 12, T.dim, 14, 8, -20)
     local lbl = teks(f, "belum diuji", 12, T.acc, 14, 24, -20, true)
+    bungkus(f, lbl)
     repaints[#repaints+1] = function()
         local v = HID.tasJauhOk
         local t = (v == nil) and "belum diuji"
@@ -9728,6 +9746,7 @@ do
     local f = kartu(pMove, 46)
     teks(f, "Keadaan Anti AFK", 12, T.dim, 14, 8, -20)
     local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
+    bungkus(f, lbl)
     repaints[#repaints+1] = function()
         local t = AFK.tampil and AFK.tampil() or "mati"
         lbl.Text = t
