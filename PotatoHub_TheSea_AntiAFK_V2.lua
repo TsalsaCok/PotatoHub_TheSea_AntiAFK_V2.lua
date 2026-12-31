@@ -3192,9 +3192,11 @@ do
             pcall(fireproximityprompt, pr)
             korPapan.tekan = korPapan.tekan + 1
             -- Pemain menekan berjarak 0,70 detik di rekaman dan diterima
-            -- semua, jadi 0,45 detik masih longgar. Yang menutup jendelanya
-            -- game sendiri, bukan kita.
-            task.wait(0.45)
+            -- semua. Sempat dirapatkan jadi 0,45 detik, lalu dikembalikan ke
+            -- 0,7 atas permintaan pengguna 31 Desember 16:14 supaya tidak
+            -- terlalu cepat. Yang menutup jendelanya game sendiri, bukan
+            -- kita, jadi melambatkan sedikit tidak merugikan apa pun.
+            task.wait(0.7)
             -- Tombolnya dimatikan game begitu urutannya dianggap lengkap.
             -- Kalau itu terjadi sebelum daftar kita habis, meneruskan
             -- menekan cuma menumpuk tekanan yang tidak dihitung, jadi
