@@ -9718,7 +9718,7 @@ stat.Text = "  siap"
 stat.Parent = statCard
 
 judul(pMain, "Pintasan")
-tombol(pMain, "Sembunyikan Panel", "tombol B membuka dan menutup panel, H untuk HUD tempur", function()
+tombol(pMain, "Sembunyikan Panel", "B buka panel, H buka HUD tempur", function()
     m.Visible = false
 end)
 tombol(pMain, "Discord - Salin Undangan", "discord.gg/SgBZtPnTkd", function(b)
@@ -9733,8 +9733,8 @@ end)
 
 -- Combat
 judul(pCombat, "Exploit Class Settings")
-saklar(pCombat, "AutoShot", "Auto Shot", "tembak musuh terdekat, senjata ber-IsGun harus dipegang")
-tombol(pCombat, "TES 1 TEMBAK", "kirim satu paket lalu laporkan HP musuh sebelum dan sesudah", function(b)
+saklar(pCombat, "AutoShot", "Auto Shot", "tembak musuh terdekat, senjata dipegang")
+tombol(pCombat, "TES 1 TEMBAK", "uji satu paket, lapor HP sebelum dan sesudah", function(b)
     b.Text = "    menguji..."
     local hasil = testShot()
     say("tes tembak: %s", hasil)
@@ -9743,30 +9743,30 @@ tombol(pCombat, "TES 1 TEMBAK", "kirim satu paket lalu laporkan HP musuh sebelum
         if b and b.Parent then b.Text = "    TES 1 TEMBAK" end
     end)
 end)
-geser(pCombat, "Paket per Siklus", "berapa kali menembak tiap putaran, tiap paket total damage-nya tetap",
+geser(pCombat, "Paket per Siklus", "berapa kali menembak tiap putaran",
     1, 5, 1, function() return SHOTS_PER end, function(v) SHOTS_PER = v end, "%d")
-geser(pCombat, "Jarak Tembak (Studs)", "musuh di luar jarak ini tidak dibidik, coba naikkan pelan-pelan",
+geser(pCombat, "Jarak Tembak (Studs)", "musuh di luar jarak ini tidak dibidik",
     50, 5000, 50, function() return SHOOT_RANGE end, function(v) SHOOT_RANGE = v end, "%d")
-geser(pCombat, "Jeda Siklus", "detik antar siklus, 0,1 mengikuti tick server",
+geser(pCombat, "Jeda Siklus", "detik antar siklus, 0,1 ikut tick server",
     0.05, 1, 0.05, function() return SHOOT_GAP end, function(v) SHOOT_GAP = v end, "%.2f s")
 
-geser(pCombat, "Max Targets", "batas musuh per putaran di mode Serbu, batas titik di mode lain",
+geser(pCombat, "Max Targets", "batas musuh atau titik tiap putaran",
     1, 20, 1, function() return MAX_TARGETS end, function(v) MAX_TARGETS = v end, "%d")
 saklar(pCombat, "ExploitWeapon", "Exploit Weapon",
-    "patok Reloading, CanFire, Energy, dan stok peluru, jadi client tidak pernah menghalangi")
+    "client tidak pernah menghalangi tembakan")
 saklar(pCombat, "AntiLag", "Anti Lag",
-    "satu daftar musuh bersama, utas tetap, efek dan suara tembakan dipangkas. Damage dan laju paket tidak berubah")
+    "hemat beban, damage tidak berubah")
 
 dropdown(pCombat, "Mode Tembak",
-    "serbu paling cepat, sapu serentak banyak titik, pintar menghitung titik",
+    "serbu tercepat, sapu serentak, pintar berhitung",
     { { "serbu", "Serbu" }, { "pintar", "Pintar" }, { "sapu", "Sapu" } },
     function() return SHOT_MODE end, function(v) SHOT_MODE = v end)
 dropdown(pCombat, "Mode Bidik",
-    "titik kena bisa mengenai dari jauh, moncong hanya yang dekat",
+    "titik kena dari jauh, moncong hanya dekat",
     { { "target", "Titik Kena" }, { "moncong", "Moncong" } },
     function() return AIM_MODE end, function(v) AIM_MODE = v end)
 saklarVar(pCombat, "Rotasi Senjata",
-    "senjata baru jatahnya langsung utuh, celah sniper tertambal",
+    "senjata baru langsung dapat jatah penuh",
     function() return ROTASI_GUN end, function(v) ROTASI_GUN = v end)
 
 
@@ -9823,42 +9823,42 @@ function pindaiGun()
     gunFrame.Size = UDim2.new(1, 0, 0, #guns * 22 + 12)
 end
 
-tombol(pCombat, "Pindai Senjata", "baca ulang senjata di tangan dan Backpack sekarang", pindaiGun)
+tombol(pCombat, "Pindai Senjata", "baca ulang senjata di tangan dan tas", pindaiGun)
 pindaiGun()
 
-geser(pCombat, "Serahkan di HP", "persen darah, 0 berarti sniper hanya masuk kalau sekali tembak mati",
+geser(pCombat, "Serahkan di HP", "persen darah, 0 berarti sekali tembak mati",
     0, 90, 5, function() return SNIPE_HP end, function(v) SNIPE_HP = v end, "%d%%")
-geser(pCombat, "Ambang Rotasi", "penolakan beruntun sebelum ganti senjata, 1 paling mulus",
+geser(pCombat, "Ambang Rotasi", "penolakan beruntun sebelum ganti senjata",
     1, 12, 1, function() return ROT_AMBANG end, function(v) ROT_AMBANG = v end, "%d")
 
 saklarVar(pCombat, "Last Hit Sniper",
-    "musuh sekarat ditutup sniper, biar pasif damage-nya menumpuk",
+    "musuh sekarat ditutup sniper",
     function() return LAST_HIT end, function(v) LAST_HIT = v end)
 saklarVar(pCombat, "Auto Equip Senjata",
-    "ambil senjata dari Backpack kalau tangan kosong",
+    "ambil senjata dari tas kalau tangan kosong",
     function() return AUTO_EQUIP end, function(v) AUTO_EQUIP = v end)
 
 -- Survival
 judul(pHidup, "Auto Heal")
 saklar(pHidup, "AutoHeal", "Auto Heal",
-    "pegang Bandage lalu kirim paket Heal beruntun sampai HP naik di atas ambang")
+    "pakai Bandage sampai HP di atas ambang")
 geser(pHidup, "Ambang Heal", "HP di bawah persen ini mulai diobati",
     30, 100, 5, function() return HID.healAt end,
     function(v) HID.healAt = v end, "%.0f%%")
 
 judul(pHidup, "Auto Eat")
 saklar(pHidup, "AutoEat", "Auto Eat",
-    "makan barang di sekitar tanpa memegang apa pun, dipicu saat Food di bawah 80")
-dropdown(pHidup, "Mode Makan", "ambang berhenti di angka 80, brutal makan terus",
+    "makan sendiri saat Food di bawah 80")
+dropdown(pHidup, "Mode Makan", "ambang 80, brutal makan terus",
     { { "ambang", "Ambang 80" }, { "brutal", "Brutal" } },
     function() return HID.eatMode end,
     function(v) HID.eatMode = v end)
 
 judul(pHidup, "Auto Fishing")
 saklar(pHidup, "AutoFish", "Auto Fishing",
-    "cukup pegang Fishing Rod, lemparan tiap 0,7 detik dalam 2 studs dari pemain")
+    "pegang Fishing Rod, lempar tiap 0,7 detik")
 geser(pHidup, "Sebaran Umpan",
-    "pecahan dari jangkauan 2 studs, 0 berarti tepat di titik yang sama",
+    "sebaran lemparan, 0 berarti satu titik",
     0, 1, 0.1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end, "%.1f")
 
 
@@ -9866,12 +9866,12 @@ geser(pHidup, "Sebaran Umpan",
 -- Isinya dipindah utuh dari tab Player, yang mulai terlalu panjang.
 judul(pCorrupt, "Dungeon Corrupt")
 saklar(pCorrupt, "AutoCorrupt", "Auto Corrupt",
-    "semi: portal, drum, dan jelly Anda kerjakan sendiri, larian ambil alih dari peragaan 1")
+    "portal, drum, dan jelly Anda sendiri")
 saklar(pCorrupt, "CorruptESP", "Petunjuk Corrupt",
-    "tandai peti yang berisi baterai dan hitung kombinasi crate untuk timbangannya")
+    "tandai peti baterai dan hitung timbangan")
 
 saklar(pCorrupt, "CorruptRun", "Corrupt Jalur Penuh",
-    "penuh: portal, pintu batu, peti, baterai, timbangan, tiga peragaan, boss, lalu pulang")
+    "satu larian utuh, portal sampai pulang")
 tombol(pCorrupt, "Lanjut Tahap", "paksa pindah ke tahap berikutnya kalau macet", function()
     if DUNG.jaLanjut then DUNG.jaLanjut() end
 end)
@@ -9954,9 +9954,9 @@ end
 
 judul(pCorrupt, "Galeon Hantu")
 saklar(pCorrupt, "GalleonRun", "Galeon Jalur Penuh",
-    "lonceng, geladak, penjaga, kotak warna, boss, hadiah, keluar, lalu menunggu tenggelam, berputar sendiri")
+    "lonceng sampai hadiah, berputar sendiri")
 tombol(pCorrupt, "    Rekam Petak Pemicu Boss",
-    "berdirilah di petak tempat boss ter-trigger, lalu tekan ini sekali; petaknya diingat sampai seterusnya",
+    "berdiri di petak pemicu boss, lalu tekan",
     function() GAL.rekamBoss() end)
 
 -- Kartu tahap galeon. Lariannya berputar jauh dari pandangan pemain, jadi
@@ -9981,7 +9981,7 @@ end
 -- jangkauan tas, yang dipakai bersama oleh larian Corrupt.
 judul(pMaterial, "Tas")
 geser(pMaterial, "Jangkauan Tas",
-    "pengaman saja, bukan batas kerja. Bawaannya 2000 stud, cukup untuk seluruh peta, jadi bahan diambil dari mana saja tanpa mendekat. Turunkan kalau mau membatasi",
+    "pengaman saja, 2000 stud sudah sepeta",
     50, 5000, 50,
     function() return HID.tasRange or 150 end,
     function(v) HID.tasRange = v; HID.tasJauhOk = nil end,
@@ -9989,39 +9989,31 @@ geser(pMaterial, "Jangkauan Tas",
 
 judul(pMaterial, "Bahan")
 saklar(pMaterial, "AutoSack", "Auto Sack Material",
-    "sapu bahan dalam jangkauan ke tas tanpa mendekat; StoreItem terbukti tidak memeriksa jarak sampai 265 stud di rekaman 31 Desember")
+    "sapu bahan ke tas tanpa perlu mendekat")
 dropdown(pMaterial, "Golongan Bahan",
-    "centang lebih dari satu kalau mau; Bahan Bakar berarti Gas Drum dan Small Gas Can, yang tidak punya Resource",
+    "boleh centang lebih dari satu jenis",
     { { "sackWood", "Kayu" }, { "sackMetal", "Logam" },
       { "sackGoo", "Ghost Goo" }, { "sackFuel", "Bahan Bakar" } },
     function(k) return HID[k] == true end,
     function(k, v) HID[k] = v end, true)
 dropdown(pMaterial, "Tujuan Jatuhan",
-    "barang yang keluar dari tas langsung diantar ke mesin pilihan, dari jarak berapa pun. Picunya jatuhan itu sendiri, jadi ia bekerja juga saat Anda yang menekan F",
+    "barang yang dibuang diantar ke mesin ini",
     { { "mati", "Tidak diantar" }, { "grinder", "Grinder" },
       { "bonfire", "Campfire" } },
     function() return HID.antarKe or "mati" end,
     function(v) HID.antarKe = v end)
 
 saklarVar(pMaterial, "Antar Jarak Jauh",
-    "Auto Scrap dan Auto Bakar memakai Harpoon, jadi bahan diantar dari "
-        .. "seluruh peta tanpa perlu berdiri di dekat mesinnya. Harpoon "
-        .. "dipegang sendiri selama fiturnya hidup, lalu dikembalikan.",
+    "Scrap dan Bakar bekerja dari seluruh peta",
     function() return HID.antarJauh end, function(v) HID.antarJauh = v end)
 saklar(pMaterial, "AutoScrap", "Auto Scrap",
-    "berdiri di grinder, sapu bahan ber-Resource dan peti jarahan dari seluruh peta, keluarkan tanpa jeda, lalu buka petinya di tempat supaya isinya ikut tersapu. Grinder melahap satu tiap 3 detik, jadi sisanya menumpuk dan ditarik masuk belakangan")
+    "sapu bahan dan peti sepeta ke grinder")
 saklar(pMaterial, "AutoBakar", "Auto Bakar",
-    "sama, tapi di campfire dan hanya barang ber-BonfireFuel. Campfire melahap tiap 0,28 detik, jadi hampir tidak ada tumpukan. Logam tidak punya BonfireFuel, jadi tidak ikut tersapu")
+    "sama, tapi ke campfire dan bukan logam")
 
 judul(pMaterial, "Ladang Goo")
 saklar(pMaterial, "LadangGoo", "Ladang Goo",
-    "cari pulau ber-Action Lever, lalu tarik tuas merahnya bergiliran supaya "
-        .. "ghost pirate terus muncul. Tuas biru tidak pernah masuk daftar, "
-        .. "jadi puzzle-nya tidak mungkin tidak sengaja terselesaikan. Goo "
-        .. "Generator di pulau Anda ikut ditekan tiap empat putaran kalau "
-        .. "ada; kalau tidak ada, putarannya murni tuas saja. Nyalakan Auto "
-        .. "Shot untuk membunuhnya, dan Auto Scrap untuk mengangkut bangkai "
-        .. "serta goonya ke grinder")
+    "tarik tuas merah supaya ghost pirate muncul")
 
 do
     local f = kartu(pMaterial, 62)
@@ -10054,8 +10046,8 @@ end
 
 -- Chests
 judul(pChest, "Peti")
-saklar(pChest, "Chest", "Auto Chests", "buka semua peti yang belum dijarah dalam jangkauan")
-tombol(pChest, "Reset Daftar Peti", "peti yang sudah ditandai dibuka akan dicoba lagi", function(b)
+saklar(pChest, "Chest", "Auto Chests", "buka peti yang belum dijarah di sekitar")
+tombol(pChest, "Reset Daftar Peti", "peti yang sudah ditandai dicoba lagi", function(b)
     chestDone = {}
     say("chest list cleared")
     b.Text = "    Daftar Peti Direset"
@@ -10064,8 +10056,8 @@ end)
 
 judul(pChest, "Auto Collect")
 saklar(pChest, "AutoCollect", "Auto Collect",
-    "memungut barang di sekitar tanpa menekan E, sebentuk dengan Auto Eat")
-dropdown(pChest, "Isi Collect", "pilih jenis barang yang dipungut, makanan tetap milik Auto Eat",
+    "pungut barang di sekitar tanpa menekan E")
+dropdown(pChest, "Isi Collect", "jenis barang yang dipungut",
     { { "ColAmmo", "Amunisi" }, { "ColSenjata", "Senjata" },
       { "ColArmor", "Armor" }, { "ColBahan", "Bahan Bakar" },
       { "ColLain", "Lain-lain" },
@@ -10073,32 +10065,32 @@ dropdown(pChest, "Isi Collect", "pilih jenis barang yang dipungut, makanan tetap
     function(k) return S[k] == true end,
     function(k, v) S[k] = v end, true)
 saklar(pChest, "ColArmorUp", "Armor Lebih Baik Saja",
-    "armor langsung terpakai saat dipungut, jadi yang sama atau lebih rendah dilewati")
+    "armor langsung dipakai saat dipungut")
 dropdown(pChest, "Armor Minimum",
-    "tingkat terendah yang mau diambil, auto membandingkan dengan yang menempel",
+    "tingkat terendah yang mau diambil",
     { { "diamond", "Diamond saja" }, { "warrior", "Warrior ke atas" },
       { "iron", "Iron ke atas" }, { "bronze", "Bronze ke atas" },
       { "wooden", "Wooden ke atas" }, { "auto", "Auto, baca dari badan" } },
     function() return HID.colArmorMin end,
     function(v) HID.colArmorMin = v end)
-geser(pChest, "Jangkauan Collect", "server menyambut sekitar 10 studs saja, lebih jauh dari itu paketnya terbuang",
+geser(pChest, "Jangkauan Collect", "server cuma menyambut sekitar 10 studs",
     5, 200, 5, function() return HID.colRange end,
     function(v) HID.colRange = v end, "%d st")
 
 
 -- Movement
 judul(pMove, "Gerak")
-saklar(pMove, "Fly", "Fly  [C]", "WASD, Space naik, Ctrl turun, Shift dua kali lipat")
+saklar(pMove, "Fly", "Fly  [C]", "WASD, Space naik, Ctrl turun")
 geser(pMove, "Kecepatan Terbang", "dipakai fitur Fly, Shift dua kali lipat",
     20, 400, 10,
     function() return FLY_SPEED end, function(v) FLY_SPEED = v end, "%d")
 saklar(pMove, "Speed", "Movement Speed",
-    "WalkSpeed dipatok terus, kebal reset dari game")
+    "WalkSpeed dipatok, kebal reset game")
 geser(pMove, "Kecepatan Jalan", "WalkSpeed, bawaan game 16", 16, 200, 2,
     function() return WALK_SPEED end, function(v) WALK_SPEED = v end, "%d")
 
 judul(pMove, "Teleport")
-tombol(pMove, "BASE TP", "kembali ke titik tempatmu saat script dijalankan", function(b)
+tombol(pMove, "BASE TP", "kembali ke titik awal script", function(b)
     b.Text = returnToBase() and "    Kembali Ke Base" or "    Base belum tercatat"
     task.delay(2, function() if b and b.Parent then b.Text = "    BASE TP" end end)
 end)
@@ -10106,7 +10098,7 @@ end)
 -- Visual
 judul(pMove, "Sesi")
 saklar(pMove, "AntiAFK", "Anti AFK",
-    "menahan tendangan menganggur 20 menit, supaya larian panjang tidak putus saat ditinggal")
+    "menahan tendangan menganggur 20 menit")
 
 do
     local f = kartu(pMove, 46)
@@ -10148,34 +10140,34 @@ end)
 judul(pVisual, "ESP")
 saklar(pVisual, "ESP", "Item ESP", "penanda untuk benda dan makhluk di dunia")
 dropdown(pVisual, "Gaya Penanda Badan",
-    "aura menyala di seluruh badan, kotak hanya menggambar garis di hitbox",
+    "aura menyala atau kotak garis saja",
     { { "aura", "Aura" }, { "kotak", "Kotak Hitbox" } },
     function() return ESP_OPSI.gaya end,
     function(v)
         ESP_OPSI.gaya = v
         pcall(espClear)
     end)
-dropdown(pVisual, "Target ESP", "pilih apa saja yang ditandai saat Item ESP hidup",
+dropdown(pVisual, "Target ESP", "apa saja yang ditandai Item ESP",
     { { "EspLoot", "Loot, biru" }, { "EspPeti", "Peti, emas" },
       { "EspMakhluk", "Makhluk, merah" }, { "EspBoss", "Boss, oranye" } },
     function(k) return S[k] == true end,
     function(k, v) S[k] = v end, true)
 saklar(pVisual, "ArenaESP", "ESP Arena Natal",
-    "arena boss Natal beserta status teka-tekinya, plus bahan yang masih tergeletak")
-saklar(pVisual, "PlayerESP", "Player ESP", "pemain lain disorot ungu beserta jarak dan HP-nya")
+    "arena boss Natal, teka-teki, dan bahannya")
+saklar(pVisual, "PlayerESP", "Player ESP", "pemain lain disorot beserta jarak dan HP")
 
 -- Pencari Ikan Langka dan Terumbu Bawah Air dipindah ke halaman Bertahan
 -- pada 1 Januari 01:52, supaya berkumpul dengan Auto Fishing. Keduanya fitur
 -- memancing, bukan tampilan, dan dengan begitu halaman Tampilan tinggal HUD,
 -- ESP, Lighting, dan Boost FPS.
 judul(pHidup, "Pencari Ikan Langka")
-saklar(pHidup, "FishESP", "Fish Finder", "membaca tabel makhluk milik client, tanpa membeli penanda")
+saklar(pHidup, "FishESP", "Fish Finder", "baca tabel client, tanpa beli penanda")
 dropdown(pHidup, "Mode Finder",
-    "langka menyembunyikan hiu dan kepiting, boss paling sepi, semua paling ramai",
+    "langka paling bersih, semua paling ramai",
     { { "langka", "Langka" }, { "boss", "Boss Saja" }, { "semua", "Semua" } },
     function() return IKAN.mode end, function(v) IKAN.mode = v end)
 
-geser(pHidup, "Jangkauan Finder", "makhluk tetap terbaca client walau ribuan studs jauhnya",
+geser(pHidup, "Jangkauan Finder", "terbaca walau ribuan studs jauhnya",
     500, 20000, 500, function() return IKAN.range end, function(v) IKAN.range = v end, "%d")
 do
     local c = kartu(pHidup, 112)
@@ -10195,7 +10187,7 @@ do
         if IKAN.lbl then IKAN.lbl.Text = IKAN.ringkas end
     end
 end
-tombol(pHidup, "Teleport ke Ikan Terdekat", "pindah ke atas target terdekat yang sedang ditandai",
+tombol(pHidup, "Teleport ke Ikan Terdekat", "pindah ke target terdekat yang ditandai",
     function(b)
         local t = IKAN.hasil and IKAN.hasil[1]
         if not t then
@@ -10213,7 +10205,7 @@ tombol(pHidup, "Teleport ke Ikan Terdekat", "pindah ke atas target terdekat yang
 -- Alat periksa, bukan fitur. Kalau ada ikan langka di depan mata tapi tidak
 -- tertandai, tombol ini memberitahu di mana persisnya dia berdiri di pohon
 -- Workspace, dan dengan nama apa, supaya pemeriksaannya bisa diperbaiki.
-tombol(pHidup, "Periksa Ikan Dekat", "cari mahkota dan label Rare di sekitar, lalu laporkan jalurnya",
+tombol(pHidup, "Periksa Ikan Dekat", "lapor jalur ikan langka di sekitar",
     function(b)
         local hp = hrp()
         if not hp then
@@ -10253,7 +10245,7 @@ tombol(pHidup, "Periksa Ikan Dekat", "cari mahkota dan label Rare di sekitar, la
             if b and b.Parent then b.Text = "    Periksa Ikan Dekat" end
         end)
     end)
-tombol(pHidup, "Hapus Penanda Berbayar", "buang penanda PingTargetInWorld yang tersimpan",
+tombol(pHidup, "Hapus Penanda Berbayar", "buang penanda berbayar yang tersimpan",
     function(b)
         local n = #IKAN.ping
         IKAN.ping = {}
@@ -10265,7 +10257,7 @@ tombol(pHidup, "Hapus Penanda Berbayar", "buang penanda PingTargetInWorld yang t
 
 judul(pHidup, "Terumbu Bawah Air")
 saklar(pHidup, "ReefESP", "ESP Terumbu Pusaran",
-    "tujuh terumbu bertag SwimHalo, selalu terbaca walau ribuan studs jauhnya")
+    "tujuh terumbu, terbaca dari jauh")
 do
     local c = kartu(pHidup, 100)
     local l = Instance.new("TextLabel")
@@ -10301,13 +10293,13 @@ tombol(pHidup, "Teleport ke Terumbu Terdekat", "pindah ke permukaan tepat di ata
     end)
 
 judul(pVisual, "Lighting")
-saklar(pVisual, "NoFog", "No Fog", "kabut hilang, texture tetap utuh, jarak pandang terbuka")
-saklar(pVisual, "NoShadow", "No Shadow", "bayangan mati dan ambient naik, area gelap jadi terlihat")
+saklar(pVisual, "NoFog", "No Fog", "kabut hilang, jarak pandang terbuka")
+saklar(pVisual, "NoShadow", "No Shadow", "bayangan mati, area gelap jadi terlihat")
 judul(pVisual, "Boost FPS")
 saklar(pVisual, "BoostFPS", "Boost FPS",
-    "memangkas yang digambar tiap frame, semuanya kembali begitu saklarnya dimatikan")
+    "pangkas gambar, kembali saat dimatikan")
 dropdown(pVisual, "Level Boost",
-    "ringan: lighting, air, dan kualitas render. sedang: ditambah semua partikel dan lampu hias",
+    "ringan hanya render, sedang plus partikel",
     { { "ringan", "Ringan" }, { "sedang", "Sedang" } },
     function() return HID.boostLevel or "sedang" end,
     function(v) HID.boostLevel = v end)
@@ -10648,7 +10640,7 @@ tombol(pConfig, "Hapus Preset", "buang file preset yang dipilih", function(b)
         if b and b.Parent then b.Text = "    Hapus Preset" end
     end)
 end)
-tombol(pConfig, "Auto Load Preset Ini", "nyalakan atau matikan pemuatan otomatis saat eksekusi",
+tombol(pConfig, "Auto Load Preset Ini", "muat preset otomatis saat dijalankan",
     function(b)
         local auto = KON.autoNama()
         local hasil
@@ -10707,7 +10699,7 @@ end)
 KON.segar()
 
 judul(pConfig, "Akses Cepat")
-dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di kisi halaman Main",
+dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di halaman Utama",
     { { "AutoShot", "Auto Shot" }, { "Chest", "Auto Chests" },
       { "AutoHeal", "Auto Heal" }, { "AutoEat", "Auto Eat" },
       { "AutoFish", "Auto Fishing" }, { "AutoCollect", "Auto Collect" },
