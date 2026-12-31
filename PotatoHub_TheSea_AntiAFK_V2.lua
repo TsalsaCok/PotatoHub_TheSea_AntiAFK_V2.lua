@@ -3226,7 +3226,7 @@ do
             k = { umpan = { 0, 0, 0, 0 }, urut = {}, benar = {}, akhir = 0,
                   sibuk = false, dengar = false, kirim = nil,
                   umum = false, umumAt = 0, hidup = os.clock(),
-                  pendek = nil, pendekN = 0 }
+                  tebak = 0 }
             korKonsol[p] = k
         end
         if k.dengar then return k end
@@ -3375,45 +3375,79 @@ do
             k.gagal = table.concat(namaK, " ")
             korPapan.gagal = k.gagal
 
-            -- Laporan 31 Desember 10:05, berikut tangkapan layarnya: panel
-            -- berbunyi "bacaan cuma 4 dari 5 warna (kuning hijau hijau
-            -- kuning)" dan karakternya diam terus. Penjaga waktu di bagian 87
-            -- pun tidak menolong, karena warna tetap berdatangan: yang macet
-            -- bukan peragaannya, melainkan keputusan menekannya.
+            -- Dirombak 31 Desember 14:20. Laporan: peragaan 3 jadi sering
+            -- salah sejak aturan "bacaan pendek yang sama tiga kali dipakai
+            -- apa adanya" dipasang pagi tadi. Aturan itu memang keliru, dan
+            -- sekarang jelas kenapa.
             --
-            -- Sebabnya hitungan panjang. "Harus" dihitung dari jumlah warna
-            -- yang sudah terbukti benar ditambah satu, dan hitungan itu bisa
-            -- tertinggal kalau babaknya ternyata diulang dari awal oleh game.
-            -- Kalau itu terjadi, tiap peragaan berikutnya selalu lebih pendek
-            -- daripada hitungan, selalu dibuang, dan tidak ada yang bergerak
-            -- selamanya.
+            -- Kalau bacaan pendek itu kebetulan sama persis dengan urutan
+            -- yang sudah terbukti benar, menekannya apa adanya adalah hal
+            -- terburuk yang bisa dilakukan. Server menerima semua tekanan itu
+            -- sebagai benar, lalu menunggu satu tekanan lagi yang tidak
+            -- pernah datang. Tidak ada hijau, tidak ada merah, konsolnya
+            -- membeku. Itu persis macet "urutan dikirim, menunggu pengumuman"
+            -- yang dilaporkan 31 Desember 10:41, dan di peragaan 3 paling
+            -- sering kena karena urutannya paling panjang.
             --
-            -- Jadi peragaannya yang dipercaya, bukan hitungannya. Kalau
-            -- bacaan pendek yang sama persis datang tiga kali berturut-turut,
-            -- berarti peragaannya memang sependek itu, dan hitungan yang
-            -- keliru. Hitungan direset, bacaannya dipakai apa adanya.
-            if #k.urut > 0 and k.gagal == k.pendek then
-                k.pendekN = (k.pendekN or 1) + 1
-            else
-                k.pendek = k.gagal
-                k.pendekN = 1
+            -- Dasar yang benar ada di aturan teka-tekinya sendiri: tiap babak
+            -- adalah urutan babak sebelumnya ditambah SATU warna di ujung.
+            -- Jadi awalannya tidak perlu dibaca ulang, ia sudah terbukti dan
+            -- tersimpan di k.benar. Yang benar-benar perlu dibaca cuma warna
+            -- terakhirnya.
+            --
+            -- Dari situ ada tiga keadaan.
+            local L = #k.benar
+            local cocok = true
+            for i = 1, math.min(L, #k.urut) do
+                if k.urut[i] ~= k.benar[i] then
+                    cocok = false
+                    break
+                end
             end
 
-            if #k.urut > 0 and k.pendekN >= 3 then
-                korPesan = string.format("bacaan %d warna sama tiga kali (%s), hitungan direset dan dipakai apa adanya",
-                    #k.urut, k.gagal)
-                k.benar = {}
-                k.pendek = nil
-                k.pendekN = 0
-            else
-                korPesan = string.format("bacaan cuma %d dari %d warna (%s), ulangan ke-%d, menunggu peragaan ulang",
-                    #k.urut, harus, k.gagal, k.pendekN or 1)
-                k.urut = {}
+            if #k.urut == 0 then
+                korPesan = "tidak ada warna terbaca, menunggu peragaan ulang"
                 k.akhir = 0
                 korPapan.warna = "-"
                 korPapan.total = 0
                 return
             end
+
+            local susun = {}
+            if L > 0 and cocok and #k.urut > L then
+                -- Bacaan lebih panjang dari yang sudah terbukti benar, jadi
+                -- ekornya ikut terbaca. Awalannya diambil dari yang sudah
+                -- terbukti dan ekornya dari bacaan, sehingga warna tengah
+                -- yang terlewat tidak merusak apa pun.
+                for i = 1, L do susun[i] = k.benar[i] end
+                susun[L + 1] = k.urut[#k.urut]
+                korPesan = string.format(
+                    "bacaan %d dari %d warna, awalannya dipakai dari yang sudah benar",
+                    #k.urut, harus)
+            elseif L > 0 and cocok then
+                -- Bacaan tidak lebih panjang dari yang sudah terbukti benar,
+                -- berarti justru warna barunya yang terlewat. Menekan bacaan
+                -- ini membekukan konsol, jadi ekornya ditebak. Tebakannya
+                -- digilir satu sampai empat, supaya tebakan yang sudah gagal
+                -- tidak diulang terus.
+                for i = 1, L do susun[i] = k.benar[i] end
+                k.tebak = ((k.tebak or 0) % 4) + 1
+                susun[L + 1] = k.tebak
+                korPesan = string.format(
+                    "warna terakhir terlewat, ekornya ditebak %s",
+                    KOR_NAMA[k.tebak] or k.tebak)
+            else
+                -- Awalannya tidak cocok dengan yang terbukti benar. Berarti
+                -- babaknya memang sudah diulang dari awal oleh game, dan
+                -- hitungan lama yang keliru. Bacaannya dipakai apa adanya dan
+                -- hitungannya dibuang.
+                for i = 1, #k.urut do susun[i] = k.urut[i] end
+                k.benar = {}
+                korPesan = string.format(
+                    "awalan tidak cocok, hitungan dibuang dan bacaan %d warna dipakai",
+                    #k.urut)
+            end
+            k.urut = susun
         end
 
         local urut = k.urut
