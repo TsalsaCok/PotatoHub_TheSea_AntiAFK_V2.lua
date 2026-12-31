@@ -36,7 +36,7 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             -- tetap ada, jadi ia masih bisa dimatikan kalau perlu.
             AntiAFK=true,
             AutoSack=false, AutoScrap=false, AutoBakar=false,
-            LadangGoo=false }
+            LadangGoo=false, NoClip=false }
 
 -- Anti Lag. Permintaan 30 Desember 15:53: saat Auto Shot menyala, musuh terasa
 -- berat. Beratnya datang dari tiga tempat, dan tidak satu pun dari jumlah
@@ -52,7 +52,9 @@ local ALAG = { el = nil, elT = 0, antre = {}, utas = 8, antreMaks = 80,
 -- serta tombol C dan B. Dilaporkan 30 Desember 16:00. Fitur Fly sendiri
 -- membaca S.Fly, jadi saklar ini tidak perlu menunggu apa pun lahir.
 bind(UIS.InputBegan, function(i, gp)
-    if not gp and i.KeyCode == Enum.KeyCode.C then S.Fly = not S.Fly end
+    if gp then return end
+    if i.KeyCode == Enum.KeyCode.C then S.Fly = not S.Fly end
+    if i.KeyCode == Enum.KeyCode.V then S.NoClip = not S.NoClip end
 end)
 
 local RANGE      = 900     -- chest / ESP search radius
@@ -290,6 +292,49 @@ do
             nyala = false
             h.WalkSpeed = 16
         end
+    end)
+end
+
+-- No Clip. Permintaan 1 Januari 02:53. Semua bagian badan yang padat dibuat
+-- tidak bertabrakan, jadi dinding, lambung kapal, dan pintu bisa dilewati.
+--
+-- Dipatok ulang berkala, bukan sekali saja, karena Roblox mengembalikan
+-- CanCollide tiap kali keadaan Humanoid berubah, misalnya waktu melompat,
+-- jatuh, atau berenang. Setengah detik sekali sudah cukup rapat dan jauh
+-- lebih murah daripada menyapu seluruh badan tiap heartbeat.
+--
+-- Yang diubah dicatat, jadi waktu fiturnya dimatikan cuma bagian yang memang
+-- tadinya padat yang dipadatkan lagi. Tanpa catatan itu, aksesori dan bagian
+-- yang dari sananya memang tembus ikut jadi padat, dan badan tersangkut di
+-- tempat yang sebelumnya aman.
+do
+    local asli = {}
+    local lalu = 0
+    local function padatkanLagi()
+        for d in pairs(asli) do
+            pcall(function() d.CanCollide = true end)
+        end
+        asli = {}
+    end
+    bind(RunS.Heartbeat, function()
+        if not alive then return end
+        if S.NoClip then
+            if os.clock() - lalu < 0.5 then return end
+            lalu = os.clock()
+            local c = char(); if not c then return end
+            for _, d in ipairs(c:GetDescendants()) do
+                if d:IsA("BasePart") and d.CanCollide then
+                    asli[d] = true
+                    d.CanCollide = false
+                end
+            end
+        elseif next(asli) ~= nil then
+            padatkanLagi()
+        end
+    end)
+    -- Badan baru berarti catatan lama tidak ada gunanya lagi.
+    bind(LP.CharacterAdded, function()
+        asli = {}
     end)
 end
 
@@ -8167,7 +8212,7 @@ UIX.nama = {
     BoostFPS = "Boost FPS", GalleonRun = "Galeon Jalur Penuh",
     AntiAFK = "Anti AFK", AutoSack = "Auto Sack Material",
     AutoScrap = "Auto Scrap", AutoBakar = "Auto Bakar",
-    LadangGoo = "Ladang Goo",
+    LadangGoo = "Ladang Goo", NoClip = "No Clip",
 }
 UIX.modeTampil = function()
     if UIX.diam[mode] then return "siap" end
@@ -10180,6 +10225,8 @@ saklar(pMove, "Speed", "Movement Speed",
     "WalkSpeed dipatok, kebal reset game")
 geser(pMove, "Kecepatan Jalan", "WalkSpeed, bawaan game 16", 16, 200, 2,
     function() return WALK_SPEED end, function(v) WALK_SPEED = v end, "%d")
+saklar(pMove, "NoClip", "No Clip  [V]",
+    "tembus dinding, lambung kapal, dan pintu")
 
 judul(pMove, "Teleport")
 tombol(pMove, "BASE TP", "kembali ke titik awal script", function(b)
