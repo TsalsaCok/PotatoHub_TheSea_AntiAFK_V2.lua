@@ -3499,6 +3499,22 @@ do
             if S.AutoCorrupt and korAkar() then
                 local hp = hrp()
                 for pk, k in pairs(korKonsol) do
+                    -- Laporan 31 Desember 11:37: di base, sesudah lariannya
+                    -- selesai, kartu ini masih menghitung "menunggu
+                    -- pengumuman, diam 7 detik" lalu berujung "tombolnya
+                    -- tidak ketemu". Pagar bagian 97 tidak menolong, karena
+                    -- objek dungeonnya ternyata masih ada di Workspace
+                    -- sementara teka-tekinya sudah beres.
+                    --
+                    -- Pembedanya folder Buttons. Begitu satu teka-teki
+                    -- selesai, tombolnya dilepas server, dan konsol tanpa
+                    -- tombol tidak punya urusan apa pun lagi dengan pemecah
+                    -- ini. Jadi ia dibuang dari daftar, bukan dihitung
+                    -- diamnya terus-terusan.
+                    if not pk:FindFirstChild("Buttons") then
+                        korKonsol[pk] = nil
+                        continue
+                    end
                     local diam = os.clock() - (k.hidup or 0)
                     local nganggur = hp and pk and pk:IsDescendantOf(Workspace)
                         and not k.sibuk and #k.urut == 0
@@ -3539,8 +3555,10 @@ do
                             k.hidup = os.clock()
                             k.benar = {}
                         elseif not pr then
-                            korPesan = "peragaan diam, tapi tombolnya tidak ketemu"
-                            k.hidup = os.clock()
+                            -- Folder Buttons ada tapi isinya tidak satu pun
+                            -- bisa dipakai. Sama saja, konsol ini tidak bisa
+                            -- diapa-apakan, jadi dilepas juga.
+                            korKonsol[pk] = nil
                         end
                     end
                 end
@@ -5641,20 +5659,18 @@ function GAL.klikTahan(hc, lamanya)
         return false
     end
 
-    local mv = rawget(getgenv(), "mousemoveabs")
-    local md = rawget(getgenv(), "mouse1press")
-    local mu = rawget(getgenv(), "mouse1release")
-
-    -- Laporan 31 Desember 10:33: memutar-mutar mouse di sekitar kotaknya,
-    -- tanpa zoom sama sekali, membuatnya kedetect. Jadi gerakan buatan
-    -- sebenarnya dihitung, dan yang meleset itu titiknya. Ada dua sebab, dan
-    -- dua-duanya dibereskan di sini.
+    -- Permintaan 31 Desember 12:27: jangan memakai kursor asli. Dulu jalur
+    -- ini memanggil mousemoveabs dan mouse1press dari executor, dan keduanya
+    -- menggerakkan kursor Windows yang sebenarnya. Akibatnya kalau pemain
+    -- sedang mengerjakan hal lain di layar lain, kursornya tiba-tiba ditarik
+    -- ke jendela game.
     --
-    -- Pertama, WorldToViewportPoint memberi titik dalam ukuran viewport, yang
-    -- tidak menghitung bilah atas Roblox, sedangkan perintah pindah kursor
-    -- memakai ukuran jendela yang menghitungnya. Selisih setinggi bilah itu
-    -- saja sudah cukup membuat kursor berdiri di atas kotaknya, bukan di
-    -- kotaknya. Jadi inset-nya ditambahkan.
+    -- VirtualInputManager tidak begitu. Ia menyuntik kejadian tetikus ke
+    -- dalam mesin Roblox saja, jadi kursor sistemnya tidak ikut pindah dan
+    -- jendela lain tidak direbut.
+    --
+    -- Ini aman sekarang karena sejak bagian 98 jalur kursor cuma cadangan
+    -- terakhir: yang menyelesaikan teka-tekinya paketnya sendiri.
     local ix, iy = 0, 0
     pcall(function()
         local gi = game:GetService("GuiService"):GetGuiInset()
@@ -5662,34 +5678,16 @@ function GAL.klikTahan(hc, lamanya)
     end)
     local px, py = titik.X + ix, titik.Y + iy
 
-    -- Kedua, satu titik saja terlalu sempit kalau tebakannya masih meleset
-    -- sedikit. Kursornya diputar satu lingkaran kecil dulu, persis seperti
-    -- yang dilakukan pemain dengan tangan, baru berhenti di titiknya.
-    local function sapu(f)
-        for i = 0, 7 do
-            local a = math.rad(i * 45)
-            pcall(f, px + math.cos(a) * 10, py + math.sin(a) * 10)
-            task.wait(0.03)
-        end
-        pcall(f, px, py)
-        task.wait(0.12)
-    end
-
-    if typeof(mv) == "function" then
-        sapu(mv)
-    end
-    if typeof(md) == "function" and typeof(mu) == "function" then
-        pcall(md)
-        task.wait(lamanya or 0.5)
-        pcall(mu)
-        pcall(function() cam.CameraType = jenis end)
-        return true
-    end
-
-    -- Cadangan kalau executornya tidak punya tiga fungsi di atas.
     local ok = pcall(function()
         local vim = game:GetService("VirtualInputManager")
-        sapu(function(x, y) vim:SendMouseMoveEvent(x, y, game) end)
+        for i = 0, 7 do
+            local a = math.rad(i * 45)
+            vim:SendMouseMoveEvent(px + math.cos(a) * 10,
+                py + math.sin(a) * 10, game)
+            task.wait(0.03)
+        end
+        vim:SendMouseMoveEvent(px, py, game)
+        task.wait(0.12)
         vim:SendMouseButtonEvent(px, py, 0, true, game, 1)
         task.wait(lamanya or 0.5)
         vim:SendMouseButtonEvent(px, py, 0, false, game, 1)
