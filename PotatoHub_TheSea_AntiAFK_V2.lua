@@ -32,7 +32,7 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             CorruptRun=false,
             AntiLag=false, BoostFPS=false, GalleonRun=false, AntiAFK=false,
             AutoSack=false, AutoScrap=false, AutoBakar=false,
-            LadangGoo=false, GooGen=false }
+            LadangGoo=false }
 
 -- Anti Lag. Permintaan 30 Desember 15:53: saat Auto Shot menyala, musuh terasa
 -- berat. Beratnya datang dari tiga tempat, dan tidak satu pun dari jumlah
@@ -6297,10 +6297,38 @@ function MAT.generator()
     return out
 end
 
-function MAT.pakaiGenerator()
-    local n = 0
+-- Generator punya jeda produksi. Di rekaman 31 Desember 08:06, tiga
+-- generator ditekan pada detik 17,40, 18,95, dan 20,47, dan ketiganya
+-- memotong 1 kayu serta 1 logam. Ketiganya ditekan lagi pada detik 40,98,
+-- 42,32, dan 43,04, dan kali itu tidak ada potongan sama sekali: penekanan
+-- kedua ditolak karena mesinnya masih bekerja. Jadi jedanya lebih dari 23,5
+-- detik, dan dalam 28 detik sesudah penekanan pertama belum ada lendir yang
+-- keluar. Angka pastinya belum terukur, jadi dipakai 30 detik sebagai dugaan
+-- yang aman: menekan terlalu cepat tidak merugikan, cuma ditolak.
+MAT.GENJEDA = 30
+MAT.GENPUTARAN = 4
+MAT.genLalu = {}
+
+function MAT.genSiap()
+    local out = {}
     for _, g in ipairs(MAT.generator()) do
-        if not (alive and S.GooGen) then break end
+        local lalu = MAT.genLalu[g.m]
+        if not lalu or (os.clock() - lalu) >= MAT.GENJEDA then
+            out[#out+1] = g
+        end
+    end
+    return out
+end
+
+function MAT.pakaiGenerator()
+    local siap = MAT.genSiap()
+    -- Kalau tidak ada yang siap, rotasi tuas tidak diganggu sama sekali:
+    -- tidak ada teleport, tidak ada jeda.
+    if #siap == 0 then return 0 end
+
+    local n = 0
+    for _, g in ipairs(siap) do
+        if not (alive and S.LadangGoo) then break end
         if g.p and DUNG.keTitik then DUNG.keTitik(g.p, 5) end
         task.wait(0.3)
         local ok = false
@@ -6311,9 +6339,11 @@ function MAT.pakaiGenerator()
         -- Paketnya juga dikirim langsung sebagai cadangan, karena di rekaman
         -- penekanan promptnya memang menghasilkan Interact berisi modelnya.
         fire("Interact", g.m)
+        MAT.genLalu[g.m] = os.clock()
         if ok then n = n + 1 end
         task.wait(0.4)
     end
+    MAT.gen = (MAT.gen or 0) + n
     return n
 end
 
@@ -6333,10 +6363,12 @@ function MAT.ladangTerus(hidup)
 
     local n = 0
     local i = 0
+    local putaran = 0
     while alive and hidup() do
         i = i + 1
         if i > #tuas then
             i = 1
+            putaran = putaran + 1
             -- Daftarnya disegarkan tiap putaran penuh, kalau-kalau pulaunya
             -- berganti atau tuasnya berubah.
             local lagi = MAT.tuasMerah(pulau)
@@ -6348,8 +6380,8 @@ function MAT.ladangTerus(hidup)
         end
 
         MAT.ladang = n
-        MAT.pesan = string.format("ladang goo, %d tuas merah, %d tarikan",
-            #tuas, n)
+        MAT.pesan = string.format("ladang goo, %d tuas merah, %d tarikan, %d generator",
+            #tuas, n, MAT.gen or 0)
         if (os.clock() - (MAT.lapor or 0)) > 2 then
             MAT.lapor = os.clock()
             say("bahan: %s", MAT.pesan)
@@ -6360,7 +6392,20 @@ function MAT.ladangTerus(hidup)
         -- sebelum tuas berikutnya ditarik.
         task.wait(1.2)
 
-        if S.GooGen then MAT.pakaiGenerator() end
+        -- Permintaan 31 Desember 08:21: rotasi tuas yang diutamakan, dan
+        -- generator cuma disinggahi tiap beberapa putaran penuh, karena
+        -- produksinya memang lambat. Singgahnya juga cuma terjadi kalau ada
+        -- generator yang jedanya sudah lewat, jadi putaran tuas tidak pernah
+        -- berhenti sia-sia.
+        -- Permintaan 31 Desember 08:24: satu saklar saja. Generator jadi
+        -- bagian dari Ladang Goo, bukan fitur terpisah. Kalau di pulau Anda
+        -- tidak ada Goo Generator sama sekali, MAT.genSiap mengembalikan
+        -- daftar kosong dan putarannya murni tuas saja, tanpa perlu
+        -- pengaturan apa pun.
+        if i == #tuas and putaran > 0
+            and (putaran % MAT.GENPUTARAN) == 0 then
+            MAT.pakaiGenerator()
+        end
     end
     return n
 end
@@ -7612,7 +7657,7 @@ UIX.nama = {
     BoostFPS = "Boost FPS", GalleonRun = "Galeon Jalur Penuh",
     AntiAFK = "Anti AFK", AutoSack = "Auto Sack Material",
     AutoScrap = "Auto Scrap", AutoBakar = "Auto Bakar",
-    LadangGoo = "Ladang Goo", GooGen = "Pakai Goo Generator",
+    LadangGoo = "Ladang Goo",
 }
 UIX.modeTampil = function()
     if UIX.diam[mode] then return "siap" end
@@ -9468,13 +9513,11 @@ judul(pMaterial, "Ladang Goo")
 saklar(pMaterial, "LadangGoo", "Ladang Goo",
     "cari pulau ber-Action Lever, lalu tarik tuas merahnya bergiliran supaya "
         .. "ghost pirate terus muncul. Tuas biru tidak pernah masuk daftar, "
-        .. "jadi puzzle-nya tidak mungkin tidak sengaja terselesaikan. "
-        .. "Nyalakan Auto Shot untuk membunuhnya, dan Auto Scrap untuk "
-        .. "mengangkut bangkai serta goonya ke grinder")
-saklar(pMaterial, "GooGen", "Pakai Goo Generator",
-    "tiap putaran tuas, tekan juga tombol tiap Goo Generator di pulau Anda. "
-        .. "Tiap penekanan memotong 1 kayu dan 1 logam, jadi matikan kalau "
-        .. "dua bahan itu sedang dibutuhkan untuk hal lain")
+        .. "jadi puzzle-nya tidak mungkin tidak sengaja terselesaikan. Goo "
+        .. "Generator di pulau Anda ikut ditekan tiap empat putaran kalau "
+        .. "ada; kalau tidak ada, putarannya murni tuas saja. Nyalakan Auto "
+        .. "Shot untuk membunuhnya, dan Auto Scrap untuk mengangkut bangkai "
+        .. "serta goonya ke grinder")
 
 do
     local f = kartu(pMaterial, 62)
