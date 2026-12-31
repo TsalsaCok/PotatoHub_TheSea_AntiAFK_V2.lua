@@ -7983,8 +7983,45 @@ local bar = Instance.new("Frame")
 bar.Size = UDim2.new(1, 0, 0, 52)
 bar.BackgroundColor3 = T.side
 bar.BorderSizePixel = 0
+-- Dipotong supaya kilau yang menyapu tidak keluar dari sudut panel.
+bar.ClipsDescendants = true
 bar.Parent = m
 Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 16)
+
+do
+    -- Kilau yang menyapu baris judul tiap beberapa detik. Sengaja tipis dan
+    -- miring, jadi terbaca sebagai cahaya yang lewat, bukan animasi yang
+    -- minta diperhatikan.
+    local kilau = Instance.new("Frame")
+    kilau.Name = "Kilau"
+    kilau.Size = UDim2.new(0, 90, 2, 0)
+    kilau.Position = UDim2.new(0, -120, -0.5, 0)
+    kilau.BackgroundColor3 = T.acc
+    kilau.BackgroundTransparency = 0.88
+    kilau.BorderSizePixel = 0
+    kilau.Rotation = 18
+    kilau.ZIndex = 2
+    kilau.Parent = bar
+    local kg = Instance.new("UIGradient", kilau)
+    kg.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 1),
+        NumberSequenceKeypoint.new(0.5, 0),
+        NumberSequenceKeypoint.new(1, 1),
+    })
+    task.spawn(function()
+        local TSK = game:GetService("TweenService")
+        while alive do
+            task.wait(7)
+            if m.Visible then
+                kilau.Position = UDim2.new(0, -120, -0.5, 0)
+                TSK:Create(kilau,
+                    TweenInfo.new(1.1, Enum.EasingStyle.Quad,
+                        Enum.EasingDirection.Out),
+                    { Position = UDim2.new(1, 120, -0.5, 0) }):Play()
+            end
+        end
+    end)
+end
 
 do
     local g = Instance.new("UIGradient", bar)
@@ -8035,6 +8072,34 @@ do
     st.Color = Color3.fromRGB(255, 226, 170)
     st.Thickness = 1
     st.Transparency = 0.4
+
+    -- Lingkaran cahaya di luar lencana, bernapas pelan. Ia duduk di belakang
+    -- lencananya, jadi yang terlihat cuma pendar di tepinya.
+    local halo = Instance.new("Frame")
+    halo.Name = "Halo"
+    halo.Size = UDim2.fromOffset(46, 46)
+    halo.AnchorPoint = Vector2.new(0.5, 0.5)
+    halo.Position = UDim2.new(0.5, 0, 0.5, 0)
+    halo.BackgroundTransparency = 1
+    halo.BorderSizePixel = 0
+    halo.ZIndex = 0
+    halo.Parent = mark
+    Instance.new("UICorner", halo).CornerRadius = UDim.new(1, 0)
+    local hs = Instance.new("UIStroke", halo)
+    hs.Color = T.acc
+    hs.Thickness = 2
+    hs.Transparency = 0.75
+    task.spawn(function()
+        local TSH = game:GetService("TweenService")
+        local naik = TweenInfo.new(1.9, Enum.EasingStyle.Sine,
+            Enum.EasingDirection.InOut)
+        while alive do
+            TSH:Create(hs, naik, { Transparency = 0.45 }):Play()
+            task.wait(1.9)
+            TSH:Create(hs, naik, { Transparency = 0.85 }):Play()
+            task.wait(1.9)
+        end
+    end)
 end
 
 local tt = Instance.new("TextLabel")
@@ -8047,6 +8112,13 @@ tt.TextColor3 = T.text
 tt.TextXAlignment = Enum.TextXAlignment.Left
 tt.Text = "A R C H H U B"
 tt.Parent = bar
+do
+    -- Gradien pada tulisan judulnya, dari aksen ke putih hangat, supaya
+    -- namanya terbaca sebagai lencana dan bukan teks biasa.
+    local g = Instance.new("UIGradient", tt)
+    g.Color = ColorSequence.new(T.acc, Color3.fromRGB(255, 244, 228))
+    g.Rotation = 8
+end
 
 local ver = Instance.new("TextLabel")
 -- Lebarnya dipendekkan supaya tidak menyelip di bawah kotak cari, yang mulai
@@ -8058,7 +8130,7 @@ ver.Font = Enum.Font.Gotham
 ver.TextSize = 13
 ver.TextColor3 = T.dim
 ver.TextXAlignment = Enum.TextXAlignment.Left
-ver.Text = "100 Days at Sea  .  B = orb"
+ver.Text = "100 Days at Sea"
 ver.Parent = bar
 
 -- Satu tabel untuk keadaan tampilan, supaya tidak menambah banyak local.
@@ -8200,43 +8272,70 @@ do
     end)
 end
 
+-- Pojok kanan atas disisakan satu tombol x saja, permintaan 1 Januari 02:17.
+-- Lencana keadaan tidak dibuang, cuma pindah ke bawah judul, karena isinya
+-- masih dipakai: ia menghitung berapa fitur yang sedang hidup.
 local liveBadge = Instance.new("TextLabel")
-liveBadge.Size = UDim2.fromOffset(84, 26)
-liveBadge.AnchorPoint = Vector2.new(1, 0)
-liveBadge.Position = UDim2.new(1, -92, 0, 14)
+liveBadge.Size = UDim2.fromOffset(84, 20)
+liveBadge.AnchorPoint = Vector2.new(0, 0)
+liveBadge.Position = UDim2.fromOffset(176, 27)
 liveBadge.BackgroundColor3 = T.card
 liveBadge.Font = Enum.Font.GothamBold
-liveBadge.TextSize = 13
+liveBadge.TextSize = 12
 liveBadge.TextColor3 = T.ok
 liveBadge.Text = "READY"
 liveBadge.Parent = bar
 Instance.new("UICorner", liveBadge).CornerRadius = UDim.new(1, 0)
 
--- Tombol kecilkan dan tutup. Mengecilkan menyisakan baris judul saja, jadi
--- panel bisa diparkir tanpa kehilangan tempatnya di layar.
+-- Pojok kanan atas sengaja kosong di sini. Dulu ada dua tombol yang saling
+-- menindih: "x" kecil yang menyembunyikan panel, dan "X" besar yang memuat
+-- ulang script. Permintaan 1 Januari 02:17 menyisakan satu saja, jadi yang
+-- kecil dibuang. Menyembunyikan panel sekarang lewat kotak kecilkan di tengah
+-- bawah panel, orb, atau tombol B, yang ketiganya sudah ada.
+
 do
-    local function tombolBar(txt, x)
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.fromOffset(28, 28)
-        b.AnchorPoint = Vector2.new(1, 0)
-        b.Position = UDim2.new(1, x, 0, 12)
-        b.BackgroundColor3 = T.card
-        b.BorderSizePixel = 0
-        b.AutoButtonColor = false
-        b.Font = Enum.Font.GothamBold
-        b.TextSize = 14
-        b.TextColor3 = T.text
-        b.Text = txt
-        b.Parent = bar
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 9)
-        b.MouseEnter:Connect(function() b.BackgroundColor3 = T.card2 end)
-        b.MouseLeave:Connect(function() b.BackgroundColor3 = T.card end)
-        return b
-    end
-    -- Tombol kecilkan dihapus 30 Desember 10:23. Mengecilkan sekarang lewat
-    -- orb yang selalu terlihat, atau tombol B. Sisa tombol tutup saja.
-    local tutup = tombolBar("x", -14)
-    tutup.MouseButton1Click:Connect(function() m.Visible = false end)
+    -- Pegangan mengecilkan di tengah panel, permintaan 1 Januari 02:17.
+    -- Ia anak dari panel dan duduk di tengah bawah dengan AnchorPoint 0,5,
+    -- jadi ia mengikuti tengah panel sendirinya, ke mana pun panel digeser
+    -- atau berapa pun ukurannya, tanpa perlu dihitung ulang. Separuh
+    -- badannya menyembul keluar tepi bawah, supaya terbaca sebagai tarikan.
+    -- Karena ia anak panel, ia hanya ada saat panelnya terbuka.
+    local tarik = Instance.new("TextButton")
+    tarik.Name = "TarikKecil"
+    tarik.Size = UDim2.fromOffset(96, 24)
+    tarik.AnchorPoint = Vector2.new(0.5, 0.5)
+    tarik.Position = UDim2.new(0.5, 0, 1, 0)
+    tarik.BackgroundColor3 = T.card2
+    tarik.BorderSizePixel = 0
+    tarik.AutoButtonColor = false
+    tarik.Font = Enum.Font.GothamBold
+    tarik.TextSize = 12
+    tarik.TextColor3 = T.dim
+    tarik.Text = "kecilkan"
+    tarik.ZIndex = 5
+    tarik.Parent = m
+    Instance.new("UICorner", tarik).CornerRadius = UDim.new(1, 0)
+    local ts = Instance.new("UIStroke", tarik)
+    ts.Color = T.acc
+    ts.Thickness = 1
+    ts.Transparency = 0.55
+
+    local TST = game:GetService("TweenService")
+    local pelan = TweenInfo.new(0.16, Enum.EasingStyle.Quad,
+        Enum.EasingDirection.Out)
+    tarik.MouseEnter:Connect(function()
+        TST:Create(tarik, pelan, { BackgroundColor3 = T.acc }):Play()
+        TST:Create(ts, pelan, { Transparency = 0 }):Play()
+        tarik.TextColor3 = T.side
+    end)
+    tarik.MouseLeave:Connect(function()
+        TST:Create(tarik, pelan, { BackgroundColor3 = T.card2 }):Play()
+        TST:Create(ts, pelan, { Transparency = 0.55 }):Play()
+        tarik.TextColor3 = T.dim
+    end)
+    tarik.MouseButton1Click:Connect(function()
+        if UIX.keOrb then UIX.keOrb() end
+    end)
 end
 
 -- ---------- orb ArchHub ----------
@@ -8606,6 +8705,35 @@ do
         side.Size = UDim2.new(0, sb, 1, -110)
         body.Position = UDim2.fromOffset(sb + 18, 60)
         body.Size = UDim2.new(1, -(sb + 28), 1, -110)
+
+        -- Isi baris judul juga ikut lebar panel. Dulu kotak cari dipaku di
+        -- x 222 dengan lebar 206, jadi di panel hp ia menindih lencana dan
+        -- tombol X. Sekarang ia merenggang mengisi sisa ruang, dan di panel
+        -- yang paling sempit yang kurang penting disembunyikan dulu: lencana
+        -- keadaan, lalu baris versi, lalu nama panelnya, karena lencana A
+        -- sudah cukup sebagai penanda.
+        local sisaKanan = 54
+        local mulai = 222
+        if lw < 430 then
+            mulai = 52
+            tt.Visible = false
+            ver.Visible = false
+            liveBadge.Visible = false
+        elseif lw < 560 then
+            mulai = 200
+            tt.Visible = true
+            ver.Visible = true
+            liveBadge.Visible = false
+        else
+            tt.Visible = true
+            ver.Visible = true
+            liveBadge.Visible = true
+        end
+        if UIX.cari then
+            UIX.cari.Position = UDim2.fromOffset(mulai, 12)
+            UIX.cari.Size = UDim2.fromOffset(
+                math.max(90, lw - mulai - sisaKanan), 30)
+        end
     end
     UIX.tataIsi()
     bind(m:GetPropertyChangedSignal("AbsoluteSize"), UIX.tataIsi)
@@ -10918,10 +11046,10 @@ bind(RunS.Heartbeat, function()
         liveBadge.TextColor3 = (nyala == 0) and T.ok or T.acc
         -- berdenyut sebentar tiap kali angkanya berubah
         local TSB = game:GetService("TweenService")
-        liveBadge.Size = UDim2.fromOffset(92, 30)
+        liveBadge.Size = UDim2.fromOffset(92, 24)
         TSB:Create(liveBadge,
             TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-            { Size = UDim2.fromOffset(84, 26) }):Play()
+            { Size = UDim2.fromOffset(84, 20) }):Play()
     end
 end)
 
@@ -11025,9 +11153,9 @@ getgenv().__ARCH_HUB = getgenv().__POTATO_SEA
 do
     local x = Instance.new("TextButton")
     x.Name = "Close"
-    x.Size = UDim2.fromOffset(22, 22)
+    x.Size = UDim2.fromOffset(26, 26)
     x.AnchorPoint = Vector2.new(1, 0.5)
-    x.Position = UDim2.new(1, -8, 0.5, 0)
+    x.Position = UDim2.new(1, -14, 0.5, 0)
     x.BackgroundColor3 = Color3.fromRGB(44, 50, 60)
     x.BorderSizePixel = 0
     x.AutoButtonColor = false
@@ -11053,7 +11181,7 @@ do
                 if x.Parent and minta then
                     minta = false
                     x.Text = "X"
-                    ver.Text = "100 Days at Sea  .  B = orb"
+                    ver.Text = "100 Days at Sea"
                 end
             end)
             return
