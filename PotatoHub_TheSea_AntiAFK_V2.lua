@@ -31,7 +31,8 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             AutoCorrupt=false, CorruptESP=false,
             CorruptRun=false,
             AntiLag=false, BoostFPS=false, GalleonRun=false, AntiAFK=false,
-            AutoSack=false, AutoScrap=false, AutoBakar=false }
+            AutoSack=false, AutoScrap=false, AutoBakar=false,
+            LadangGoo=false, GooGen=false }
 
 -- Anti Lag. Permintaan 30 Desember 15:53: saat Auto Shot menyala, musuh terasa
 -- berat. Beratnya datang dari tiga tempat, dan tidak satu pun dari jumlah
@@ -6193,6 +6194,188 @@ function MAT.jauhTerus(nama, label, mode, hidup)
     return n
 end
 
+
+-- ---------- Ladang Goo ----------
+-- Temuan 31 Desember 08:06, dari rekaman di SquidIsland26. Menarik tuas
+-- merah memunculkan ghost pirate, berapa kali pun diulang. Menarik tuas biru
+-- menyelesaikan puzzle-nya dan mematikan ladangnya untuk selamanya, jadi
+-- tuas biru sama sekali tidak boleh tersentuh.
+--
+-- Pembedanya bukan tuasnya. Semua lengan tuas berwarna (12,12,11), jadi
+-- menilai dari situ mustahil. Yang berbeda kainnya, di
+-- SquidLever.Handle.Cloth.Part: merah (170,0,0), biru (15,57,154).
+--
+-- Menarik tuas tidak mengirim paket apa pun, jadi satu-satunya jalan adalah
+-- memicu promptnya, yang menahan 0,5 detik.
+
+MAT.MERAH = Color3.fromRGB(170, 0, 0)
+
+function MAT.warnaSama(a, b)
+    if not (a and b) then return false end
+    return math.abs(a.R - b.R) < 0.12
+        and math.abs(a.G - b.G) < 0.12
+        and math.abs(a.B - b.B) < 0.12
+end
+
+-- Pulau tuas dicari dari atributnya, bukan dari namanya, karena nomor
+-- pulaunya berbeda di tiap dunia sedangkan atributnya tetap.
+function MAT.pulauTuas()
+    local ic = Workspace:FindFirstChild("IslandContainer")
+    if not ic then return nil end
+    local hp = hrp()
+    local baik, dekat = nil, math.huge
+    for _, pulau in ipairs(ic:GetChildren()) do
+        local aksi = nil
+        pcall(function() aksi = pulau:GetAttribute("Action") end)
+        if aksi == "Lever" and pulau:FindFirstChild("LeverSpawns") then
+            local pv = pivotOf(pulau)
+            local d = (hp and pv) and (pv - hp.Position).Magnitude or 0
+            if d < dekat then baik, dekat = pulau, d end
+        end
+    end
+    return baik
+end
+
+-- Hanya tuas berkain merah yang masuk daftar. Tuas biru tidak pernah
+-- terdaftar, jadi ia tidak mungkin tertarik walaupun putarannya salah hitung.
+function MAT.tuasMerah(pulau)
+    local out = {}
+    local ls = pulau and pulau:FindFirstChild("LeverSpawns")
+    if not ls then return out end
+    for _, tuas in ipairs(ls:GetChildren()) do
+        local h = tuas:FindFirstChild("Handle")
+        local kain = h and h:FindFirstChild("Cloth")
+        local arm = h and h:FindFirstChild("Arm")
+        local pr = arm and arm:FindFirstChildWhichIsA("ProximityPrompt")
+        if kain and arm and pr then
+            local merah = false
+            for _, d in ipairs(kain:GetChildren()) do
+                if d:IsA("BasePart") and MAT.warnaSama(d.Color, MAT.MERAH) then
+                    merah = true
+                    break
+                end
+            end
+            if merah then
+                out[#out+1] = { m = tuas, pr = pr, p = arm.Position }
+            end
+        end
+    end
+    return out
+end
+
+function MAT.tarikTuas(t)
+    if not (t and t.pr and t.pr.Parent) then return false end
+    -- Jangkauan promptnya 10 stud, jadi teleportnya harus benar-benar dekat.
+    if DUNG.keTitik then DUNG.keTitik(t.p, 4) end
+    task.wait(0.25)
+    if type(fireproximityprompt) ~= "function" then
+        MAT.kata("executor ini tidak punya fireproximityprompt")
+        return false
+    end
+    -- Promptnya menahan 0,5 detik. Argumen kedua memberitahu berapa lama
+    -- tahanannya, supaya tidak perlu menunggu sendiri.
+    local ok = pcall(fireproximityprompt, t.pr, 0.5)
+    if not ok then ok = pcall(fireproximityprompt, t.pr) end
+    return ok
+end
+
+-- Generator goo. Promptnya "Use" menahan 1 detik, dan tiap penekanan
+-- memotong 1 Wood serta 1 Metal, jadi ia tidak gratis dan punya saklar
+-- sendiri.
+function MAT.generator()
+    local si = Workspace:FindFirstChild("SpawnIsland")
+    local cr = si and si:FindFirstChild("Crafted")
+    local out = {}
+    for _, b in ipairs(cr and cr:GetChildren() or {}) do
+        if string.find(b.Name, "Goo Generator", 1, true) then
+            local body = b:FindFirstChild("Body")
+            local att = body and body:FindFirstChild("ACTIVATE")
+            local pr = att and att:FindFirstChildWhichIsA("ProximityPrompt")
+            if pr then out[#out+1] = { m = b, pr = pr, p = pivotOf(b) } end
+        end
+    end
+    return out
+end
+
+function MAT.pakaiGenerator()
+    local n = 0
+    for _, g in ipairs(MAT.generator()) do
+        if not (alive and S.GooGen) then break end
+        if g.p and DUNG.keTitik then DUNG.keTitik(g.p, 5) end
+        task.wait(0.3)
+        local ok = false
+        if type(fireproximityprompt) == "function" then
+            ok = pcall(fireproximityprompt, g.pr, 1)
+            if not ok then ok = pcall(fireproximityprompt, g.pr) end
+        end
+        -- Paketnya juga dikirim langsung sebagai cadangan, karena di rekaman
+        -- penekanan promptnya memang menghasilkan Interact berisi modelnya.
+        fire("Interact", g.m)
+        if ok then n = n + 1 end
+        task.wait(0.4)
+    end
+    return n
+end
+
+function MAT.ladangTerus(hidup)
+    local pulau = MAT.pulauTuas()
+    if not pulau then
+        MAT.kata("pulau tuas tidak ketemu, dekati dulu pulaunya")
+        task.wait(4)
+        return 0
+    end
+    local tuas = MAT.tuasMerah(pulau)
+    if #tuas == 0 then
+        MAT.kata("tidak ada tuas berkain merah di pulau ini")
+        task.wait(4)
+        return 0
+    end
+
+    local n = 0
+    local i = 0
+    while alive and hidup() do
+        i = i + 1
+        if i > #tuas then
+            i = 1
+            -- Daftarnya disegarkan tiap putaran penuh, kalau-kalau pulaunya
+            -- berganti atau tuasnya berubah.
+            local lagi = MAT.tuasMerah(pulau)
+            if #lagi > 0 then tuas = lagi end
+        end
+        local t = tuas[i]
+        if t and t.m and t.m.Parent then
+            if MAT.tarikTuas(t) then n = n + 1 end
+        end
+
+        MAT.ladang = n
+        MAT.pesan = string.format("ladang goo, %d tuas merah, %d tarikan",
+            #tuas, n)
+        if (os.clock() - (MAT.lapor or 0)) > 2 then
+            MAT.lapor = os.clock()
+            say("bahan: %s", MAT.pesan)
+        end
+
+        -- Ghost pirate lahir 0,12 sampai 0,15 detik sesudah tuas ditarik.
+        -- Jedanya diberi kelonggaran supaya Auto Shot sempat mengenainya
+        -- sebelum tuas berikutnya ditarik.
+        task.wait(1.2)
+
+        if S.GooGen then MAT.pakaiGenerator() end
+    end
+    return n
+end
+
+task.spawn(function()
+    while alive do
+        if S.LadangGoo then
+            MAT.ladangTerus(function() return S.LadangGoo end)
+            task.wait(0.5)
+        else
+            task.wait(0.4)
+        end
+    end
+end)
+
 function MAT.titikMesin()
     local pilih = HID.antarKe or "mati"
     if pilih == "mati" then return nil end
@@ -7429,6 +7612,7 @@ UIX.nama = {
     BoostFPS = "Boost FPS", GalleonRun = "Galeon Jalur Penuh",
     AntiAFK = "Anti AFK", AutoSack = "Auto Sack Material",
     AutoScrap = "Auto Scrap", AutoBakar = "Auto Bakar",
+    LadangGoo = "Ladang Goo", GooGen = "Pakai Goo Generator",
 }
 UIX.modeTampil = function()
     if UIX.diam[mode] then return "siap" end
@@ -9280,6 +9464,18 @@ saklar(pMaterial, "AutoScrap", "Auto Scrap",
 saklar(pMaterial, "AutoBakar", "Auto Bakar",
     "sama, tapi di campfire dan hanya barang ber-BonfireFuel. Campfire melahap tiap 0,28 detik, jadi hampir tidak ada tumpukan. Logam tidak punya BonfireFuel, jadi tidak ikut tersapu")
 
+judul(pMaterial, "Ladang Goo")
+saklar(pMaterial, "LadangGoo", "Ladang Goo",
+    "cari pulau ber-Action Lever, lalu tarik tuas merahnya bergiliran supaya "
+        .. "ghost pirate terus muncul. Tuas biru tidak pernah masuk daftar, "
+        .. "jadi puzzle-nya tidak mungkin tidak sengaja terselesaikan. "
+        .. "Nyalakan Auto Shot untuk membunuhnya, dan Auto Scrap untuk "
+        .. "mengangkut bangkai serta goonya ke grinder")
+saklar(pMaterial, "GooGen", "Pakai Goo Generator",
+    "tiap putaran tuas, tekan juga tombol tiap Goo Generator di pulau Anda. "
+        .. "Tiap penekanan memotong 1 kayu dan 1 logam, jadi matikan kalau "
+        .. "dua bahan itu sedang dibutuhkan untuk hal lain")
+
 do
     local f = kartu(pMaterial, 62)
     teks(f, "Keadaan Bahan", 12, T.dim, 14, 8, -20)
@@ -9973,6 +10169,7 @@ dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di kisi halaman Ma
       { "AutoSack", "Auto Sack Material" },
       { "AutoScrap", "Auto Scrap" },
       { "AutoBakar", "Auto Bakar" },
+      { "LadangGoo", "Ladang Goo" },
       { "ExploitWeapon", "Exploit Weapon" } },
     function(k) return UIX.pin[k] == true end,
     function(k, v)
