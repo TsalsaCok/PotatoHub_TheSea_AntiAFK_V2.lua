@@ -30,7 +30,11 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
             -- teka-teki dungeon Corrupt
             AutoCorrupt=false, CorruptESP=false,
             CorruptRun=false,
-            AntiLag=false, BoostFPS=false, GalleonRun=false, AntiAFK=false,
+            AntiLag=false, BoostFPS=false, GalleonRun=false,
+            -- Permintaan 31 Desember 09:52: Anti AFK hidup sejak script
+            -- dijalankan, tidak perlu dinyalakan sendiri tiap sesi. Saklarnya
+            -- tetap ada, jadi ia masih bisa dimatikan kalau perlu.
+            AntiAFK=true,
             AutoSack=false, AutoScrap=false, AutoBakar=false,
             LadangGoo=false }
 
@@ -3120,10 +3124,29 @@ do
         return sg and sg:FindFirstChild("Menu")
     end
 
+    -- Laporan 31 Desember 09:46: peragaan tetap macet walaupun penjaga
+    -- waktunya sudah menekan, dan pengguna menduga promptnya terhalang
+    -- dinding. Dugaan itu benar, dan ia juga menjelaskan kegagalan di 09:31:
+    -- ProximityPrompt bawaannya menuntut garis pandang, jadi tombol yang
+    -- tidak terlihat dari kamera tidak bisa dipicu sama sekali. Kamera
+    -- peragaan yang dipasang di 09:13 justru membuat syarat itu gagal terus,
+    -- karena tombolnya jadi berada di belakang kamera.
+    --
+    -- Syarat itu dimatikan di sini. Ia sifat di sisi klien, jadi mengubahnya
+    -- tidak mengirim apa pun ke server, dan sesudah itu tekanan tidak lagi
+    -- bergantung pada ke mana kamera menghadap.
+    local function korLihat(pr)
+        if not pr then return nil end
+        pcall(function()
+            if pr.RequiresLineOfSight then pr.RequiresLineOfSight = false end
+        end)
+        return pr
+    end
+
     local function korPrompt(p, n)
         local btns = p:FindFirstChild("Buttons")
         local b = btns and btns:FindFirstChild(tostring(n))
-        return b and b:FindFirstChildWhichIsA("ProximityPrompt", true)
+        return korLihat(b and b:FindFirstChildWhichIsA("ProximityPrompt", true))
     end
 
     -- Menekan urutan yang sudah dibaca, satu tombol satu tekanan, lalu
@@ -4404,66 +4427,6 @@ do
         return true
     end
 
-    -- Kamera peragaan. Permintaan 31 Desember 09:13.
-    --
-    -- Selama peragaan, kamera dipindah ke sisi monitor lalu diputar menghadap
-    -- balik ke karakter, jadi yang terlihat muka karakter dan monitornya ada
-    -- di belakang kamera. Gunanya bukan penglihatan melainkan pendengaran: di
-    -- Roblox titik dengar suara mengikuti kamera, bukan karakter, jadi dengan
-    -- kamera menempel ke monitor, ketukan tiap warna yang bunyinya
-    -- berbeda-beda itu terdengar jauh lebih jelas.
-    local korKam = { jalan = false, jenis = nil }
-
-    local function layarKonsol(n)
-        local kon = cariPuzzle("ConsolePuzzle" .. n)
-        if not kon then return nil end
-        local scr = kon:FindFirstChild("Screen")
-        if scr and scr:IsA("BasePart") then return scr.Position end
-        for _, d in ipairs(kon:GetDescendants()) do
-            if d:IsA("BasePart") and d.Name == "Screen" then return d.Position end
-        end
-        return pivotOf(kon)
-    end
-
-    local function kameraPulang()
-        if not korKam.jalan then return end
-        korKam.jalan = false
-        local cam = Workspace.CurrentCamera
-        if cam then
-            pcall(function()
-                cam.CameraType = korKam.jenis or Enum.CameraType.Custom
-            end)
-        end
-        korKam.jenis = nil
-    end
-
-    local function kameraHadap(n)
-        if korKam.jalan then return end
-        local layar = layarKonsol(n)
-        local cam = Workspace.CurrentCamera
-        if not (layar and cam) then return end
-        korKam.jalan = true
-        korKam.jenis = cam.CameraType
-        pcall(function() cam.CameraType = Enum.CameraType.Scriptable end)
-        task.spawn(function()
-            while korKam.jalan and alive do
-                local hp = hrp()
-                if not hp then break end
-                local kepala = hp.Position + Vector3.new(0, 1.5, 0)
-                local arah = kepala - layar
-                if arah.Magnitude < 0.5 then arah = Vector3.new(0, 0, 1) end
-                -- Kamera berdiri sedikit di depan layar, ke arah karakter,
-                -- jadi layarnya benar-benar ada di belakang kamera.
-                local pos = layar + arah.Unit * 2 + Vector3.new(0, 1.5, 0)
-                pcall(function() cam.CFrame = CFrame.lookAt(pos, kepala) end)
-                task.wait()
-            end
-            kameraPulang()
-        end)
-    end
-
-    DUNG.kameraPulang = kameraPulang
-
     -- Peragaan warna. Selesainya ditandai World_ColorPuzzleComplete, jadi tidak
     -- perlu lagi menebak dari layar yang diam seperti versi pertama.
     local function tahapKonsol(nomor, pos, pintu)
@@ -4473,14 +4436,12 @@ do
         -- sampai 236,57 posisinya tetap 3348, 1705, 1592.
         S.AutoCorrupt = true
         pasangSinyal()
-        kameraHadap(nomor)
         local awal = SIG.warna
         pesan("peragaan " .. nomor .. ", menunggu urutannya beres")
         local sebab = tunggu(900, function()
             if pintu and pintuBuka(pintu) then return true end
             return SIG.warna > awal
         end)
-        kameraPulang()
         pesan("peragaan " .. nomor .. ": " .. sebab)
         return true
     end
@@ -4917,9 +4878,6 @@ do
         jaOn = false
         jaJalan = false
         jaMatiSejak = nil
-        -- Kamera dikembalikan juga di sini, supaya mematikan fiturnya di
-        -- tengah peragaan tidak meninggalkan kamera terkunci menghadap muka.
-        pcall(kameraPulang)
     end
     DUNG.jaDaftar = function()
         local out = {}
@@ -6389,6 +6347,11 @@ function MAT.tarikTuas(t)
         MAT.kata("executor ini tidak punya fireproximityprompt")
         return false
     end
+    -- Syarat garis pandang dimatikan, pelajaran dari konsol Corrupt
+    -- 31 Desember 09:46: prompt yang terhalang tidak bisa dipicu sama sekali.
+    pcall(function()
+        if t.pr.RequiresLineOfSight then t.pr.RequiresLineOfSight = false end
+    end)
     -- Promptnya menahan 0,5 detik. Argumen kedua memberitahu berapa lama
     -- tahanannya, supaya tidak perlu menunggu sendiri.
     local ok = pcall(fireproximityprompt, t.pr, 0.5)
@@ -6449,6 +6412,9 @@ function MAT.pakaiGenerator()
         if g.p and DUNG.keTitik then DUNG.keTitik(g.p, 5) end
         task.wait(0.3)
         local ok = false
+        pcall(function()
+            if g.pr.RequiresLineOfSight then g.pr.RequiresLineOfSight = false end
+        end)
         if type(fireproximityprompt) == "function" then
             ok = pcall(fireproximityprompt, g.pr, 1)
             if not ok then ok = pcall(fireproximityprompt, g.pr) end
