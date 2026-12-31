@@ -3173,6 +3173,19 @@ do
     -- berkedip pendek, 0,05 sampai 0,15 detik. Jadi tekanan yang hilang
     -- karena jarak atau lag bisa dikenali, dan diulang sekali.
     local function korTekan(p, urut)
+        -- Jeda antar tekanan menyesuaikan panjang urutannya. Pengguna minta
+        -- dilambatkan jadi 0,7 detik pada 31 Desember 16:14, dan setengah
+        -- jam kemudian melapor urutan panjang gagal di tekanan keenam
+        -- sampai kedelapan, selalu di posisi itu dan bukan di tombol
+        -- tertentu. Pola seperti itu artinya batas waktu, bukan salah baca:
+        -- sembilan tekanan berjarak 0,7 detik makan 6,3 detik, sedangkan
+        -- jendela masukannya tampaknya tertutup di sekitar detik lima.
+        --
+        -- Jadi seluruh urutan dipaksa selesai dalam 3,5 detik. Urutan pendek
+        -- tetap 0,7 detik seperti yang diminta, urutan sembilan warna turun
+        -- sendiri ke 0,39 detik. Pagar bawahnya 0,18 detik supaya tekanannya
+        -- tidak menumpuk.
+        local jeda = math.clamp(3.5 / math.max(1, #urut), 0.18, 0.7)
         korPapan.tekan = 0
         korPapan.total = #urut
         korPapan.ulang = 0
@@ -3191,12 +3204,7 @@ do
             end
             pcall(fireproximityprompt, pr)
             korPapan.tekan = korPapan.tekan + 1
-            -- Pemain menekan berjarak 0,70 detik di rekaman dan diterima
-            -- semua. Sempat dirapatkan jadi 0,45 detik, lalu dikembalikan ke
-            -- 0,7 atas permintaan pengguna 31 Desember 16:14 supaya tidak
-            -- terlalu cepat. Yang menutup jendelanya game sendiri, bukan
-            -- kita, jadi melambatkan sedikit tidak merugikan apa pun.
-            task.wait(0.7)
+            task.wait(jeda)
             -- Tombolnya dimatikan game begitu urutannya dianggap lengkap.
             -- Kalau itu terjadi sebelum daftar kita habis, meneruskan
             -- menekan cuma menumpuk tekanan yang tidak dihitung, jadi
@@ -9446,14 +9454,18 @@ end
 -- ---------- halaman ----------
 -- Lima tab saja. Chests dan Movement dulu hampir kosong, jadi keduanya ikut
 -- masuk ke tab Dunia bersama ESP dan pencahayaan.
-local pMain   = tab("main",   "Main")
-local pCombat = tab("combat", "Combat")
-local pHidup  = tab("hidup",  "Survival")
-local pPlayer = tab("player", "Player")
-local pVisual = tab("dunia",  "Dunia")
+-- Urutannya yang paling sering dibuka di atas, permintaan 1 Januari 01:35,
+-- dengan Bahan tepat di bawah Utama. Namanya disatukan ke bahasa Indonesia,
+-- karena dulu campur, ada Survival tapi ada Dunia. Id-nya sengaja tidak ikut
+-- diubah, karena preset yang sudah tersimpan memakai id itu.
+local pMain   = tab("main",   "Utama")
+local pMaterial = tab("material", "Bahan")
 local pCorrupt = tab("corrupt", "Corrupt")
-local pMaterial = tab("material", "Material")
-local pConfig = tab("config", "Config")
+local pCombat = tab("combat", "Tempur")
+local pHidup  = tab("hidup",  "Bertahan")
+local pPlayer = tab("player", "Pemain")
+local pVisual = tab("dunia",  "Tampilan")
+local pConfig = tab("config", "Pengaturan")
 -- Peti dan Auto Collect pindah ke tabnya sendiri atas permintaan pengguna
 -- 29 Desember 19:52. Gerak tetap di Dunia.
 local pChest  = pPlayer
@@ -10152,17 +10164,21 @@ saklar(pVisual, "ArenaESP", "ESP Arena Natal",
     "arena boss Natal beserta status teka-tekinya, plus bahan yang masih tergeletak")
 saklar(pVisual, "PlayerESP", "Player ESP", "pemain lain disorot ungu beserta jarak dan HP-nya")
 
-judul(pVisual, "Pencari Ikan Langka")
-saklar(pVisual, "FishESP", "Fish Finder", "membaca tabel makhluk milik client, tanpa membeli penanda")
-dropdown(pVisual, "Mode Finder",
+-- Pencari Ikan Langka dan Terumbu Bawah Air dipindah ke halaman Bertahan
+-- pada 1 Januari 01:52, supaya berkumpul dengan Auto Fishing. Keduanya fitur
+-- memancing, bukan tampilan, dan dengan begitu halaman Tampilan tinggal HUD,
+-- ESP, Lighting, dan Boost FPS.
+judul(pHidup, "Pencari Ikan Langka")
+saklar(pHidup, "FishESP", "Fish Finder", "membaca tabel makhluk milik client, tanpa membeli penanda")
+dropdown(pHidup, "Mode Finder",
     "langka menyembunyikan hiu dan kepiting, boss paling sepi, semua paling ramai",
     { { "langka", "Langka" }, { "boss", "Boss Saja" }, { "semua", "Semua" } },
     function() return IKAN.mode end, function(v) IKAN.mode = v end)
 
-geser(pVisual, "Jangkauan Finder", "makhluk tetap terbaca client walau ribuan studs jauhnya",
+geser(pHidup, "Jangkauan Finder", "makhluk tetap terbaca client walau ribuan studs jauhnya",
     500, 20000, 500, function() return IKAN.range end, function(v) IKAN.range = v end, "%d")
 do
-    local c = kartu(pVisual, 112)
+    local c = kartu(pHidup, 112)
     local l = Instance.new("TextLabel")
     l.Size = UDim2.new(1, -28, 1, -20)
     l.Position = UDim2.fromOffset(14, 10)
@@ -10179,7 +10195,7 @@ do
         if IKAN.lbl then IKAN.lbl.Text = IKAN.ringkas end
     end
 end
-tombol(pVisual, "Teleport ke Ikan Terdekat", "pindah ke atas target terdekat yang sedang ditandai",
+tombol(pHidup, "Teleport ke Ikan Terdekat", "pindah ke atas target terdekat yang sedang ditandai",
     function(b)
         local t = IKAN.hasil and IKAN.hasil[1]
         if not t then
@@ -10197,7 +10213,7 @@ tombol(pVisual, "Teleport ke Ikan Terdekat", "pindah ke atas target terdekat yan
 -- Alat periksa, bukan fitur. Kalau ada ikan langka di depan mata tapi tidak
 -- tertandai, tombol ini memberitahu di mana persisnya dia berdiri di pohon
 -- Workspace, dan dengan nama apa, supaya pemeriksaannya bisa diperbaiki.
-tombol(pVisual, "Periksa Ikan Dekat", "cari mahkota dan label Rare di sekitar, lalu laporkan jalurnya",
+tombol(pHidup, "Periksa Ikan Dekat", "cari mahkota dan label Rare di sekitar, lalu laporkan jalurnya",
     function(b)
         local hp = hrp()
         if not hp then
@@ -10237,7 +10253,7 @@ tombol(pVisual, "Periksa Ikan Dekat", "cari mahkota dan label Rare di sekitar, l
             if b and b.Parent then b.Text = "    Periksa Ikan Dekat" end
         end)
     end)
-tombol(pVisual, "Hapus Penanda Berbayar", "buang penanda PingTargetInWorld yang tersimpan",
+tombol(pHidup, "Hapus Penanda Berbayar", "buang penanda PingTargetInWorld yang tersimpan",
     function(b)
         local n = #IKAN.ping
         IKAN.ping = {}
@@ -10247,11 +10263,11 @@ tombol(pVisual, "Hapus Penanda Berbayar", "buang penanda PingTargetInWorld yang 
         end)
     end)
 
-judul(pVisual, "Terumbu Bawah Air")
-saklar(pVisual, "ReefESP", "ESP Terumbu Pusaran",
+judul(pHidup, "Terumbu Bawah Air")
+saklar(pHidup, "ReefESP", "ESP Terumbu Pusaran",
     "tujuh terumbu bertag SwimHalo, selalu terbaca walau ribuan studs jauhnya")
 do
-    local c = kartu(pVisual, 100)
+    local c = kartu(pHidup, 100)
     local l = Instance.new("TextLabel")
     l.Size = UDim2.new(1, -28, 1, -20)
     l.Position = UDim2.fromOffset(14, 10)
@@ -10268,7 +10284,7 @@ do
         if IKAN.reefLbl then IKAN.reefLbl.Text = IKAN.reefRingkas end
     end
 end
-tombol(pVisual, "Teleport ke Terumbu Terdekat", "pindah ke permukaan tepat di atas terumbu",
+tombol(pHidup, "Teleport ke Terumbu Terdekat", "pindah ke permukaan tepat di atas terumbu",
     function(b)
         local t = IKAN.reefHasil and IKAN.reefHasil[1]
         if not t then
