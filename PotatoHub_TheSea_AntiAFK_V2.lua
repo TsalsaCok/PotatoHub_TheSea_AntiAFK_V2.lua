@@ -4366,8 +4366,31 @@ do
     -- dari daftar makhluk yang hidup di dalam dungeon, jadi kalau mereka
     -- bergeser larian tetap menemukannya.
     local function tahapAwalMusuh()
-        local hp = hrp()
-        local m = musuhDekat(hp and hp.Position or TT(JA.masuk), 400)
+        -- Laporan 31 Desember 13:25: kadang tahap ini lolos begitu saja, dan
+        -- lariannya langsung lanjut mengambil drum padahal musuhnya belum
+        -- dibereskan sama sekali.
+        --
+        -- Sebabnya waktu, dan ada dua. Sesaat sesudah masuk portal, makhluk
+        -- di dalam dungeon belum lahir di CreatureContainer, jadi sekali
+        -- lihat saja hasilnya nol dan tahap ini langsung menyatakan bersih.
+        -- Dan posisi pemain sendiri bisa masih tertinggal di base waktu baris
+        -- ini jalan, jadi radius 400 stud itu diukur dari tempat yang salah.
+        --
+        -- Jadi ditunggu dua kali. Pertama sampai pemainnya benar-benar berada
+        -- di dekat pintu masuk dungeon, baru sesudah itu sampai delapan detik
+        -- lagi sambil terus melihat. Kalau sesudah itu memang kosong, barulah
+        -- tahap ini boleh lewat.
+        local masuk = TT(JA.masuk)
+        tunggu(10, function()
+            local h = hrp()
+            return h ~= nil and (h.Position - masuk).Magnitude < 400
+        end)
+        local m = {}
+        tunggu(8, function()
+            local h = hrp()
+            m = musuhDekat(h and h.Position or masuk, 400)
+            return #m > 0
+        end)
         if #m == 0 then
             pesan("tidak ada musuh di pintu masuk")
             return true
@@ -4546,7 +4569,37 @@ do
     -- Peragaan warna. Selesainya ditandai World_ColorPuzzleComplete, jadi tidak
     -- perlu lagi menebak dari layar yang diam seperti versi pertama.
     local function tahapKonsol(nomor, pos, pintu)
-        keTitik(pos, 4)
+        -- Permintaan 31 Desember 13:01, berikut tangkapan layarnya. Dulu
+        -- larian mendarat tepat di depan tombolnya, jadi layar peragaannya
+        -- terlihat dari muka dan pemain tidak bisa mengintip apa pun lagi.
+        -- Yang diminta berdiri menyerong, seperti di gambar, supaya layarnya
+        -- terlihat dari sudut dan kameranya masih bisa diatur sendiri.
+        --
+        -- Arah keluar konsol dihitung dari titik tengah bangunannya menuju
+        -- tombolnya, karena tombol selalu menghadap ke sisi pemain. Dari situ
+        -- diambil arah samping tegak lurus, lalu berdirinya digeser tujuh
+        -- stud ke belakang dan tujuh stud ke samping. Badannya dihadapkan ke
+        -- konsol, jadi kamera bawaan langsung memandang ke layar dari sudut.
+        --
+        -- Aman sekarang karena sejak bagian 86 semua prompt tombolnya sudah
+        -- dimatikan syarat garis pandangnya, jadi menekan dari samping tetap
+        -- bisa. Kamera tidak dikunci sama sekali di jalur Corrupt, jadi
+        -- pemain bebas memutarnya kapan saja.
+        local berdiri = CFrame.new(pos + Vector3.new(0, 4, 0))
+        pcall(function()
+            local kon = cariPuzzle("ConsolePuzzle" .. nomor)
+            local pv = kon and kon:GetPivot().Position
+            if not pv then return end
+            local keluar = pos - pv
+            keluar = Vector3.new(keluar.X, 0, keluar.Z)
+            if keluar.Magnitude < 0.5 then return end
+            keluar = keluar.Unit
+            local samping = Vector3.new(-keluar.Z, 0, keluar.X)
+            local titik = pos + keluar * 7 + samping * 7 + Vector3.new(0, 4, 0)
+            berdiri = CFrame.lookAt(titik,
+                Vector3.new(pos.X, titik.Y, pos.Z))
+        end)
+        warp(berdiri)
         -- Hub lain berdiri di satu titik dan menekan keempat tombol dari
         -- situ, tanpa pindah sama sekali. Terbaca di rekaman: detik 204,56
         -- sampai 236,57 posisinya tetap 3348, 1705, 1592.
