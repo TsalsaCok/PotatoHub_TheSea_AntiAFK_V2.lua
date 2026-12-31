@@ -4352,6 +4352,66 @@ do
         return true
     end
 
+    -- Kamera peragaan. Permintaan 31 Desember 09:13.
+    --
+    -- Selama peragaan, kamera dipindah ke sisi monitor lalu diputar menghadap
+    -- balik ke karakter, jadi yang terlihat muka karakter dan monitornya ada
+    -- di belakang kamera. Gunanya bukan penglihatan melainkan pendengaran: di
+    -- Roblox titik dengar suara mengikuti kamera, bukan karakter, jadi dengan
+    -- kamera menempel ke monitor, ketukan tiap warna yang bunyinya
+    -- berbeda-beda itu terdengar jauh lebih jelas.
+    local korKam = { jalan = false, jenis = nil }
+
+    local function layarKonsol(n)
+        local kon = cariPuzzle("ConsolePuzzle" .. n)
+        if not kon then return nil end
+        local scr = kon:FindFirstChild("Screen")
+        if scr and scr:IsA("BasePart") then return scr.Position end
+        for _, d in ipairs(kon:GetDescendants()) do
+            if d:IsA("BasePart") and d.Name == "Screen" then return d.Position end
+        end
+        return pivotOf(kon)
+    end
+
+    local function kameraPulang()
+        if not korKam.jalan then return end
+        korKam.jalan = false
+        local cam = Workspace.CurrentCamera
+        if cam then
+            pcall(function()
+                cam.CameraType = korKam.jenis or Enum.CameraType.Custom
+            end)
+        end
+        korKam.jenis = nil
+    end
+
+    local function kameraHadap(n)
+        if korKam.jalan then return end
+        local layar = layarKonsol(n)
+        local cam = Workspace.CurrentCamera
+        if not (layar and cam) then return end
+        korKam.jalan = true
+        korKam.jenis = cam.CameraType
+        pcall(function() cam.CameraType = Enum.CameraType.Scriptable end)
+        task.spawn(function()
+            while korKam.jalan and alive do
+                local hp = hrp()
+                if not hp then break end
+                local kepala = hp.Position + Vector3.new(0, 1.5, 0)
+                local arah = kepala - layar
+                if arah.Magnitude < 0.5 then arah = Vector3.new(0, 0, 1) end
+                -- Kamera berdiri sedikit di depan layar, ke arah karakter,
+                -- jadi layarnya benar-benar ada di belakang kamera.
+                local pos = layar + arah.Unit * 2 + Vector3.new(0, 1.5, 0)
+                pcall(function() cam.CFrame = CFrame.lookAt(pos, kepala) end)
+                task.wait()
+            end
+            kameraPulang()
+        end)
+    end
+
+    DUNG.kameraPulang = kameraPulang
+
     -- Peragaan warna. Selesainya ditandai World_ColorPuzzleComplete, jadi tidak
     -- perlu lagi menebak dari layar yang diam seperti versi pertama.
     local function tahapKonsol(nomor, pos, pintu)
@@ -4361,12 +4421,14 @@ do
         -- sampai 236,57 posisinya tetap 3348, 1705, 1592.
         S.AutoCorrupt = true
         pasangSinyal()
+        kameraHadap(nomor)
         local awal = SIG.warna
         pesan("peragaan " .. nomor .. ", menunggu urutannya beres")
         local sebab = tunggu(900, function()
             if pintu and pintuBuka(pintu) then return true end
             return SIG.warna > awal
         end)
+        kameraPulang()
         pesan("peragaan " .. nomor .. ": " .. sebab)
         return true
     end
@@ -4803,6 +4865,9 @@ do
         jaOn = false
         jaJalan = false
         jaMatiSejak = nil
+        -- Kamera dikembalikan juga di sini, supaya mematikan fiturnya di
+        -- tengah peragaan tidak meninggalkan kamera terkunci menghadap muka.
+        pcall(kameraPulang)
     end
     DUNG.jaDaftar = function()
         local out = {}
