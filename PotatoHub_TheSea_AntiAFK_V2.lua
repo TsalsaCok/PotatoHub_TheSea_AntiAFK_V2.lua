@@ -3110,7 +3110,7 @@ do
     -- pemain, jadi apa yang dibacanya dan sudah berapa tombol ditekan
     -- harus kelihatan, seperti permintaan 30 Desember 19:15.
     local korPapan = { konsol = "-", warna = "-", tekan = 0, total = 0,
-                       gagal = "" }
+                       gagal = "", ulang = 0, dobel = 0 }
 
     local function korAkar()
         local ic = Workspace:FindFirstChild("IslandContainer")
@@ -3173,17 +3173,42 @@ do
             local sebelum = k and k.umpan[n] or 0
             pcall(fireproximityprompt, pr)
 
-            -- Tunggu kedipan pendek sebagai tanda tekanan diterima. Kalau
-            -- tidak datang dalam 0,4 detik, tekan sekali lagi.
-            local sampai = os.clock() + 0.4
+            -- Laporan 31 Desember 14:37: yang kurang pas penekanannya, bukan
+            -- pembacaannya. Dan memang di sinilah lubangnya.
+            --
+            -- Jendela tunggunya dulu cuma 0,4 detik. Kedipan umpan baliknya
+            -- sendiri berlangsung 0,05 sampai 0,15 detik, tapi yang menentukan
+            -- bukan lamanya, melainkan kapan ia sampai: kalau klien tersendat
+            -- sepersekian detik saja, kedipan yang sah datang terlambat,
+            -- dikira hilang, lalu tombolnya ditekan sekali lagi. Tekanan
+            -- kedua itu masuk sebagai warna tambahan, urutannya jadi lebih
+            -- panjang satu, dan babaknya dinyatakan salah. Di peragaan 3
+            -- paling sering kena karena tekanannya paling banyak.
+            --
+            -- Jendelanya dilebarkan jadi 1 detik, dan ulangannya dibatasi
+            -- sekali. Sesudah mengulang, kalau ternyata kedipannya bertambah
+            -- dua, berarti dua-duanya masuk dan babak ini sudah pasti salah.
+            -- Itu tidak bisa dibatalkan, tapi sekarang ketahuan dan ditulis
+            -- ke panel, bukan dibiarkan jadi kegagalan tanpa sebab.
+            local sampai = os.clock() + 1
             while os.clock() < sampai do
                 if k and k.umpan[n] > sebelum then break end
                 task.wait(0.03)
             end
             if k and k.umpan[n] <= sebelum then
+                korPapan.ulang = (korPapan.ulang or 0) + 1
                 korPesan = "tekanan " .. tostring(n) .. " tidak terbaca, diulang"
                 pcall(fireproximityprompt, pr)
-                task.wait(0.3)
+                local sampai2 = os.clock() + 0.8
+                while os.clock() < sampai2 do
+                    if k and k.umpan[n] > sebelum then break end
+                    task.wait(0.03)
+                end
+                if k and k.umpan[n] >= sebelum + 2 then
+                    korPapan.dobel = (korPapan.dobel or 0) + 1
+                    korPesan = "tekanan " .. tostring(n)
+                        .. " terlanjur dobel, babak ini akan salah"
+                end
             end
 
             korPapan.tekan = korPapan.tekan + 1
@@ -3263,7 +3288,11 @@ do
                     -- Kita sendiri yang sedang menekan, jadi ini kedipan
                     -- umpan balik tekanan, bukan peragaan.
                     if k.sibuk then
-                        k.umpan[n] = kini
+                        -- Dulu yang disimpan cap waktunya. Sejak 31 Desember
+                        -- 14:37 yang disimpan hitungannya, supaya satu kedipan
+                        -- bisa dibedakan dari dua. Dengan begitu tekanan yang
+                        -- terlanjur dobel ketahuan, bukan cuma terasa.
+                        k.umpan[n] = (k.umpan[n] or 0) + 1
                         return
                     end
 
@@ -9932,6 +9961,12 @@ do
         lk.Text = "Konsol : " .. tostring(d.konsol)
         lw.Text = "Warna : " .. tostring(d.warna)
         lt.Text = string.format("Tekan : %d dari %d", d.tekan or 0, d.total or 0)
+        -- Ulangan dan tekanan dobel ikut ditampilkan, karena itulah penyebab
+        -- babak gagal yang paling sulit dilihat dari layar.
+        if (d.ulang or 0) > 0 or (d.dobel or 0) > 0 then
+            lt.Text = lt.Text .. string.format(" . ulang %d, dobel %d",
+                d.ulang or 0, d.dobel or 0)
+        end
         lw.TextColor3 = (d.warna ~= "-") and T.acc or T.dim
         -- Bacaan terakhir yang kurang panjang ikut ditampilkan, supaya kalau
         -- peragaannya macet langsung kelihatan warna ke berapa yang terlewat.
