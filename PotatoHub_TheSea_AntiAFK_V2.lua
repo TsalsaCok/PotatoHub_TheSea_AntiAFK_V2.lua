@@ -4936,6 +4936,11 @@ do
                 return "larian selesai, menunggu portal siap lagi"
             end
             if jaPenuhSelesai or jaSemiSelesai then
+                -- Ekornya dibuang kalau isinya sudah mengatakan hal yang sama,
+                -- supaya tidak berbunyi dua kali dalam satu baris.
+                if string.find(jaPesan, "larian selesai", 1, true) then
+                    return jaPesan
+                end
                 return "selesai, matikan saklarnya" .. ekor
             end
             return "mati" .. ekor
@@ -5104,7 +5109,11 @@ do
                     task.wait(0.5)
                 end
                 if jaTahap > #URUT then
-                    pesan("larian selesai, matikan saklarnya kalau sudah")
+                    -- Jalur penuh berputar sendiri, jadi tidak ada yang perlu
+                    -- dimatikan. Kalimatnya dibedakan supaya panel tidak
+                    -- menyuruh hal yang keliru. Dilaporkan 31 Desember 10:45.
+                    pesan(penuh and "larian selesai, menunggu portal siap lagi"
+                        or "larian selesai, matikan saklarnya kalau sudah")
                     if penuh then jaPenuhSelesai = true end
                     if not penuh then jaSemiSelesai = true end
                 end
