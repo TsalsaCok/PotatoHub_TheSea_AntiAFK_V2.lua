@@ -7902,12 +7902,37 @@ local function ukurPanel()
     pcall(function()
         jauh = game:GetService("GuiService"):IsTenFootInterface()
     end)
+    -- Pembedanya perbandingan sisi, bukan jumlah piksel. Dulu hp dikenali
+    -- dari sisi pendek di bawah 600 titik, dan itu keliru: Roblox Android
+    -- melaporkan piksel sebenarnya, jadi hp 2400 kali 1080 pun sisi
+    -- pendeknya 1080 dan ikut terbaca sebagai tablet. Perbandingan sisi tidak
+    -- terpengaruh kerapatan layar: hp mendatar hampir selalu 1,85 ke atas,
+    -- sering 2,2, sedangkan tablet 1,33 sampai 1,6. Diperbaiki 1 Januari
+    -- 06:15.
+    local nisbah = 1.78
+    pcall(function()
+        local vx, vy = vp.X, vp.Y
+        if type(vx) == "number" and type(vy) == "number" and vy > 0 then
+            nisbah = vx / vy
+            if nisbah < 1 then nisbah = 1 / nisbah end
+        end
+    end)
     local alat = "meja"
     if jauh then
         alat = "tv"
     elseif sentuh then
-        alat = (math.min(vp.X, vp.Y) >= 600) and "tablet" or "hp"
+        alat = (nisbah >= 1.75) and "hp" or "tablet"
     end
+    local paksa = sg:GetAttribute("PaksaAlat")
+    if paksa == "hp" or paksa == "tablet" or paksa == "meja"
+        or paksa == "tv" then
+        alat = paksa
+    end
+    sg:SetAttribute("Nisbah", math.floor(nisbah * 100 + 0.5) / 100)
+    pcall(function()
+        sg:SetAttribute("Layar",
+            math.floor(vp.X) .. " x " .. math.floor(vp.Y))
+    end)
 
     -- Bagian layar yang dipakai, per kelas. Di hp panel hampir selebar layar
     -- karena layarnya memang sempit, di meja cukup separuh supaya
@@ -7957,6 +7982,7 @@ do
     if cam then
         bind(cam:GetPropertyChangedSignal("ViewportSize"), ukurPanel)
     end
+    bind(sg:GetAttributeChangedSignal("PaksaAlat"), ukurPanel)
     bind(Workspace:GetPropertyChangedSignal("CurrentCamera"), function()
         local c = Workspace.CurrentCamera
         if c then bind(c:GetPropertyChangedSignal("ViewportSize"), ukurPanel) end
@@ -11069,6 +11095,15 @@ dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di halaman Utama",
     end, true)
 
 judul(pConfig, "Panel")
+dropdown(pConfig, "Kelas Perangkat",
+    "ukuran huruf ikut sesudah script dimuat ulang",
+    { { "auto", "Auto, dibaca sendiri" }, { "hp", "Paksa HP" },
+      { "tablet", "Paksa Tablet" }, { "meja", "Paksa Laptop" },
+      { "tv", "Paksa Konsol" } },
+    function() return sg:GetAttribute("PaksaAlat") or "auto" end,
+    function(v)
+        sg:SetAttribute("PaksaAlat", (v == "auto") and "" or v)
+    end)
 geser(pConfig, "Transparansi Panel", "0 pekat, 0,9 nyaris tembus pandang",
     0, 0.9, 0.05, function() return UIX.tembus end,
     function(v)
@@ -11157,6 +11192,23 @@ local infoCard = kartu(pConfig, 76)
 teks(infoCard, "ArchHub untuk 100 Days at Sea", 12, T.text, 14, 12, -20, true)
 teks(infoCard, "B menyembunyikan panel, C menyalakan terbang, End unload", 11, T.dim, 14, 32, -20)
 teks(infoCard, "Auto Shot mengirim paket yang bentuknya sama dengan tembakan manual", 11, T.dim, 14, 50, -20)
+
+-- Kelas perangkat yang terbaca, ditampilkan apa adanya. Tanpa ini, menguji
+-- di emulator berarti menebak apakah panel membacanya sebagai hp, tablet,
+-- atau meja. Ditambahkan 1 Januari 06:15.
+do
+    local f = kartu(pConfig, 46)
+    teks(f, "Perangkat yang terbaca", 12, T.dim, 14, 8, -20)
+    local lbl = teks(f, "", 12, T.cool, 14, 24, -20, true)
+    bungkus(f, lbl)
+    repaints[#repaints+1] = function()
+        lbl.Text = string.format("%s  .  %s  .  nisbah %s  .  huruf %s",
+            tostring(sg:GetAttribute("Alat")),
+            tostring(sg:GetAttribute("Layar")),
+            tostring(sg:GetAttribute("Nisbah")),
+            tostring(sg:GetAttribute("Skala")))
+    end
+end
 
 -- Dua baris ini pun dibungkus. Keduanya berdiri di atas pendaftaran tombol
 -- pintas, jadi apa pun yang jatuh di sini ikut membawa tombol B dan C.
