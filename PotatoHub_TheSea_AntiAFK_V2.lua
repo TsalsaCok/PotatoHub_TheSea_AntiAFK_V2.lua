@@ -3483,22 +3483,48 @@ do
             if S.AutoCorrupt then
                 local hp = hrp()
                 for pk, k in pairs(korKonsol) do
-                    if hp and pk and pk.Parent and not k.sibuk
+                    local diam = os.clock() - (k.hidup or 0)
+                    local nganggur = hp and pk and pk.Parent and not k.sibuk
                         and #k.urut == 0
-                        and (os.clock() - (k.hidup or 0)) > KOR_DIAM then
-                        -- Hanya konsol yang benar-benar di dekat pemain,
-                        -- supaya konsol lain di ruangan lain tidak ikut
-                        -- tertekan dari jauh.
+                    -- Laporan 31 Desember 10:41: panel berhenti di "urutan
+                    -- dikirim, menunggu pengumuman" dan tidak bergerak lagi.
+                    -- Lama diamnya sekarang ikut ditulis, supaya kalau macet
+                    -- lagi langsung kelihatan pemancingnya hidup atau tidak,
+                    -- tanpa menebak-nebak.
+                    if nganggur and diam > 3 and diam <= KOR_DIAM then
+                        korPesan = string.format(
+                            "menunggu pengumuman, diam %d detik", math.floor(diam))
+                    end
+                    if nganggur and diam > KOR_DIAM then
                         local pv = pivotOf(pk)
-                        if pv and (pv - hp.Position).Magnitude < 60 then
-                            local pr = korPrompt(pk, 1)
-                            if pr and type(fireproximityprompt) == "function" then
-                                korPesan = "peragaan diam " .. tostring(KOR_DIAM)
-                                    .. " detik, dipancing ulang"
-                                pcall(fireproximityprompt, pr)
-                                k.hidup = os.clock()
-                                k.benar = {}
-                            end
+                        -- Syarat 60 stud dicabut. Dulu pemancing ini diam
+                        -- saja kalau pemainnya terlanjur agak jauh dari
+                        -- konsolnya, dan diamnya tak terbatas. Sekarang
+                        -- kalau jauh ia didekatkan dulu, bukan dibatalkan.
+                        if pv and (pv - hp.Position).Magnitude >= 55 then
+                            korPesan = "peragaan diam, mendekati konsolnya dulu"
+                            pcall(function()
+                                warp(CFrame.new(pv + Vector3.new(0, 4, 6)))
+                            end)
+                            task.wait(0.8)
+                        end
+                        -- Tombol satu tidak selalu ada. Dicoba sampai empat,
+                        -- karena yang penting cuma satu tekanan apa saja
+                        -- supaya peragaannya mau mengulang.
+                        local pr = nil
+                        for n = 1, 4 do
+                            pr = korPrompt(pk, n)
+                            if pr then break end
+                        end
+                        if pr and type(fireproximityprompt) == "function" then
+                            korPesan = "peragaan diam " .. tostring(KOR_DIAM)
+                                .. " detik, dipancing ulang"
+                            pcall(fireproximityprompt, pr)
+                            k.hidup = os.clock()
+                            k.benar = {}
+                        elseif not pr then
+                            korPesan = "peragaan diam, tapi tombolnya tidak ketemu"
+                            k.hidup = os.clock()
                         end
                     end
                 end
