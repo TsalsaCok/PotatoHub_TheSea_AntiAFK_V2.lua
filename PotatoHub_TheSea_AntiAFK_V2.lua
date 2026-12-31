@@ -4211,16 +4211,34 @@ do
         -- saklarnya mati sendiri, karena portalnya memang belum ada saat itu
         -- juga dan tahap ini langsung mengembalikan gagal.
         local portal
+        -- Rekaman 31 Desember 10:28 menangkap portal corrupt KEDUA, di
+        -- IslandContainer.CargoShip, 3500 stud dari base. Dulu yang pertama
+        -- ketemu langsung dipakai, jadi larian bisa saja berangkat ke kapal
+        -- kargo dan kacau seluruhnya. Sekarang yang dipakai portal milik
+        -- pemain sendiri, dikenali dari atribut Owner, dan kalau ada lebih
+        -- dari satu diambil yang terdekat. Portal tanpa pemilik hanya dipakai
+        -- kalau tidak ada satu pun yang beratribut Owner milik pemain.
         local function cari()
+            local uid = LP and LP.UserId
+            local milikD, milik = math.huge, nil
+            local lainD, lain = math.huge, nil
             for _, d in ipairs(Workspace:GetDescendants()) do
                 local nm = string.lower(d.Name)
                 if string.find(nm, "corruptedportal", 1, true)
                     or string.find(nm, "corruptportal", 1, true) then
-                    portal = d
-                    return true
+                    local ow = nil
+                    pcall(function() ow = d:GetAttribute("Owner") end)
+                    local pv = pivotOf(d)
+                    local jr = (hp and pv) and (pv - hp.Position).Magnitude or 0
+                    if uid and ow ~= nil and tostring(ow) == tostring(uid) then
+                        if jr < milikD then milikD, milik = jr, d end
+                    elseif jr < lainD then
+                        lainD, lain = jr, d
+                    end
                 end
             end
-            return false
+            portal = milik or lain
+            return portal ~= nil
         end
         if not cari() then
             pesan("portal corrupt belum ada, ditunggu sampai 60 detik")
@@ -4885,6 +4903,12 @@ do
             local ekor = (jaPesan ~= "mati" and jaPesan ~= "")
                 and (" . " .. jaPesan) or ""
             if jaJalan then return "berhenti, menutup tahap" .. ekor end
+            -- Jalur penuh berputar sendiri sejak 31 Desember 10:30, jadi
+            -- "matikan saklarnya" tidak lagi berlaku untuknya: yang benar ia
+            -- sedang menunggu giliran berikutnya.
+            if S.CorruptRun and jaPenuhSelesai then
+                return "larian selesai, menunggu portal siap lagi"
+            end
             if jaPenuhSelesai or jaSemiSelesai then
                 return "selesai, matikan saklarnya" .. ekor
             end
@@ -4989,7 +5013,45 @@ do
                 end
             end
             if S.CorruptRun and jaPenuhSelesai then
-                -- sudah selesai sekali, tunggu saklarnya dimatikan dulu
+                -- Putaran, permintaan 31 Desember 10:30. Rekaman portal
+                -- membuktikan tidak ada hitung mundur sama sekali: 0,03 detik
+                -- sesudah objek dungeon lenyap, prompt Enter dimatikan dan
+                -- prompt Activate di ACTIVATOR dinyalakan kembali.
+                -- Menyalakan portalnya juga tidak memakan bahan, dipastikan
+                -- pengguna di 10:30. Jadi yang ditunggu bukan jam, melainkan
+                -- dua tanda itu: dungeonnya sudah lenyap, dan ACTIVATOR sudah
+                -- hidup lagi.
+                --
+                -- Dicari di SpawnIsland.Crafted saja, bukan seluruh Workspace,
+                -- karena baris ini dijalankan tiap 0,4 detik dan portal milik
+                -- pemain memang bangunan yang berdiri di sana.
+                local siap = false
+                if akar() == nil then
+                    pcall(function()
+                        local si = Workspace:FindFirstChild("SpawnIsland")
+                        local cr = si and si:FindFirstChild("Crafted")
+                        for _, d in ipairs(cr and cr:GetChildren() or {}) do
+                            if string.find(string.lower(d.Name),
+                                "corruptedportal", 1, true) then
+                                local akt = d:FindFirstChild("ACTIVATOR", true)
+                                local pr = akt and
+                                    akt:FindFirstChildWhichIsA("ProximityPrompt", true)
+                                if pr and pr.Enabled then
+                                    siap = true
+                                    break
+                                end
+                            end
+                        end
+                    end)
+                end
+                if siap then
+                    jaPenuhSelesai = false
+                    jaTahap = 0
+                    pesan("portal siap lagi, larian diulang")
+                    task.wait(1)
+                elseif jaPesan ~= "menunggu portal siap lagi" then
+                    pesan("menunggu portal siap lagi")
+                end
             elseif (S.CorruptRun or semi) and not jaJalan then
                 local penuh = S.CorruptRun
                 jaJalan = true
