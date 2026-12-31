@@ -7828,8 +7828,47 @@ local function ukurPanel()
     local cam = Workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(1366, 768)
     local sentuh = sg:GetAttribute("Sentuh") == true
-    local w = math.clamp(math.floor(vp.X * (sentuh and 0.94 or 0.46)), 300, 700)
-    local h = math.clamp(math.floor(vp.Y * (sentuh and 0.74 or 0.72)), 280, 580)
+
+    -- Kelas perangkat. Pembedanya layar sentuh dan sisi pendek layar: hp
+    -- dalam posisi mendatar sisi pendeknya di bawah 600 titik, tablet di
+    -- atasnya. Konsol dipisah sendiri karena layarnya dilihat dari jauh,
+    -- jadi hurufnya yang paling besar.
+    local jauh = false
+    pcall(function()
+        jauh = game:GetService("GuiService"):IsTenFootInterface()
+    end)
+    local alat = "meja"
+    if jauh then
+        alat = "tv"
+    elseif sentuh then
+        alat = (math.min(vp.X, vp.Y) >= 600) and "tablet" or "hp"
+    end
+
+    -- Bagian layar yang dipakai, per kelas. Di hp panel hampir selebar layar
+    -- karena layarnya memang sempit, di meja cukup separuh supaya
+    -- permainannya masih kelihatan. Pagar atasnya dinaikkan dari 700 jadi
+    -- 1040, karena di monitor lebar panel dulu mentok dan ruangnya terbuang.
+    local bagi = { hp = 0.96, tablet = 0.82, meja = 0.46, tv = 0.66 }
+    local bagiY = { hp = 0.82, tablet = 0.78, meja = 0.72, tv = 0.70 }
+    local w = math.clamp(math.floor(vp.X * bagi[alat]), 280, 1040)
+    local h = math.clamp(math.floor(vp.Y * bagiY[alat]), 260, 760)
+
+    -- Huruf ikut lebar panel, bukan pengali mati. Dulu pengalinya 1,25 apa
+    -- pun layarnya, jadi di panel sempit kalimatnya kehabisan tempat lalu
+    -- terpotong. Layar sentuh ditambah sedikit karena jari butuh sasaran
+    -- yang lebih besar, konsol ditambah banyak karena jarak pandangnya jauh.
+    local skala = math.clamp(w / 560, 0.9, 1.3)
+    if alat == "hp" then
+        skala = skala + 0.1
+    elseif alat == "tablet" then
+        skala = skala + 0.06
+    elseif alat == "tv" then
+        skala = skala + 0.25
+    end
+    sg:SetAttribute("Alat", alat)
+    sg:SetAttribute("Skala", math.clamp(skala, 0.9, 1.6))
+    sg:SetAttribute("Kartu", math.clamp(skala, 0.95, 1.45))
+
     if m:GetAttribute("Lipat") == true then return end
     m.Size = UDim2.fromOffset(w, h)
     local px = math.floor((vp.X - w) / 2)
@@ -8526,6 +8565,9 @@ do
     txt.Size = UDim2.new(1, -40, 1, 0)
     txt.Position = UDim2.fromOffset(30, 0)
     txt.BackgroundTransparency = 1
+    -- Kalimat keadaan bisa panjang, misalnya "peragaan diam, mendekati
+    -- konsolnya dulu". Dulu ujungnya keluar dari panel, sekarang turun baris.
+    txt.TextWrapped = true
     txt.Font = Enum.Font.Gotham
     txt.TextSize = 12
     txt.TextColor3 = T.dim
@@ -8535,6 +8577,30 @@ do
     txt.Parent = kaki
     UIX.kaki, UIX.kakiTxt, UIX.kakiTitik = kaki, txt, titik
     UIX.isi = { side, body, kaki }
+
+    -- Lebar sidebar ikut lebar panel, bukan angka mati. Dulu 150 piksel apa
+    -- pun layarnya, jadi di panel hp yang cuma 300-an piksel ia memakan
+    -- separuh ruang dan nama tabnya terpotong.
+    UIX.tataIsi = function()
+        local lw = 0
+        pcall(function()
+            local a = m.AbsoluteSize.X
+            if type(a) == "number" then lw = a end
+        end)
+        if lw <= 0 then
+            pcall(function()
+                local b = m.Size.X.Offset
+                if type(b) == "number" then lw = b end
+            end)
+        end
+        if lw <= 0 then lw = 640 end
+        local sb = math.clamp(math.floor(lw * 0.24), 86, 180)
+        side.Size = UDim2.new(0, sb, 1, -110)
+        body.Position = UDim2.fromOffset(sb + 18, 60)
+        body.Size = UDim2.new(1, -(sb + 28), 1, -110)
+    end
+    UIX.tataIsi()
+    bind(m:GetPropertyChangedSignal("AbsoluteSize"), UIX.tataIsi)
 end
 
 local pages, tabs = {}, {}
@@ -8804,8 +8870,14 @@ end
 local function kartu(page, tinggi)
     local f = Instance.new("Frame")
     -- ikut naik bersama hurufnya, supaya isinya tidak berdesakan
-    tinggi = math.floor(tinggi * 1.24 + 0.5)
-    if sg:GetAttribute("Sentuh") == true then tinggi = tinggi + 10 end
+    tinggi = math.floor(tinggi * (sg:GetAttribute("Kartu") or 1.24) + 0.5)
+    -- Di hp tambahannya lebih kecil daripada tablet: layarnya pendek, jadi
+    -- kartu yang terlalu tinggi bikin satu layar cuma memuat tiga fitur.
+    if sg:GetAttribute("Alat") == "hp" then
+        tinggi = tinggi + 6
+    elseif sg:GetAttribute("Sentuh") == true then
+        tinggi = tinggi + 10
+    end
     f.Size = UDim2.new(1, 0, 0, tinggi)
     f.BackgroundColor3 = T.card
     f.BackgroundTransparency = UIX.tembus or 0.25
@@ -8859,7 +8931,10 @@ end
 -- ke layar untuk membaca. Faktornya 1,25, jadi judul kartu 13 jadi 16 dan
 -- keterangan 11 jadi 14.
 local function skalaHuruf(size)
-    return math.floor(size * 1.25 + 0.5)
+    -- Pengalinya dihitung ukurPanel dari lebar panel dan kelas perangkatnya.
+    -- 1,25 cuma cadangan kalau atributnya belum sempat ditulis.
+    local s = sg:GetAttribute("Skala") or 1.25
+    return math.max(9, math.floor(size * s + 0.5))
 end
 
 local function teks(parent, txt, size, warna, x, y, w, tebal)
@@ -8924,8 +8999,15 @@ end
 -- saklar on/off, sama gayanya dengan yang di gambar
 local function saklar(page, key, nama, ket)
     local f = kartu(page, ket and 58 or 44)
-    local judulTxt = teks(f, nama, 13, T.text, 14, ket and 10 or 14, -80, true)
-    if ket then ketTeks(f, ket, 14, 30, -80) end
+    -- Judul ikut turun baris kalau namanya panjang, sama seperti
+    -- keterangannya, karena saklar menyisakan ruang paling sempit: 80 piksel
+    -- kanan kartu dipakai tuas on/off. Keterangannya digeser ke bawah batas
+    -- pembungkus judul, supaya ia ikut turun waktu judulnya jadi dua baris.
+    -- Batas itu ikut besar huruf, jadi jaraknya dihitung, bukan angka mati.
+    local dy = math.max(34, skalaHuruf(13) + 18)
+    local judulTxt = bungkus(f, teks(f, nama, 13, T.text, 14,
+        ket and 10 or 14, -80, true), ket and 10 or 14)
+    if ket then ketTeks(f, ket, 14, dy, -80) end
 
     local track = Instance.new("Frame")
     track.Size = UDim2.fromOffset(42, 22)
@@ -9006,8 +9088,15 @@ end
 -- yang bikin panel terasa membingungkan.
 local function saklarVar(page, nama, ket, ambil, pasang)
     local f = kartu(page, ket and 58 or 44)
-    local judulTxt = teks(f, nama, 13, T.text, 14, ket and 10 or 14, -80, true)
-    if ket then ketTeks(f, ket, 14, 30, -80) end
+    -- Judul ikut turun baris kalau namanya panjang, sama seperti
+    -- keterangannya, karena saklar menyisakan ruang paling sempit: 80 piksel
+    -- kanan kartu dipakai tuas on/off. Keterangannya digeser ke bawah batas
+    -- pembungkus judul, supaya ia ikut turun waktu judulnya jadi dua baris.
+    -- Batas itu ikut besar huruf, jadi jaraknya dihitung, bukan angka mati.
+    local dy = math.max(34, skalaHuruf(13) + 18)
+    local judulTxt = bungkus(f, teks(f, nama, 13, T.text, 14,
+        ket and 10 or 14, -80, true), ket and 10 or 14)
+    if ket then ketTeks(f, ket, 14, dy, -80) end
 
     local track = Instance.new("Frame")
     track.Size = UDim2.fromOffset(42, 22)
