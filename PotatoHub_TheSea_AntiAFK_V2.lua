@@ -4527,7 +4527,18 @@ do
             if keluar.Magnitude < 0.5 then return end
             keluar = keluar.Unit
             local samping = Vector3.new(-keluar.Z, 0, keluar.X)
-            local titik = pos + keluar * 7 + samping * 7 + Vector3.new(0, 4, 0)
+            -- Dulu 7 dan 7, yang berarti 9,9 stud dari titik tengah
+            -- tombolnya. Rekaman dump_peragaan 31 Desember 15:40 menunjukkan
+            -- MaxActivationDistance tiap prompt tombol cuma 10 stud, dan
+            -- tombolnya sendiri tersebar beberapa stud dari titik tengah itu.
+            -- Jadi berdiri 9,9 stud membuat sebagian tombol berada di luar
+            -- jangkauan, dan tekanan ke tombol itu ditolak diam-diam. Itu
+            -- yang dilaporkan 31 Desember 16:49: peragaan terbaca 9 warna
+            -- tapi gagal di tekanan keenam sampai kedelapan.
+            --
+            -- Sekarang 4 dan 4, yaitu 5,7 stud, jadi seluruh tombol pasti di
+            -- dalam jangkauan. Serongnya tetap terasa.
+            local titik = pos + keluar * 4 + samping * 4 + Vector3.new(0, 4, 0)
             berdiri = CFrame.lookAt(titik,
                 Vector3.new(pos.X, titik.Y, pos.Z))
         end)
