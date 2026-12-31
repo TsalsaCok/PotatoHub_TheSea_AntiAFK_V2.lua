@@ -3143,6 +3143,24 @@ do
         return pr
     end
 
+    -- Temuan 31 Desember 15:40, dari rekaman dump_peragaan di ConsolePuzzle3.
+    -- Ini penemuan terpenting soal teka-teki ini sejauh ini.
+    --
+    -- Game sendiri memberi tahu kapan giliran menekan. Keempat prompt tombol
+    -- dimatikan selama peragaan berjalan, dan dinyalakan serentak begitu
+    -- peragaannya habis. Di rekaman: menyala di 0,62, pemain menekan di 2,52,
+    -- lalu dimatikan lagi di 2,97 berbarengan dengan pengumuman hijau.
+    -- Menyala lagi di 6,77 sesudah peragaan babak berikutnya selesai.
+    --
+    -- Jadi tidak perlu menebak kapan peragaan selesai lewat lamanya sunyi.
+    -- Tandanya tegas, datang dari game, dan tidak bisa salah.
+    local function korGiliran(p)
+        local b = p:FindFirstChild("Buttons")
+        local b1 = b and b:FindFirstChild("1")
+        local pr = b1 and b1:FindFirstChildWhichIsA("ProximityPrompt", true)
+        return pr ~= nil and pr.Enabled == true
+    end
+
     local function korPrompt(p, n)
         local btns = p:FindFirstChild("Buttons")
         local b = btns and btns:FindFirstChild(tostring(n))
@@ -3173,7 +3191,15 @@ do
             end
             pcall(fireproximityprompt, pr)
             korPapan.tekan = korPapan.tekan + 1
-            task.wait(0.7)
+            -- Pemain menekan berjarak 0,70 detik di rekaman dan diterima
+            -- semua, jadi 0,45 detik masih longgar. Yang menutup jendelanya
+            -- game sendiri, bukan kita.
+            task.wait(0.45)
+            -- Tombolnya dimatikan game begitu urutannya dianggap lengkap.
+            -- Kalau itu terjadi sebelum daftar kita habis, meneruskan
+            -- menekan cuma menumpuk tekanan yang tidak dihitung, jadi
+            -- berhenti di sini.
+            if not korGiliran(p) then return true end
         end
         return true
     end
@@ -3240,13 +3266,17 @@ do
                         k.umum = false
                     end
 
-                    -- Kita sendiri yang sedang menekan, jadi ini kedipan
-                    -- umpan balik tekanan, bukan peragaan.
-                    if k.sibuk then
-                        -- Dulu yang disimpan cap waktunya. Sejak 31 Desember
-                        -- 14:37 yang disimpan hitungannya, supaya satu kedipan
-                        -- bisa dibedakan dari dua. Dengan begitu tekanan yang
-                        -- terlanjur dobel ketahuan, bukan cuma terasa.
+                    -- Nyala hanya dihitung sebagai peragaan kalau tombolnya
+                    -- sedang mati. Kalau tombolnya hidup, berarti ini giliran
+                    -- menekan, dan nyala yang muncul adalah umpan balik
+                    -- tekanan, bukan langkah peragaan.
+                    --
+                    -- Di rekaman 31 Desember 15:40 keduanya memang kembar:
+                    -- sama-sama tembus 0,00 lalu balik ke 0,90. Bedanya cuma
+                    -- lamanya, 0,10 detik untuk tekanan dan 0,60 detik untuk
+                    -- peragaan, dan mengukur lama itu rapuh waktu klien
+                    -- tersendat. Keadaan tombol tidak rapuh.
+                    if korGiliran(p) then
                         k.umpan[n] = (k.umpan[n] or 0) + 1
                         return
                     end
@@ -3336,10 +3366,10 @@ do
         local k = korDengar(p)
         if k.sibuk or #k.urut == 0 then return end
 
-        -- Peragaannya dianggap selesai kalau sudah 1,5 detik tidak ada nyala
-        -- baru. Jarak antar nyala terukur 0,95 detik, jadi 1,5 detik sudah
-        -- melewatinya dengan selisih yang cukup.
-        if (os.clock() - k.akhir) <= 1.5 then return end
+        -- Menunggu giliran, bukan menunggu sunyi. Tombol yang dinyalakan
+        -- game adalah tanda peragaannya sudah habis, dan itu jauh lebih
+        -- tegas daripada mengukur berapa lama tidak ada nyala baru.
+        if not korGiliran(p) then return end
 
         local urut = k.urut
         k.urut = {}
