@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.8.1"
+local VERSI = "2.9.0"
 local UBAHAN = {
+"Tombol melayang bisa digeser sendiri, dan Fly kembali di sampingnya",
 "Jarak ikon ke nama di Akses Cepat jadi angka pasti, bukan spasi",
 "Akses Cepat: ikon per fitur, keadaan terbaca sekilas, urut per kategori",
-"Lebar Panel terpisah dari Skala Panel",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -9690,35 +9690,118 @@ end
 end)
 end
 do
-local fg = Instance.new("Frame")
-fg.Size = UDim2.fromOffset(88, 88)
-fg.Position = UDim2.new(1, -110, 1, -180)
-fg.BackgroundTransparency = 1
-fg.Active = true
-fg.Draggable = true
-fg.Parent = sg
-local baseBtn = Instance.new("TextButton")
-baseBtn.Size = UDim2.fromScale(1, 1)
-baseBtn.BackgroundColor3 = T.card
-baseBtn.BackgroundTransparency = 0.15
-baseBtn.BorderSizePixel = 0
-baseBtn.AutoButtonColor = false
-baseBtn.Font = Enum.Font.GothamBold
-baseBtn.TextSize = 15
-baseBtn.TextColor3 = T.text
-baseBtn.Text = "TP\nBASE"
-baseBtn.Parent = fg
-Instance.new("UICorner", baseBtn).CornerRadius = UDim.new(1, 0)
-local st = Instance.new("UIStroke", baseBtn)
-st.Color = T.acc
+AUX.layangkan = function(f)
+local geser, awal, mula = false, nil, nil
+local function jepit()
+local cam = Workspace.CurrentCamera
+local vp = cam and cam.ViewportSize or Vector2.new(1366, 768)
+local w = f.AbsoluteSize.X
+local h = f.AbsoluteSize.Y
+if w <= 0 then w = f.Size.X.Offset end
+if h <= 0 then h = f.Size.Y.Offset end
+local x = math.clamp(f.Position.X.Offset, 4,
+math.max(4, math.floor(vp.X) - w - 4))
+local y = math.clamp(f.Position.Y.Offset, 4,
+math.max(4, math.floor(vp.Y) - h - 4))
+f.Position = UDim2.fromOffset(x, y)
+end
+f.InputBegan:Connect(function(i)
+if i.UserInputType == Enum.UserInputType.MouseButton1
+or i.UserInputType == Enum.UserInputType.Touch then
+geser, awal, mula = true, i.Position, f.Position
+end
+end)
+f.InputEnded:Connect(function(i)
+if i.UserInputType == Enum.UserInputType.MouseButton1
+or i.UserInputType == Enum.UserInputType.Touch then
+geser = false
+jepit()
+end
+end)
+bind(UIS.InputChanged, function(i)
+if not geser then return end
+if i.UserInputType ~= Enum.UserInputType.MouseMovement
+and i.UserInputType ~= Enum.UserInputType.Touch then return end
+local d = i.Position - awal
+if math.abs(d.X) + math.abs(d.Y) > 4 then
+f:SetAttribute("GeserT", os.clock())
+f:SetAttribute("Digeser", true)
+end
+f.Position = UDim2.fromOffset(mula.X.Offset + d.X,
+mula.Y.Offset + d.Y)
+jepit()
+end)
+return jepit
+end
+AUX.habisGeser = function(f)
+return (os.clock() - (f:GetAttribute("GeserT") or 0)) < 0.2
+end
+local function bulat(ukuran, warna)
+local b = Instance.new("TextButton")
+b.Size = UDim2.fromOffset(ukuran, ukuran)
+b.BackgroundColor3 = T.card
+b.BackgroundTransparency = 0.15
+b.BorderSizePixel = 0
+b.AutoButtonColor = false
+b.Font = Enum.Font.GothamBold
+b.TextSize = 15
+b.TextColor3 = T.text
+b.Active = true
+b.Parent = sg
+Instance.new("UICorner", b).CornerRadius = UDim.new(1, 0)
+local st = Instance.new("UIStroke", b)
+st.Color = warna
 st.Thickness = 2
+return b, st
+end
+local baseBtn = bulat(88, T.acc)
+baseBtn.Name = "LayangBase"
+baseBtn.Text = "TP\nBASE"
+local flyBtn, flySt = bulat(88, T.off)
+flyBtn.Name = "LayangFly"
+flyBtn.Text = "FLY"
+local jepitBase = AUX.layangkan(baseBtn)
+local jepitFly = AUX.layangkan(flyBtn)
+local function tataAwal()
+local cam = Workspace.CurrentCamera
+local vp = cam and cam.ViewportSize or Vector2.new(1366, 768)
+local x = math.floor(vp.X) - 110
+if baseBtn:GetAttribute("Digeser") ~= true then
+baseBtn.Position = UDim2.fromOffset(x, math.floor(vp.Y) - 180)
+jepitBase()
+end
+if flyBtn:GetAttribute("Digeser") ~= true then
+flyBtn.Position = UDim2.fromOffset(x, math.floor(vp.Y) - 286)
+jepitFly()
+end
+end
+tataAwal()
+do
+local cam = Workspace.CurrentCamera
+if cam then
+bind(cam:GetPropertyChangedSignal("ViewportSize"), tataAwal)
+end
+end
 baseBtn.MouseButton1Click:Connect(function()
+if AUX.habisGeser(baseBtn) then return end
 local ok = returnToBase()
 baseBtn.Text = ok and AUX.tr("PULANG") or AUX.tr("BELUM\nTERCATAT")
 task.delay(2, function()
 if baseBtn and baseBtn.Parent then baseBtn.Text = "TP\nBASE" end
 end)
 end)
+flyBtn.MouseButton1Click:Connect(function()
+if AUX.habisGeser(flyBtn) then return end
+S.Fly = not S.Fly
+if UIX.hitungSeksi then pcall(UIX.hitungSeksi) end
+if UIX.lepasMode then pcall(UIX.lepasMode) end
+end)
+repaints[#repaints+1] = function()
+local on = S.Fly == true
+flySt.Color = on and T.ok or T.off
+flyBtn.TextColor3 = on and T.text or T.dim
+flyBtn.BackgroundColor3 = on and T.card:Lerp(T.ok, 0.25) or T.card
+end
 end
 task.spawn(function()
 while alive do
