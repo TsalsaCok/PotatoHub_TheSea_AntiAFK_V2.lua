@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.17.1"
+local VERSI = "2.17.2"
 local UBAHAN = {
+"Kartu Tahap Galeon kini menyebut apa yang benar-benar dilihat klien",
 "Auto Galeon dari base: titik geladak kini terbaca, karakter benar berpindah",
 "Peragaan konsol kini disimak sejak pintu gate terbuka, tidak perlu dipancing",
-"Di HP, sapuan gulir di atas rel slider tidak lagi menggeser nilainya",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -4636,6 +4636,38 @@ GAL.jamTampil = function()
 if not GAL.on then return "-" end
 return GAL.jam()
 end
+GAL.diagnosa = function()
+local ic = Workspace:FindFirstChild("IslandContainer")
+local g = ic and ic:FindFirstChild("GhostGalleon") or nil
+local kelas, anak, bagian = "-", "-", "-"
+if g then
+pcall(function() kelas = g.ClassName end)
+pcall(function() anak = tostring(#g:GetChildren()) end)
+local bp = g:FindFirstChildWhichIsA("BasePart", true)
+bagian = bp and bp.Name or "tidak ada"
+end
+return string.format("%s . %s . %s anak . bagian %s",
+ic and "wadah ada" or "wadah tidak ada",
+g and ("galeon ada, " .. tostring(kelas)) or "galeon tidak ada",
+tostring(anak), tostring(bagian))
+end
+GAL.diagnosa2 = function()
+local ic = Workspace:FindFirstChild("IslandContainer")
+local g = ic and ic:FindFirstChild("GhostGalleon") or nil
+local pv = g and GAL.titik(g) or nil
+local pivot = pv and string.format("%d, %d, %d",
+math.floor(pv.X), math.floor(pv.Y), math.floor(pv.Z)) or "gagal"
+local jarak = "-"
+local hp = hrp()
+if hp and pv then
+jarak = string.format("%d st", math.floor((pv - hp.Position).Magnitude))
+end
+local str, rad = "?", "?"
+pcall(function() str = Workspace.StreamingEnabled and "hidup" or "mati" end)
+pcall(function() rad = tostring(Workspace.StreamingTargetRadius) end)
+return string.format("pivot %s . jarak %s . streaming %s r%s",
+pivot, jarak, str, rad)
+end
 GAL.stop = function()
 GAL.on = false
 GAL.jalan = false
@@ -7559,6 +7591,8 @@ AUX.EN = {
 "on phones, a scroll swipe over a slider track no longer moves its value",
 ["Auto Galeon dari base: titik geladak kini terbaca, karakter benar berpindah"] =
 "Auto Galleon from base: the deck point now resolves, the character really moves",
+["Kartu Tahap Galeon kini menyebut apa yang benar-benar dilihat klien"] =
+"the Galleon Stage card now states what the client actually sees",
 ["kapalnya ada tapi titik geladaknya belum terbaca"] =
 "the ship is there but its deck point cannot be read yet",
 ["teleport ke geladak tidak mendarat, mengulang"] =
@@ -8839,10 +8873,12 @@ tombol(pCorrupt, "    Rekam Petak Pemicu Boss",
 "berdiri di petak pemicu boss, lalu tekan",
 function() GAL.rekamBoss() end)
 do
-local f = kartu(pCorrupt, 62)
+local f = kartu(pCorrupt, 96)
 teks(f, "Tahap Galeon", 12, T.dim, 14, 8, -20)
 local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
 local jam = teks(f, "Sisa waktu : -", 11, T.dim, 14, 42, -20)
+local d1 = teks(f, "-", 11, T.dim, 14, 58, -20)
+local d2 = teks(f, "-", 11, T.dim, 14, 74, -20)
 bungkus(f, lbl)
 bungkus(f, jam)
 repaints[#repaints+1] = function()
@@ -8850,6 +8886,8 @@ local t = GAL.keadaan and GAL.keadaan() or "mati"
 lbl.Text = t
 lbl.TextColor3 = (t == "mati") and T.dim or T.acc
 jam.Text = AUX.tr("Sisa waktu : ") .. (GAL.jamTampil and GAL.jamTampil() or "-")
+d1.Text = GAL.diagnosa and GAL.diagnosa() or "-"
+d2.Text = GAL.diagnosa2 and GAL.diagnosa2() or "-"
 end
 end
 judul(pMaterial, "Tas")
