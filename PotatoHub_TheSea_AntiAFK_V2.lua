@@ -1,4 +1,12 @@
-if getgenv().__POTATO_SEA then pcall(getgenv().__POTATO_SEA.u) end
+-- Baris pembersih sesi sebelumnya. Dipagari 1 Januari 13:35: dulu getgenv
+-- dipanggil telanjang di baris pertama, jadi executor yang tidak punya fungsi
+-- itu membunuh seluruh script sebelum satu baris pun sempat jalan, dan yang
+-- terlihat pengguna cuma panel yang tidak muncul.
+pcall(function()
+    if typeof(getgenv) ~= "function" then return end
+    local g = getgenv()
+    if g and g.__POTATO_SEA then pcall(g.__POTATO_SEA.u) end
+end)
 
 local Players   = game:GetService("Players")
 local RunS      = game:GetService("RunService")
@@ -7,15 +15,66 @@ local CS        = game:GetService("CollectionService")
 local Workspace = game:GetService("Workspace")
 local LP        = Players.LocalPlayer
 
+-- Wadah tempat GUI ditempelkan. Dulu satu baris di empat tempat: gethui kalau
+-- ada, kalau tidak CoreGui. Dua kelemahannya baru terlihat waktu panel tidak
+-- muncul sama sekali di Delta, dilaporkan 1 Januari 13:33, padahal di executor
+-- lain muncul.
+--
+--   1. gethui() dipanggil di luar pcall. Executor yang punya nama fungsinya
+--      tapi melemparnya saat dipanggil membunuh seluruh script tepat di baris
+--      itu, sebelum satu pun bagian panel lahir. Dan karena baris itu berdiri
+--      di atas segalanya, tidak ada apa pun yang tersisa untuk dilihat.
+--   2. Tidak ada cadangan PlayerGui. Di executor yang menolak menempelkan
+--      ScreenGui ke CoreGui, CoreGui jalan buntu, dan panelnya memang tidak
+--      akan pernah terlihat. PlayerGui hampir selalu boleh, karena ia milik
+--      pemainnya sendiri, cuma ia ikut hilang saat karakter lahir ulang. Itu
+--      sebabnya ia cadangan terakhir, bukan pilihan pertama.
+--
+-- Ketiganya sekarang dicoba berurutan, tiap percobaan dibungkus pcall, dan
+-- keberhasilannya diperiksa dengan membaca Parent kembali, bukan dengan
+-- menganggap pcall yang tidak melempar berarti berhasil. Yang berhasil dicatat,
+-- jadi kartu Info bisa menyebutkan wadah mana yang dipakai.
+local WADAH = { nama = "belum dicoba" }
+local function tempel(gui)
+    local calon = {}
+    if typeof(gethui) == "function" then
+        local ok, h = pcall(gethui)
+        if ok and typeof(h) == "Instance" then
+            calon[#calon+1] = { "gethui", h }
+        end
+    end
+    local okc, cg = pcall(game.GetService, game, "CoreGui")
+    if okc and typeof(cg) == "Instance" then
+        calon[#calon+1] = { "CoreGui", cg }
+    end
+    local pg = nil
+    pcall(function()
+        pg = LP and (LP:FindFirstChildOfClass("PlayerGui")
+            or LP:WaitForChild("PlayerGui", 5))
+    end)
+    if typeof(pg) == "Instance" then
+        calon[#calon+1] = { "PlayerGui", pg }
+    end
+    for _, c in ipairs(calon) do
+        local ok = pcall(function() gui.Parent = c[2] end)
+        if ok and gui.Parent == c[2] then
+            WADAH.nama = c[1]
+            return c[1]
+        end
+    end
+    WADAH.nama = "gagal, " .. tostring(#calon) .. " calon dicoba"
+    return nil
+end
+
 -- Nomor versi. Loader memakai ?v= os.time(), jadi tiap pemain selalu dapat
 -- berkas terbaru tanpa menyadarinya. Tanpa nomor yang terlihat, laporan bug
 -- tidak bisa dilacak ke berkas mana, dan pemain tidak punya tanda bahwa
 -- script ini masih dirawat. Ditambahkan 1 Januari 08:55.
-local VERSI = "2.2.2"
+local VERSI = "2.3.0"
 local UBAHAN = {
+    "Panel dicoba ke gethui, CoreGui, lalu PlayerGui, masing-masing aman",
+    "Baris judul dirapikan, tiga tindihan di dalamnya dibereskan",
     "Tiga kartu baru tidak lagi menimpa kartu di bawahnya",
-    "Sela ikon ke tulisan dilebarkan, di tab dan di judul seksi",
-    "Ikon tiap tab dan tiap judul seksi, digambar dari Frame",
 }
 
 local W  = Color3.fromRGB(255,255,255)
@@ -505,7 +564,7 @@ task.spawn(function()
             if not espBoard or not espBoard.Parent then
                 espBoard = Instance.new("Folder")
                 espBoard.Name = "PotatoESP"
-                espBoard.Parent = (typeof(gethui)=="function") and gethui() or game:GetService("CoreGui")
+                tempel(espBoard)
             end
             local hp = hrp(); if not hp then return end
 
@@ -961,8 +1020,7 @@ task.spawn(function()
             if not IKAN.board or not IKAN.board.Parent then
                 IKAN.board = Instance.new("Folder")
                 IKAN.board.Name = "PotatoIkan"
-                IKAN.board.Parent = (typeof(gethui) == "function") and gethui()
-                    or game:GetService("CoreGui")
+                tempel(IKAN.board)
             end
             IKAN.pasangPing()
             local hp = hrp(); if not hp then return end
@@ -1201,8 +1259,7 @@ task.spawn(function()
             if not IKAN.board or not IKAN.board.Parent then
                 IKAN.board = Instance.new("Folder")
                 IKAN.board.Name = "PotatoIkan"
-                IKAN.board.Parent = (typeof(gethui) == "function") and gethui()
-                    or game:GetService("CoreGui")
+                tempel(IKAN.board)
             end
             local hp = hrp()
             if not hp then return end
@@ -7925,7 +7982,6 @@ local function pasangIkon(img, selesai)
     end)
 end
 
-local hui = (typeof(gethui)=="function") and gethui() or game:GetService("CoreGui")
 local sg = Instance.new("ScreenGui")
 sg.Name = "ArchHub"
 sg.ResetOnSpawn = false
@@ -7934,7 +7990,7 @@ sg.DisplayOrder = 999
 -- Daftar pilihan yang mengambang perlu urutan gambar yang dihitung antar
 -- saudara, supaya satu cabang bisa naik di atas cabang lain.
 sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-sg.Parent = hui
+tempel(sg)
 
 local m = Instance.new("Frame")
 m.Size = UDim2.fromOffset(640, 524)
@@ -8340,7 +8396,14 @@ end
 
 local tt = Instance.new("TextLabel")
 tt.Size = UDim2.fromOffset(140, skalaHuruf(18) + 6)
-tt.Position = UDim2.fromOffset(56, 9)
+-- Naik dari y 9 ke 5, dan baris versi di bawahnya turun dari 28 ke 30.
+-- Keduanya mulai di x yang sama, dan kotak label selalu lebih tinggi daripada
+-- hurufnya: judul setinggi 20 di kotak 26 menempati y 12 sampai 32, sedangkan
+-- versi setinggi 15 di kotak 19 menempati 30 sampai 45. Jadi huruf keduanya
+-- bertindih dua piksel, cukup untuk membuat ekor huruf judul menyentuh baris di
+-- bawahnya. Sesudah digeser selanya empat piksel, dan kaki blok ini di y 49,
+-- masih di dalam baris judul yang tingginya 52. Diperbaiki 1 Januari 13:27.
+tt.Position = UDim2.fromOffset(56, 5)
 tt.BackgroundTransparency = 1
 tt.Font = Enum.Font.GothamBold
 tt.TextSize = skalaHuruf(18)
@@ -8359,14 +8422,23 @@ end
 local ver = Instance.new("TextLabel")
 -- Lebarnya dipendekkan supaya tidak menyelip di bawah kotak cari, yang mulai
 -- di x 222. Dilaporkan 30 Desember 17:03.
-ver.Size = UDim2.fromOffset(112, skalaHuruf(13) + 4)
-ver.Position = UDim2.fromOffset(56, 28)
+--
+-- Dilebarkan ke 160 dan dipagari TextTruncate 1 Januari 13:27. Nomor versi
+-- ditambahkan ke baris ini pagi tadi tanpa memeriksa lebarnya, dan tulisan
+-- sepanjang itu tidak berhenti di tepi kotaknya sendiri: ia terus tergambar
+-- menembus lencana keadaan di x 176 dan kotak cari di x 222. Kotaknya berhenti
+-- di 216, jadi sekarang selisihnya tidak bisa lagi jadi tumpang tindih, cuma
+-- tulisan yang terpotong. Versinya ditaruh di depan karena itu bagian yang
+-- dipakai saat ada laporan bug, jadi bagian itu yang selamat kalau terpotong.
+ver.Size = UDim2.fromOffset(160, skalaHuruf(13) + 4)
+ver.Position = UDim2.fromOffset(56, 30)
 ver.BackgroundTransparency = 1
 ver.Font = Enum.Font.Gotham
 ver.TextSize = skalaHuruf(13)
 ver.TextColor3 = T.dim
 ver.TextXAlignment = Enum.TextXAlignment.Left
-ver.Text = "100 Days at Sea  .  v" .. VERSI
+ver.TextTruncate = Enum.TextTruncate.AtEnd
+ver.Text = "v" .. VERSI .. "  .  100 Days at Sea"
 ver.Parent = bar
 
 -- Satu tabel untuk keadaan tampilan, supaya tidak menambah banyak local.
@@ -8576,10 +8648,18 @@ end
 -- Pojok kanan atas disisakan satu tombol x saja, permintaan 1 Januari 02:17.
 -- Lencana keadaan tidak dibuang, cuma pindah ke bawah judul, karena isinya
 -- masih dipakai: ia menghitung berapa fitur yang sedang hidup.
+--
+-- Dipindah ke kanan kotak cari 1 Januari 13:27. Di x 176 ia selebar 80, jadi
+-- ujungnya di 256, sedangkan kotak cari mulai di 222 dan tingginya menutup
+-- y 12 sampai 46. Keduanya menindih di petak x 222 sampai 256, dan waktu
+-- lencana berdenyut ia melebar ke 88 sehingga tindihannya bertambah. Ini sudah
+-- begitu sejak sebelum pekerjaan hari ini, cuma belum pernah terlihat karena
+-- lencananya pendek dan latarnya sama-sama gelap. Sekarang ia berdiri di 440,
+-- di ruang kosong antara kotak cari dan tombol kecilkan di 801.
 local liveBadge = Instance.new("TextLabel")
 liveBadge.Size = UDim2.fromOffset(80, 18)
-liveBadge.AnchorPoint = Vector2.new(0, 0)
-liveBadge.Position = UDim2.fromOffset(176, 28)
+liveBadge.AnchorPoint = Vector2.new(0, 0.5)
+liveBadge.Position = UDim2.fromOffset(440, 29)
 liveBadge.BackgroundColor3 = T.card
 liveBadge.Font = Enum.Font.GothamBold
 liveBadge.TextSize = skalaHuruf(11)
@@ -11701,12 +11781,18 @@ do
     teks(f, "Perangkat yang terbaca", 12, T.dim, 14, 8, -20)
     local lbl = teks(f, "", 12, T.cool, 14, 24, -20, true)
     bungkus(f, lbl)
+    -- Wadah GUI ikut ditampilkan. Kalau suatu saat panel tidak muncul di
+    -- executor tertentu, baris inilah yang menjawab sampai mana ia berhasil:
+    -- gethui, CoreGui, PlayerGui, atau tidak satu pun. Ditambahkan
+    -- 1 Januari 13:35.
     repaints[#repaints+1] = function()
         lbl.Text = string.format(
-            "%s  .  %s  .  kanvas 883 x 760  .  diperkecil %s kali",
+            "%s  .  %s  .  kanvas 883 x 760  .  diperkecil %s kali"
+            .. "  .  wadah %s",
             tostring(sg:GetAttribute("Alat")),
             tostring(sg:GetAttribute("Layar")),
-            tostring(sg:GetAttribute("Muat")))
+            tostring(sg:GetAttribute("Muat")),
+            tostring(WADAH.nama))
     end
 end
 
@@ -12013,7 +12099,7 @@ do
                 if x.Parent and minta then
                     minta = false
                     x.Text = "X"
-                    ver.Text = "100 Days at Sea  .  v" .. VERSI
+                    ver.Text = "v" .. VERSI .. "  .  100 Days at Sea"
                 end
             end)
             return
