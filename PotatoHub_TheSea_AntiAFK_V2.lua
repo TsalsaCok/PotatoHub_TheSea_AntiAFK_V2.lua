@@ -7,6 +7,17 @@ local CS        = game:GetService("CollectionService")
 local Workspace = game:GetService("Workspace")
 local LP        = Players.LocalPlayer
 
+-- Nomor versi. Loader memakai ?v= os.time(), jadi tiap pemain selalu dapat
+-- berkas terbaru tanpa menyadarinya. Tanpa nomor yang terlihat, laporan bug
+-- tidak bisa dilacak ke berkas mana, dan pemain tidak punya tanda bahwa
+-- script ini masih dirawat. Ditambahkan 1 Januari 08:55.
+local VERSI = "2.1.0"
+local UBAHAN = {
+    "Mode Cepat di halaman Utama, empat kombinasi sekali ketuk",
+    "Status menyebut sebab fitur tersendat, tidak lagi \"siap\"",
+    "Seksi Pintasan berisi enam tombol pintas yang sebenarnya",
+}
+
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
 local R  = Color3.fromRGB(255,90,90)
@@ -8309,7 +8320,7 @@ ver.Font = Enum.Font.Gotham
 ver.TextSize = skalaHuruf(13)
 ver.TextColor3 = T.dim
 ver.TextXAlignment = Enum.TextXAlignment.Left
-ver.Text = "100 Days at Sea"
+ver.Text = "100 Days at Sea  .  v" .. VERSI
 ver.Parent = bar
 
 -- Satu tabel untuk keadaan tampilan, supaya tidak menambah banyak local.
@@ -8348,7 +8359,71 @@ UIX.nama = {
     AutoScrap = "Auto Scrap", AutoBakar = "Auto Bakar",
     LadangGoo = "Ladang Goo", NoClip = "No Clip",
 }
+
+-- Mode Cepat. Akses Cepat di bawahnya menyalakan fitur satu per satu, dan itu
+-- sudah benar untuk yang hafal isinya. Yang belum terjawab: pemain baru tidak
+-- tahu fitur mana yang harus hidup bersamaan. Contoh paling sering, Auto Shot
+-- dinyalakan sendirian lalu mati karena Auto Heal ada di halaman lain dan tidak
+-- terpikir. Mode adalah satu lapis di atasnya: kombinasi yang sudah benar,
+-- sekali ketuk. Ditambahkan 1 Januari 08:55.
+--
+-- Tiga fitur bertahan hidup ikut di semua mode, karena itu yang paling sering
+-- dilupakan dan paling murah untuk selalu dinyalakan.
+UIX.mode = {
+    { id = "afk", nama = "AFK Aman", ket = "bertahan hidup, tidak bergerak",
+      isi = { "AntiAFK", "AutoHeal", "AutoEat", "AntiLag", "BoostFPS" } },
+    { id = "tani", nama = "Farming Bahan", ket = "peti, bahan, ESP barang",
+      tab = "material",
+      isi = { "AntiAFK", "AutoHeal", "AutoEat", "Chest", "AutoCollect",
+              "AutoSack", "AutoScrap", "ESP", "AntiLag" },
+      -- ESP disempitkan ke barang. Menyalakan semua target saat farming cuma
+      -- memenuhi layar dengan makhluk yang tidak sedang dicari.
+      esp = { EspLoot = true, EspPeti = true,
+              EspMakhluk = false, EspBoss = false } },
+    { id = "perang", nama = "Tempur", ket = "auto shot, ESP makhluk",
+      tab = "combat",
+      isi = { "AntiAFK", "AutoHeal", "AutoEat", "AutoShot", "ExploitWeapon",
+              "AntiLag", "ESP" },
+      esp = { EspLoot = false, EspPeti = false,
+              EspMakhluk = true, EspBoss = true } },
+    { id = "ikan", nama = "Mancing", ket = "umpan dan pencari ikan",
+      tab = "hidup",
+      -- No Fog ikut karena memancing berarti memandang jauh ke laut.
+      isi = { "AntiAFK", "AutoHeal", "AutoEat", "AutoFish", "FishESP",
+              "NoFog" } },
+}
+UIX.modeAktif = nil
+
+-- Dipanggil dari mana pun saklar diubah sendiri oleh pemain. Mode tidak
+-- berpura-pura masih aktif sesudah isinya digeser: labelnya berubah jadi
+-- "ubahan sendiri". Satu baris ini lebih jujur daripada menghitung ulang
+-- apakah keadaan sekarang masih cocok dengan salah satu mode.
+UIX.lepasMode = function()
+    if UIX.modeAktif ~= nil then
+        UIX.modeAktif = nil
+        if UIX.segarMode then pcall(UIX.segarMode) end
+    end
+end
+-- Keadaan diam yang sebenarnya penghalang. Selama fiturnya mati, diamnya
+-- memang tidak berarti apa-apa dan tetap dibaca "siap". Begitu fiturnya hidup,
+-- diamnya punya sebab, dan sebab itulah yang ditampilkan.
+--
+-- Tanpa pembedaan ini Auto Shot dengan tangan kosong terbaca "siap": tuasnya
+-- hijau, statusnya siap, dan tidak ada yang terjadi. Dari sisi pemain itu tidak
+-- bisa dibedakan dari script yang rusak, dan itulah bentuk laporan bug palsu
+-- yang paling sering masuk. Peredaman kalimatnya sendiri tetap, yang keliru
+-- cuma satu hal: keadaan diam dulu diperlakukan sama, baik fiturnya hidup
+-- maupun mati. Ditambahkan 1 Januari 08:55.
+UIX.sebab = {
+    ["tidak ada senjata"]    = { "AutoShot", "Auto Shot menunggu senjata di tangan" },
+    ["senjata sibuk"]        = { "AutoShot", "Auto Shot menunggu senjata siap" },
+    ["tidak ada musuh"]      = { "AutoShot", "Auto Shot tidak menemukan musuh dalam jarak" },
+    ["tangan manual"]        = { "AutoShot", "Auto Shot berhenti, tangan dipakai manual" },
+    ["pegang Old Sack dulu"] = { "AutoSack", "Auto Sack menunggu Old Sack di tangan" },
+}
 UIX.modeTampil = function()
+    local sb = UIX.sebab[mode]
+    if sb and S[sb[1]] == true then return sb[2] end
     if UIX.diam[mode] then return "siap" end
     return mode
 end
@@ -8398,6 +8473,7 @@ do
                         S[key] = false
                         say("%s dimatikan lewat chip", UIX.nama[key] or key)
                         if UIX.repaintAll then UIX.repaintAll() end
+                        if UIX.lepasMode then UIX.lepasMode() end
                         UIX.segarChip()
                     end
                 end)
@@ -9392,6 +9468,7 @@ local function saklar(page, key, nama, ket)
         S[key] = not S[key]
         cat()
         if UIX.hitungSeksi then UIX.hitungSeksi() end
+        if UIX.lepasMode then UIX.lepasMode() end
     end)
     repaints[#repaints+1] = cat
 
@@ -9925,6 +10002,135 @@ UIX.terapkan = function()
 end
 
 -- Main
+-- Mode Cepat. Satu lapis di atas Akses Cepat: bukan saklar satuan, melainkan
+-- kombinasi yang sudah benar. Isinya ada di UIX.mode, dan tiap mode dijalankan
+-- lewat jalur yang sama dengan Muat Preset, yaitu menulis ke S lalu meminta
+-- panel mengecat ulang. Jadi tidak ada mesin baru di sini, dan karenanya tidak
+-- ada sumber bug baru. Ditambahkan 1 Januari 08:55.
+judul(pMain, "Mode")
+do
+    local f = kartu(pMain, 112)
+    -- Sama seperti kartu Akses Cepat: UIGridLayout menata SEMUA anak kartu,
+    -- termasuk garis aksen tepi kiri bawaan kartu, jadi garis itu menjadi
+    -- kepingan kuning sebesar satu petak di sudut kiri atas. Disembunyikan.
+    do
+        local te = f:FindFirstChild("TepiAksen")
+        if te then te.Visible = false end
+    end
+    local pad = Instance.new("UIPadding", f)
+    pad.PaddingTop = UDim.new(0, 12)
+    pad.PaddingLeft = UDim.new(0, 12)
+    pad.PaddingRight = UDim.new(0, 12)
+    local gr = Instance.new("UIGridLayout", f)
+    gr.CellSize = UDim2.new(0.5, -5, 0, 52)
+    gr.CellPadding = UDim2.fromOffset(10, 10)
+    gr.SortOrder = Enum.SortOrder.LayoutOrder
+
+    local kepingan = {}
+    for i, def in ipairs(UIX.mode) do
+        local b = Instance.new("TextButton")
+        b.BackgroundColor3 = T.card2
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.Text = ""
+        b.LayoutOrder = i
+        b.Parent = f
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 9)
+
+        local lampu = Instance.new("Frame")
+        lampu.Name = "Lampu"
+        lampu.Size = UDim2.fromOffset(8, 8)
+        lampu.Position = UDim2.fromOffset(12, 13)
+        lampu.BackgroundColor3 = T.off
+        lampu.BorderSizePixel = 0
+        lampu.Parent = b
+        Instance.new("UICorner", lampu).CornerRadius = UDim.new(1, 0)
+
+        -- Baris kedua dihitung dari tinggi baris pertama, bukan angka mati,
+        -- supaya di hp yang hurufnya lebih besar keduanya tidak bertindihan.
+        local nm = teks(b, def.nama, 12, T.dim, 28, 6, -34, true)
+        teks(b, def.ket, 10, T.off, 28, 6 + skalaHuruf(12) + 2, -34)
+
+        b.MouseEnter:Connect(function() b.BackgroundColor3 = T.card end)
+        b.MouseLeave:Connect(function() b.BackgroundColor3 = T.card2 end)
+        kepingan[i] = { b = b, nm = nm, lampu = lampu, def = def }
+    end
+
+    local aktifKartu = kartu(pMain, 30)
+    local aktifLbl = teks(aktifKartu, "Mode aktif: tidak ada", 11, T.dim,
+        14, 8, -20)
+
+    UIX.segarMode = function()
+        for _, kp in ipairs(kepingan) do
+            local on = (UIX.modeAktif == kp.def.id)
+            kp.nm.TextColor3 = on and T.ok or T.dim
+            kp.lampu.BackgroundColor3 = on and T.ok or T.off
+        end
+        local nyala = 0
+        for _, v in pairs(S) do if v == true then nyala = nyala + 1 end end
+        local nama = "tidak ada"
+        if UIX.modeAktif then
+            for _, kp in ipairs(kepingan) do
+                if kp.def.id == UIX.modeAktif then nama = kp.def.nama end
+            end
+        elseif UIX.modePernah then
+            -- Mode tidak berpura-pura masih aktif sesudah isinya digeser
+            -- sendiri oleh pemain. Lihat UIX.lepasMode.
+            nama = "ubahan sendiri"
+        end
+        aktifLbl.Text = string.format("Mode aktif: %s  .  %d fitur menyala",
+            nama, nyala)
+    end
+
+    local function pakaiMode(def)
+        if UIX.modeAktif == def.id then
+            -- Ketuk mode yang sedang aktif, semua fiturnya mati. Jadi
+            -- tombolnya dua arah dan tidak perlu tombol mati terpisah.
+            for _, k in ipairs(def.isi) do S[k] = false end
+            UIX.modeAktif = nil
+        else
+            -- Penyapu, supaya berpindah mode selalu memberi keadaan yang sama
+            -- tidak peduli apa yang hidup sebelumnya. Esp* dan Col*
+            -- dikecualikan: keduanya bukan fitur melainkan isi dropdown Target
+            -- ESP dan Isi Collect. Kalau ikut tersapu, kedua dropdown itu
+            -- kosong sesudah mode pertama ditekan dan pemain harus mengisinya
+            -- ulang sendiri.
+            for k, v in pairs(S) do
+                if type(v) == "boolean"
+                    and not string.find(k, "^Esp")
+                    and not string.find(k, "^Col") then
+                    S[k] = false
+                end
+            end
+            for _, k in ipairs(def.isi) do S[k] = true end
+            if def.esp then
+                for k, v in pairs(def.esp) do S[k] = v end
+            end
+            UIX.modeAktif = def.id
+            -- Melompat ke tab terkait. Bukan sekadar kenyamanan: inilah yang
+            -- mengajari pemain baru di mana setelan lanjutannya tinggal.
+            if def.tab then pcall(pilih, def.tab) end
+        end
+        UIX.modePernah = true
+        if UIX.repaintAll then UIX.repaintAll() end
+        if UIX.segarPin then pcall(UIX.segarPin) end
+        if UIX.hitungSeksi then pcall(UIX.hitungSeksi) end
+        UIX.segarMode()
+        if UIX.modeAktif then
+            say("Mode %s, %d fitur dinyalakan", def.nama, #def.isi)
+        else
+            say("Mode %s dimatikan", def.nama)
+        end
+    end
+
+    for _, kp in ipairs(kepingan) do
+        kp.b.MouseButton1Click:Connect(function() pakaiMode(kp.def) end)
+    end
+
+    repaints[#repaints+1] = function() pcall(UIX.segarMode) end
+    UIX.segarMode()
+end
+
 -- Akses cepat. Saklar yang paling sering dinyalakan dikumpulkan di satu kisi,
 -- jadi untuk memulai sesi tidak perlu berpindah-pindah halaman dulu. Tiap
 -- kepingan membaca S yang sama dengan saklar panjangnya, jadi keduanya selalu
@@ -9999,6 +10205,7 @@ do
                     if key and S[key] ~= nil then
                         S[key] = not S[key]
                         if UIX.repaintAll then UIX.repaintAll() end
+                        if UIX.lepasMode then UIX.lepasMode() end
                     end
                 end)
                 kolam[i] = b
@@ -10050,19 +10257,34 @@ stat.RichText = true
 stat.Text = "  siap"
 stat.Parent = statCard
 
+-- Seksi ini dulu bernama Pintasan tapi berisi tombol Sembunyikan Panel dan
+-- salin undangan Discord, sedangkan daftar tombol pintas yang sebenarnya ada di
+-- Pengaturan, di dalam kartu Info, bercampur satu kalimat tentang cara kerja
+-- Auto Shot. Akibatnya tombol pintas jadi fitur yang hampir tidak ditemukan:
+-- namanya di halaman depan, isinya di halaman terakhir. Sekarang isinya keenam
+-- tombolnya. Sembunyikan Panel sudah punya kembaran di Pengaturan, jadi yang di
+-- sini dibuang, dan Discord pindah ke kartu Info. Ditukar 1 Januari 08:55.
 judul(pMain, "Pintasan")
-tombol(pMain, "Sembunyikan Panel", "B buka panel, H buka HUD tempur", function()
-    m.Visible = false
-end)
-tombol(pMain, "Discord - Salin Undangan", "discord.gg/SgBZtPnTkd", function(b)
-    local DISCORD = "https://discord.gg/SgBZtPnTkd"
-    local copy = (setclipboard) or (toclipboard) or (writeclipboard) or (syn and syn.write_clipboard)
-    local ok = copy ~= nil and pcall(copy, DISCORD)
-    b.Text = ok and "    Tersalin!" or "    discord.gg/SgBZtPnTkd"
-    task.delay(2.5, function()
-        if b and b.Parent then b.Text = "    Discord - Salin Undangan" end
-    end)
-end)
+do
+    local daftar = {
+        { "B",      "sembunyikan atau buka panel" },
+        { "H",      "sembunyikan atau buka HUD tempur" },
+        { "C",      "terbang hidup atau mati" },
+        { "V",      "no clip hidup atau mati" },
+        { "Delete", "matikan semua fitur, tekan lagi untuk kembali" },
+        { "End",    "unload script" },
+    }
+    -- Tinggi baris ikut besar huruf, jadi daftar ini tetap muat di hp yang
+    -- hurufnya diperbesar, dan tidak menyisakan ruang kosong di laptop.
+    local tinggiBaris = skalaHuruf(11) + 7
+    local f = kartu(pMain, math.floor((#daftar * tinggiBaris + 18) / 1.24 + 0.5))
+    for i, d in ipairs(daftar) do
+        local y = 8 + (i - 1) * tinggiBaris
+        local k = teks(f, d[1], 11, T.cool, 14, y, -120, true)
+        k.Size = UDim2.fromOffset(58, skalaHuruf(11) + 6)
+        teks(f, d[2], 11, T.dim, 76, y, -90)
+    end
+end
 
 -- Combat
 -- Dulu "Exploit Class Settings", satu-satunya judul seksi berbahasa Inggris
@@ -10764,6 +10986,10 @@ function KON.terap(d)
     if type(d.finish) == "string" and #d.finish > 0 and #d.finish <= 24 then
         FINISH_NAMA = d.finish
     end
+    -- Preset menulis ke S sendiri, jadi keadaan sesudahnya bukan lagi isi mode
+    -- mana pun. Labelnya ikut dilepas, supaya panel tidak mengaku masih berada
+    -- di mode yang sudah tidak berlaku.
+    if UIX.lepasMode then UIX.lepasMode() end
     return true
 end
 
@@ -11122,6 +11348,7 @@ UIX.matikanSemua = function()
         UIX.matiLalu = nil
         if UIX.repaintAll then UIX.repaintAll() end
         if UIX.segarChip then pcall(UIX.segarChip) end
+        if UIX.lepasMode then UIX.lepasMode() end
         return -n
     end
     local daftar = {}
@@ -11135,6 +11362,7 @@ UIX.matikanSemua = function()
     UIX.matiT = os.clock()
     if UIX.repaintAll then UIX.repaintAll() end
     if UIX.segarChip then pcall(UIX.segarChip) end
+    if UIX.lepasMode then UIX.lepasMode() end
     return #daftar
 end
 
@@ -11173,11 +11401,34 @@ tombol(pConfig, "Unload Script  [End]", "semua fitur dimatikan dan panel ditutup
         if b and b.Parent then b.Text = "    Unload Script  [End]" end
     end)
 end)
+-- Daftar tombol pintas yang dulu ada di sini pindah ke seksi Pintasan di
+-- halaman Utama, tempat namanya memang sudah tertulis. Yang tinggal di sini
+-- nomor versi dan tiga ubahan terakhir, supaya laporan bug bisa dilacak ke
+-- berkas mana dan pemain punya tanda bahwa script ini masih dirawat.
+-- Ditukar 1 Januari 08:55.
 judul(pConfig, "Info")
-local infoCard = kartu(pConfig, 76)
-teks(infoCard, "ArchHub untuk 100 Days at Sea", 12, T.text, 14, 12, -20, true)
-teks(infoCard, "B menyembunyikan panel, C menyalakan terbang, End unload", 11, T.dim, 14, 32, -20)
-teks(infoCard, "Auto Shot mengirim paket yang bentuknya sama dengan tembakan manual", 11, T.dim, 14, 50, -20)
+do
+    local tinggiBaris = skalaHuruf(11) + 7
+    local f = kartu(pConfig,
+        math.floor((skalaHuruf(12) + 14 + (#UBAHAN + 1) * tinggiBaris + 14)
+            / 1.24 + 0.5))
+    teks(f, "ArchHub v" .. VERSI .. " untuk 100 Days at Sea", 12, T.text,
+        14, 10, -20, true)
+    local y = 10 + skalaHuruf(12) + 10
+    teks(f, "Ubahan terakhir", 11, T.acc, 14, y, -20, true)
+    for i, u in ipairs(UBAHAN) do
+        teks(f, ".  " .. u, 11, T.dim, 14, y + i * tinggiBaris, -20)
+    end
+end
+tombol(pConfig, "Discord - Salin Undangan", "discord.gg/SgBZtPnTkd", function(b)
+    local DISCORD = "https://discord.gg/SgBZtPnTkd"
+    local copy = (setclipboard) or (toclipboard) or (writeclipboard) or (syn and syn.write_clipboard)
+    local ok = copy ~= nil and pcall(copy, DISCORD)
+    b.Text = ok and "    Tersalin!" or "    discord.gg/SgBZtPnTkd"
+    task.delay(2.5, function()
+        if b and b.Parent then b.Text = "    Discord - Salin Undangan" end
+    end)
+end)
 
 -- Kelas perangkat yang terbaca, ditampilkan apa adanya. Tanpa ini, menguji
 -- di emulator berarti menebak apakah panel membacanya sebagai hp, tablet,
@@ -11499,7 +11750,7 @@ do
                 if x.Parent and minta then
                     minta = false
                     x.Text = "X"
-                    ver.Text = "100 Days at Sea"
+                    ver.Text = "100 Days at Sea  .  v" .. VERSI
                 end
             end)
             return
