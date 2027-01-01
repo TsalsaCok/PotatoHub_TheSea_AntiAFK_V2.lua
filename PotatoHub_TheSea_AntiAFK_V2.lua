@@ -11,11 +11,11 @@ local LP        = Players.LocalPlayer
 -- berkas terbaru tanpa menyadarinya. Tanpa nomor yang terlihat, laporan bug
 -- tidak bisa dilacak ke berkas mana, dan pemain tidak punya tanda bahwa
 -- script ini masih dirawat. Ditambahkan 1 Januari 08:55.
-local VERSI = "2.1.0"
+local VERSI = "2.2.0"
 local UBAHAN = {
+    "Ikon tiap tab dan tiap judul seksi, digambar dari Frame",
+    "Lambang orb jatuh ke rbxthumb kalau rbxassetid ditolak",
     "Mode Cepat di halaman Utama, empat kombinasi sekali ketuk",
-    "Status menyebut sebab fitur tersendat, tidak lagi \"siap\"",
-    "Seksi Pintasan berisi enam tombol pintas yang sebenarnya",
 }
 
 local W  = Color3.fromRGB(255,255,255)
@@ -7870,7 +7870,60 @@ local T = {
 -- Diunggah pengguna 1 Januari 05:38. Id pertama, 78048362974670, ternyata
 -- bertipe stiker dan bukan gambar, jadi ImageLabel tidak pernah memuatnya dan
 -- yang terlihat cuma lingkaran gelap. Diganti id gambarnya 1 Januari 06:44.
-local IKON = "rbxassetid://86251509063799"
+-- Diperiksa ulang 1 Januari 13:05, dan sebabnya ketemu. Dokumentasi Roblox
+-- menyebutkan bahwa aset yang diimpor bersifat privat secara bawaan, dan baru
+-- bisa dipakai siapa pun sesudah didistribusikan. Script ini berjalan di dalam
+-- experience milik orang lain, jadi aset privat milik akun pengunggah memang
+-- ditolak, dan itu bukan kekeliruan kode. Dua sebab lain bisa menumpuk: ID
+-- Decal atau Sticker bukan ID gambar, dan aset baru menunggu moderasi.
+--
+-- Karena itu sumbernya sekarang berantai. rbxthumb meminta thumbnail asetnya,
+-- bukan berkas gambarnya, dan jalur itu tidak menuntut kepemilikan, jadi ia
+-- jalan di tempat rbxassetid ditolak. Ukuran yang didukung cuma 150 dan 420
+-- piksel, dan orb ini 62 sampai 72 piksel, jadi 150 sudah lebih dari cukup.
+-- Kalau dua-duanya gagal, lambang yang digambar sendiri dari Frame tetap
+-- terpakai, persis seperti sebelum ada aset sama sekali.
+local IKON_ID = "86251509063799"
+local IKON = (IKON_ID ~= "") and ("rbxassetid://" .. IKON_ID) or ""
+local IKON_SUMBER = {}
+if IKON_ID ~= "" then
+    IKON_SUMBER[1] = "rbxassetid://" .. IKON_ID
+    IKON_SUMBER[2] = "rbxthumb://type=Asset&id=" .. IKON_ID .. "&w=150&h=150"
+end
+
+-- Hasil percobaan terakhir, ditampilkan apa adanya di kartu Info tab
+-- Pengaturan. Dulu pemuatan gambar cuma diperiksa lewat IsLoaded selama 8
+-- detik lalu menyerah diam-diam, jadi saat lambangnya tidak muncul tidak ada
+-- yang bisa membedakan aset privat, jenis aset keliru, atau moderasi yang
+-- belum selesai. Sekarang ContentProvider yang ditanya, dan sebabnya dicatat.
+local IKONWARTA = { status = "belum dicoba", sumber = "-" }
+
+-- Mencoba tiap sumber berurutan sampai ada yang termuat. Dipakai dua tempat:
+-- lencana di baris judul dan inti orb.
+local function pasangIkon(img, selesai)
+    if #IKON_SUMBER == 0 then return end
+    task.spawn(function()
+        local CP = game:GetService("ContentProvider")
+        for _, src in ipairs(IKON_SUMBER) do
+            img.Image = src
+            local hasil = "TimedOut"
+            pcall(function()
+                CP:PreloadAsync({ img }, function(_, st)
+                    hasil = string.gsub(tostring(st),
+                        "^Enum%.AssetFetchStatus%.", "")
+                end)
+            end)
+            IKONWARTA.sumber = src
+            if img.IsLoaded then
+                IKONWARTA.status = "Success"
+                if selesai then pcall(selesai) end
+                return
+            end
+            IKONWARTA.status = hasil
+        end
+        img.Visible = false
+    end)
+end
 
 local hui = (typeof(gethui)=="function") and gethui() or game:GetService("CoreGui")
 local sg = Instance.new("ScreenGui")
@@ -8237,19 +8290,12 @@ do
         g.Visible = false
         g.Parent = mark
         Instance.new("UICorner", g).CornerRadius = UDim.new(1, 0)
-        task.spawn(function()
-            local t0 = os.clock()
-            while os.clock() - t0 < 8 do
-                if g.IsLoaded then
-                    g.Visible = true
-                    mark.Text = ""
-                    mark.BackgroundTransparency = 1
-                    w1.Visible = false
-                    w2.Visible = false
-                    return
-                end
-                task.wait(0.25)
-            end
+        pasangIkon(g, function()
+            g.Visible = true
+            mark.Text = ""
+            mark.BackgroundTransparency = 1
+            w1.Visible = false
+            w2.Visible = false
         end)
     end
 end
@@ -8660,18 +8706,11 @@ do
             g.Visible = false
             g.Parent = orb
             Instance.new("UICorner", g).CornerRadius = UDim.new(1, 0)
-            task.spawn(function()
-                local t0 = os.clock()
-                while os.clock() - t0 < 8 do
-                    if g.IsLoaded then
-                        g.Visible = true
-                        inti.Visible = false
-                        w1.Visible = false
-                        w2.Visible = false
-                        return
-                    end
-                    task.wait(0.25)
-                end
+            pasangIkon(g, function()
+                g.Visible = true
+                inti.Visible = false
+                w1.Visible = false
+                w2.Visible = false
             end)
         end
     end
@@ -9042,14 +9081,188 @@ local function pilih(id)
             TSP:Create(garis, masuk,
                 { BackgroundTransparency = on and 0 or 1 }):Play()
         end
-        local nok = b:FindFirstChild("Noktah")
-        if nok then
-            TSP:Create(nok, masuk, {
-                Size = on and UDim2.fromOffset(11, 11) or UDim2.fromOffset(9, 9),
-                BackgroundTransparency = on and 0 or 0.45,
-            }):Play()
+        -- Ikon tab terdiri dari beberapa kepingan, jadi yang diredupkan
+        -- kepingannya satu per satu, bukan satu Frame tunggal seperti noktah
+        -- dulu. Kepingan berongga diredupkan lewat garis tepinya, karena
+        -- isinya memang sudah tembus pandang.
+        local ik = b:FindFirstChild("Ikon")
+        if ik then
+            for _, bag in ipairs(ik:GetChildren()) do
+                if bag:IsA("Frame") then
+                    local st = bag:FindFirstChildOfClass("UIStroke")
+                    if st then
+                        TSP:Create(st, masuk,
+                            { Transparency = on and 0 or 0.45 }):Play()
+                    else
+                        TSP:Create(bag, masuk,
+                            { BackgroundTransparency = on and 0 or 0.45 }):Play()
+                    end
+                end
+            end
         end
     end
+end
+
+-- ---------- mesin ikon ----------
+-- Ikon digambar dari beberapa Frame, bukan huruf simbol atau berkas gambar.
+-- Alasannya sama dengan alasan penanda bulat dulu dibuat begini, dan sekarang
+-- lebih kuat lagi: berkas ini ditarik mentah dari GitHub ke executor yang
+-- berbeda-beda, jadi ia sebaiknya tetap ASCII dan tidak bergantung pada font
+-- yang mungkin tidak punya glifnya. Emoji juga bukan pilihan karena warnanya
+-- tidak bisa diubah lewat TextColor3, padahal hijau sama dengan hidup adalah
+-- aturan warna panel ini. Dan seperti terlihat di urusan lambang orb, berkas
+-- gambar menuntut aset yang publik dan lolos moderasi. Digambar sendiri berarti
+-- tidak ada satu pun dari ketiga ketergantungan itu. Dibuat 1 Januari 13:10.
+--
+-- Tiap ikon adalah daftar bentuk, dan tiap bentuk memakai satuan nisbi terhadap
+-- kotak ikonnya, bukan piksel. Jadi ikon yang sama bisa digambar 14 piksel di
+-- sidebar dan 10 piksel di judul seksi tanpa satu angka pun dihitung ulang.
+-- cincin berarti bentuknya berongga: isinya tembus pandang dan yang tergambar
+-- garis tepinya saja.
+local IKONBENTUK = {
+    -- rumah, untuk halaman depan: atap berlian di atas badan kotak
+    rumah = {
+        { x = 0.5, y = 0.33, w = 0.52, h = 0.52, r = 0.12, rot = 45 },
+        { x = 0.5, y = 0.72, w = 0.56, h = 0.34, r = 0.12 },
+    },
+    -- dua batang bersilang, untuk yang berurusan dengan senjata
+    silang = {
+        { x = 0.5, y = 0.5, w = 0.86, h = 0.18, r = 1, rot = 45 },
+        { x = 0.5, y = 0.5, w = 0.86, h = 0.18, r = 1, rot = -45 },
+    },
+    -- tanda tambah, lambang pertolongan, untuk yang menjaga pemain tetap hidup
+    tambah = {
+        { x = 0.5, y = 0.5, w = 0.80, h = 0.24, r = 0.3 },
+        { x = 0.5, y = 0.5, w = 0.24, h = 0.80, r = 0.3 },
+    },
+    -- panah ke atas, untuk perpindahan
+    panah = {
+        { x = 0.5, y = 0.64, w = 0.20, h = 0.52, r = 0.3 },
+        { x = 0.5, y = 0.30, w = 0.46, h = 0.46, r = 0.12, rot = 45 },
+    },
+    -- mata, untuk yang memperlihatkan sesuatu: ESP, HUD, status
+    mata = {
+        { x = 0.5, y = 0.5, w = 0.90, h = 0.90, r = 1, cincin = true },
+        { x = 0.5, y = 0.5, w = 0.30, h = 0.30, r = 1 },
+    },
+    -- berlian berongga, untuk teka-teki dungeon
+    berlian = {
+        { x = 0.5, y = 0.5, w = 0.64, h = 0.64, r = 0.14, rot = 45,
+          cincin = true },
+        { x = 0.5, y = 0.5, w = 0.20, h = 0.20, r = 1 },
+    },
+    -- peti, untuk barang dan bahan: kotak dengan pita melintang
+    kotak = {
+        { x = 0.5, y = 0.5, w = 0.88, h = 0.70, r = 0.18, cincin = true },
+        { x = 0.5, y = 0.5, w = 0.88, h = 0.14 },
+    },
+    -- gerigi, untuk setelan
+    gerigi = {
+        { x = 0.5,  y = 0.5,  w = 0.48, h = 0.48, r = 1, cincin = true },
+        { x = 0.5,  y = 0.09, w = 0.20, h = 0.20, r = 0.4 },
+        { x = 0.5,  y = 0.91, w = 0.20, h = 0.20, r = 0.4 },
+        { x = 0.09, y = 0.5,  w = 0.20, h = 0.20, r = 0.4 },
+        { x = 0.91, y = 0.5,  w = 0.20, h = 0.20, r = 0.4 },
+    },
+    -- cadangan, bentuk penanda bulat yang lama
+    titik = { { x = 0.5, y = 0.5, w = 0.66, h = 0.66, r = 1 } },
+}
+
+local function gambarIkon(induk, nama, ukuran, warna, x)
+    local f = Instance.new("Frame")
+    f.Name = "Ikon"
+    f.Size = UDim2.fromOffset(ukuran, ukuran)
+    f.Position = UDim2.new(0, x, 0.5, -math.floor(ukuran / 2))
+    f.BackgroundTransparency = 1
+    f.BorderSizePixel = 0
+    f.ZIndex = 2
+    f.Parent = induk
+    for _, b in ipairs(IKONBENTUK[nama] or IKONBENTUK.titik) do
+        local g = Instance.new("Frame")
+        g.AnchorPoint = Vector2.new(0.5, 0.5)
+        g.Position = UDim2.fromScale(b.x, b.y)
+        g.Size = UDim2.fromScale(b.w, b.h)
+        g.Rotation = b.rot or 0
+        g.BackgroundColor3 = warna
+        g.BorderSizePixel = 0
+        g.ZIndex = 2
+        g.Parent = f
+        if (b.r or 0) > 0 then
+            Instance.new("UICorner", g).CornerRadius = UDim.new(b.r, 0)
+        end
+        if b.cincin then
+            -- Berongga: isinya dihilangkan dan yang tergambar garis tepinya.
+            -- Tebalnya ikut ukuran ikon, supaya ikon 10 piksel tidak penuh
+            -- garis dan ikon 14 piksel tidak terlihat tipis sekali.
+            g.BackgroundTransparency = 1
+            local st = Instance.new("UIStroke", g)
+            st.Color = warna
+            st.Thickness = math.max(1, math.floor(ukuran / 9))
+        end
+    end
+    return f
+end
+
+-- Warna khas tiap tab. Dulu tinggal di dalam tab() sendiri, dikeluarkan ke
+-- sini supaya judul seksi di halaman itu bisa memakai warna yang sama.
+local IKONWARNA = {
+    main     = Color3.fromRGB(226, 170, 84),
+    combat   = Color3.fromRGB(226, 110, 96),
+    hidup    = Color3.fromRGB(94, 214, 170),
+    player   = Color3.fromRGB(140, 176, 240),
+    dunia    = Color3.fromRGB(122, 196, 220),
+    corrupt  = Color3.fromRGB(182, 126, 226),
+    material = Color3.fromRGB(214, 190, 110),
+    config   = Color3.fromRGB(170, 184, 196),
+}
+local IKONTAB = {
+    main = "rumah", combat = "silang", hidup = "tambah", player = "panah",
+    dunia = "mata", corrupt = "berlian", material = "kotak",
+    config = "gerigi",
+}
+
+-- Ikon judul seksi dipilih dari nama seksinya, bukan didaftar satu per satu.
+-- Ada 29 seksi dan cuma 8 bentuk, dan itu disengaja: ikon sebaiknya jadi satu
+-- sistem yang bisa dibaca, bukan 29 gambar yang masing-masing harus dihafal.
+-- Urutan daftar ini berarti, karena yang pertama cocok yang dipakai. "tas"
+-- sengaja diletakkan sesudah "pintasan", sebab kata pintasan mengandung tas.
+local IKONKATA = {
+    { "mode", "rumah" },
+    { "status", "mata" },
+    { "pintasan", "panah" },
+    { "akses", "panah" },
+    { "gerak", "panah" },
+    { "teleport", "panah" },
+    { "shot", "silang" },
+    { "senjata", "silang" },
+    { "lanjutan", "silang" },
+    { "heal", "tambah" },
+    { "eat", "tambah" },
+    { "fishing", "tambah" },
+    { "ikan", "tambah" },
+    { "terumbu", "tambah" },
+    { "esp", "mata" },
+    { "hud", "mata" },
+    { "lighting", "mata" },
+    { "fps", "mata" },
+    { "corrupt", "berlian" },
+    { "galeon", "berlian" },
+    { "peti", "kotak" },
+    { "tas", "kotak" },
+    { "bahan", "kotak" },
+    { "collect", "kotak" },
+    { "goo", "kotak" },
+    { "preset", "gerigi" },
+    { "panel", "gerigi" },
+    { "info", "gerigi" },
+    { "sesi", "gerigi" },
+}
+local function ikonSeksi(txt)
+    local t = string.lower(tostring(txt or ""))
+    for _, pasang in ipairs(IKONKATA) do
+        if string.find(t, pasang[1], 1, true) then return pasang[2] end
+    end
+    return "titik"
 end
 
 local sideOrder = 0
@@ -9070,30 +9283,12 @@ local function tab(id, label)
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
     b:SetAttribute("Label", label)
 
-    -- Penanda bulat tiap tab, tiap tab warnanya sendiri. Dibuat dari Frame,
-    -- bukan huruf simbol, supaya berkasnya tetap ASCII dan tidak bergantung
-    -- pada font yang mungkin tidak punya glifnya.
-    do
-        local warnaTab = {
-            main = Color3.fromRGB(226, 170, 84),
-            combat = Color3.fromRGB(226, 110, 96),
-            hidup = Color3.fromRGB(94, 214, 170),
-            player = Color3.fromRGB(140, 176, 240),
-            dunia = Color3.fromRGB(122, 196, 220),
-            corrupt = Color3.fromRGB(182, 126, 226),
-            material = Color3.fromRGB(214, 190, 110),
-            config = Color3.fromRGB(170, 184, 196),
-        }
-        local d = Instance.new("Frame")
-        d.Name = "Noktah"
-        d.Size = UDim2.fromOffset(9, 9)
-        d.Position = UDim2.new(0, 12, 0.5, -4)
-        d.BackgroundColor3 = warnaTab[id] or T.acc
-        d.BorderSizePixel = 0
-        d.ZIndex = 2
-        d.Parent = b
-        Instance.new("UICorner", d).CornerRadius = UDim.new(1, 0)
-    end
+    -- Penanda tiap tab. Dulu noktah bulat, sekarang ikon yang digambar dari
+    -- beberapa Frame, tetap memakai warna khas tab itu. Lebarnya 14, sedangkan
+    -- noktah dulu 9 dan mulai di x 12: ikon mulai di x 10 supaya ujung
+    -- kanannya jatuh di tempat yang kira-kira sama, jadi lekuk tujuh spasi di
+    -- depan label tidak perlu diubah, termasuk yang ditulis ulang UIX.terapkan.
+    gambarIkon(b, IKONTAB[id] or "titik", 14, IKONWARNA[id] or T.acc, 10)
 
     -- Garis aksen di tepi kiri tab yang sedang dibuka. Lebih mudah ditangkap
     -- mata daripada hanya perbedaan warna huruf.
@@ -9130,6 +9325,7 @@ local function tab(id, label)
     pd.PaddingRight = UDim.new(0, 8)
     pd.PaddingBottom = UDim.new(0, 8)
 
+    p:SetAttribute("Tab", id)
     pages[id] = p
     tabs[id] = b
     b.MouseButton1Click:Connect(function() pilih(id) end)
@@ -9192,10 +9388,20 @@ local function judul(page, txt)
     l.TextSize = 12
     l.TextColor3 = T.acc
     l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Text = txt:upper()
+    -- Lekuk enam spasi menyisakan tempat untuk ikon seksi di depannya. Baris
+    -- judul punya UIPadding kiri 4 piksel yang menggeser ikon dan tulisan
+    -- sekaligus, jadi ikon 10 piksel berakhir di sekitar x 16 dan enam spasi
+    -- Gotham 12 berakhir sedikit sesudahnya.
+    l.Text = "      " .. txt:upper()
     l.LayoutOrder = 0
     l.Parent = grup
     l:SetAttribute("Hdr", true)
+
+    -- Ikon seksi. Bentuknya dipilih dari nama seksi, warnanya ikut warna khas
+    -- halaman tempat seksi itu berdiri, jadi satu halaman terbaca sebagai satu
+    -- keluarga dan tidak ada warna baru yang perlu ditetapkan.
+    gambarIkon(l, ikonSeksi(txt), 10,
+        IKONWARNA[page:GetAttribute("Tab")] or T.acc, 2)
     l:SetAttribute("Tutup", false)
 
     -- Isi kelompok duduk di dalam kartunya. Tiap saklar, slider, dan dropdown
@@ -11418,6 +11624,24 @@ do
     teks(f, "Ubahan terakhir", 11, T.acc, 14, y, -20, true)
     for i, u in ipairs(UBAHAN) do
         teks(f, ".  " .. u, 11, T.dim, 14, y + i * tinggiBaris, -20)
+    end
+end
+
+-- Keadaan pemuatan lambang, apa adanya dari ContentProvider. Success berarti
+-- gambarnya terpakai. Failure berarti asetnya ditolak, dan penyebab paling
+-- sering adalah aset yang masih privat: aset yang diunggah ke Creator Dashboard
+-- privat secara bawaan, sedangkan script ini berjalan di experience milik orang
+-- lain. TimedOut berarti masih mungkin berhasil nanti, misalnya karena moderasi
+-- belum selesai. None berarti mesin tidak pernah mencatat aset itu sama sekali,
+-- biasanya karena ID-nya bukan ID gambar, melainkan Decal atau Sticker.
+do
+    local f = kartu(pConfig, 46)
+    teks(f, "Lambang", 12, T.dim, 14, 8, -20)
+    local lbl = teks(f, "", 12, T.cool, 14, 24, -20, true)
+    bungkus(f, lbl)
+    repaints[#repaints+1] = function()
+        lbl.Text = string.format("%s  .  %s",
+            tostring(IKONWARTA.status), tostring(IKONWARTA.sumber))
     end
 end
 tombol(pConfig, "Discord - Salin Undangan", "discord.gg/SgBZtPnTkd", function(b)
