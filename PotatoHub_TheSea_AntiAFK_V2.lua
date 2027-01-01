@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.14.2"
+local VERSI = "2.14.3"
 local UBAHAN = {
+"Kecerahan dapat tuas kedua, penjaga, dan kartu keadaan di Info",
 "No Fog tidak lagi mematikan geser Kecerahan",
 "Auto Sack ikut memegang tas sendiri, sama seperti Auto Scrap",
-"Geser Kecerahan di tab Tampilan, meredupkan pemandangan saja",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -1247,6 +1247,7 @@ end)
 end
 AUX.KECERAHAN = 1
 AUX.ccTerang = nil
+AUX.pajanAsli = nil
 function AUX.terapKecerahan()
 local v = tonumber(AUX.KECERAHAN) or 1
 if v ~= v then v = 1 end
@@ -1257,8 +1258,21 @@ if AUX.ccTerang then
 pcall(function() AUX.ccTerang:Destroy() end)
 AUX.ccTerang = nil
 end
+if AUX.pajanAsli ~= nil then
+pcall(function() Lighting.ExposureCompensation = AUX.pajanAsli end)
+AUX.pajanAsli = nil
+end
 return
 end
+if AUX.pajanAsli == nil then
+pcall(function() AUX.pajanAsli = Lighting.ExposureCompensation end)
+end
+pcall(function()
+local mau = (AUX.pajanAsli or 0) + (v - 1) * 1.0
+if Lighting.ExposureCompensation ~= mau then
+Lighting.ExposureCompensation = mau
+end
+end)
 if not AUX.ccTerang or AUX.ccTerang.Parent ~= Lighting then
 local ok, cc = pcall(function()
 local c = Instance.new("ColorCorrectionEffect")
@@ -1287,7 +1301,36 @@ if AUX.ccTerang then
 pcall(function() AUX.ccTerang:Destroy() end)
 AUX.ccTerang = nil
 end
+if AUX.pajanAsli ~= nil then
+pcall(function() Lighting.ExposureCompensation = AUX.pajanAsli end)
+AUX.pajanAsli = nil
 end
+end
+function AUX.kecerahanSehat()
+local v = tonumber(AUX.KECERAHAN) or 1
+if math.abs(v - 1) < 0.001 then
+return AUX.ccTerang == nil
+end
+local cc = AUX.ccTerang
+if not cc then return false end
+local ok, sehat = pcall(function()
+if cc.Parent ~= Lighting then return false end
+if cc.Enabled ~= true then return false end
+if v < 1 then
+return math.abs(cc.TintColor.R - v) < 0.01 and cc.Brightness == 0
+end
+return math.abs(cc.Brightness - (v - 1) * 0.5) < 0.01
+end)
+return ok and sehat == true
+end
+task.spawn(function()
+while alive do
+pcall(function()
+if not AUX.kecerahanSehat() then AUX.terapKecerahan() end
+end)
+task.wait(0.25)
+end
+end)
 AUX.AMB_LIFT = Color3.fromRGB(150, 150, 150)
 AUX.shadowSaved = nil
 function AUX.shadowApply()
@@ -9905,6 +9948,34 @@ repaints[#repaints+1] = function()
 lbl.Text = string.format("%s  .  %s  .  lokal: %s",
 AUX.tr(tostring(IKONWARTA.status)), tostring(IKONWARTA.sumber),
 tostring(AUX.ikonAlasan))
+end
+end
+do
+local f = kartu(pConfig, 62)
+teks(f, "Kecerahan", 12, T.dim, 14, 8, -20)
+local lbl = teks(f, "", 11, T.cool, 14, 24, -20, true)
+local lbl2 = teks(f, "", 11, T.dim, 14, 42, -20, true)
+repaints[#repaints+1] = function()
+local v = math.floor((AUX.KECERAHAN or 1) * 100 + 0.5)
+local cc = AUX.ccTerang
+local ada = "tidak ada"
+if cc then
+local ok, t = pcall(function()
+return string.format("%s, tint %.2f",
+cc.Enabled and "hidup" or "dimatikan", cc.TintColor.R)
+end)
+ada = ok and t or "tidak terbaca"
+end
+lbl.Text = string.format("%d%%  .  efek %s  .  %s", v, ada,
+AUX.kecerahanSehat() and "sehat" or "DIPERBAIKI")
+local b, e, a = 0, 0, 0
+pcall(function()
+b = Lighting.Brightness
+e = Lighting.ExposureCompensation
+a = Lighting.Ambient.R * 255
+end)
+lbl2.Text = string.format("game: brightness %.1f, pajanan %.2f, ambient %d",
+b, e, a)
 end
 end
 tombol(pConfig, "Discord - Salin Undangan", "discord.gg/SgBZtPnTkd", function(b)
