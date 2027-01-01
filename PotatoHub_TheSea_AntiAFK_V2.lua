@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.16.0"
+local VERSI = "2.16.1"
 local UBAHAN = {
+"Perbaikan: tiap tombol dan gerakan tetikus tidak lagi mengecilkan panel",
 "HUD tempur melayang dibubarkan, isinya pindah ke kartu Tempur di tab Main",
 "Panel Status, Hasil Uji Jarak Jauh, dan lima tombol uji coba dihapus",
-"Auto Equip Senjata dihapus beserta isiannya di preset",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -6599,7 +6599,11 @@ UIX.keOrb()
 else
 m.Visible = true
 end
-elseif i.KeyCode == Enum.KeyCode.H then
+end
+end)
+hit.MouseButton1Click:Connect(function()
+if orb:GetAttribute("Pindah") == true
+or (os.clock() - (orb:GetAttribute("GeserT") or 0)) < 0.2 then
 elseif UIX.kecil then
 UIX.dariOrb()
 else
@@ -7500,6 +7504,8 @@ AUX.EN = {
 "the Status panel, Ranged Test Result, and five test buttons removed",
 ["Auto Equip Senjata dihapus beserta isiannya di preset"] =
 "Auto Equip Weapon removed, along with its preset field",
+["Perbaikan: tiap tombol dan gerakan tetikus tidak lagi mengecilkan panel"] =
+"fix: every key and mouse move no longer shrinks the panel",
 ["teleport ke petak pemicu boss"] = "teleporting to the boss trigger tile",
 ["tempel teks preset di kotak, lalu tekan Pakai di sebelahnya"] = "paste the preset text in the box, then press Apply beside it",
 ["tenggelam tidak datang, mencoba ulang"] = "the sinking did not come, retrying",
