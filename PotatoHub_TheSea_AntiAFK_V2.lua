@@ -44,10 +44,10 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.8.0"
+local VERSI = "2.8.1"
 local UBAHAN = {
+"Jarak ikon ke nama di Akses Cepat jadi angka pasti, bukan spasi",
 "Akses Cepat: ikon per fitur, keadaan terbaca sekilas, urut per kategori",
-"Daftar pilihan muncul di barisnya lagi",
 "Lebar Panel terpisah dari Skala Panel",
 }
 local W  = Color3.fromRGB(255,255,255)
@@ -8374,10 +8374,7 @@ b = Instance.new("TextButton")
 b.BackgroundColor3 = T.card2
 b.BorderSizePixel = 0
 b.AutoButtonColor = false
-b.Font = Enum.Font.GothamBold
-b.TextSize = 12
-b.TextColor3 = T.dim
-b.TextXAlignment = Enum.TextXAlignment.Left
+b.Text = ""
 b.LayoutOrder = i
 b.Parent = f
 Instance.new("UICorner", b).CornerRadius = UDim.new(0, 9)
@@ -8390,6 +8387,18 @@ tepi.BorderSizePixel = 0
 tepi.ZIndex = 2
 tepi.Parent = b
 Instance.new("UICorner", tepi).CornerRadius = UDim.new(1, 0)
+local lbl = Instance.new("TextLabel")
+lbl.Name = "Nama"
+lbl.BackgroundTransparency = 1
+lbl.Position = UDim2.fromOffset(38, 0)
+lbl.Size = UDim2.new(1, -46, 1, 0)
+lbl.Font = Enum.Font.GothamBold
+lbl.TextSize = 12
+lbl.TextColor3 = T.dim
+lbl.TextXAlignment = Enum.TextXAlignment.Left
+lbl.TextTruncate = Enum.TextTruncate.AtEnd
+lbl.ZIndex = 2
+lbl.Parent = b
 local gar = Instance.new("UIStroke", b)
 gar.Thickness = 1
 gar.Transparency = 1
@@ -8419,7 +8428,8 @@ gambarIkon(b, bentuk, 14,
 IKONWARNA[kat and kat[1] or "config"] or T.acc, 12)
 b:SetAttribute("Bentuk", bentuk)
 end
-b.Text = LEKUK_TAB .. AUX.tr(UIX.nama[key])
+local lbl = b:FindFirstChild("Nama")
+if lbl then AUX.hias(lbl, UIX.nama[key]) end
 b.Visible = true
 else
 b.Visible = false
@@ -8436,7 +8446,8 @@ local key = b:GetAttribute("Kunci")
 local on = key and S[key] == true
 local kat = key and AUX.PINKAT[key]
 local w = IKONWARNA[kat and kat[1] or "config"] or T.acc
-b.TextColor3 = on and T.text or T.dim
+local lbl = b:FindFirstChild("Nama")
+if lbl then lbl.TextColor3 = on and T.text or T.dim end
 b.BackgroundColor3 = on and T.card2:Lerp(w, 0.22) or T.card2
 local tepi = b:FindFirstChild("Tepi")
 if tepi then
