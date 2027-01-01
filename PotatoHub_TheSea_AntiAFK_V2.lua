@@ -8568,39 +8568,94 @@ task.delay(2.5, function()
 if b and b.Parent then b.Text = "    Auto Load Preset Ini" end
 end)
 end)
+AUX.kotakPreset = nil
+do
+local f = kartu(pConfig, 92)
+teks(f, "Kotak Preset", 13, T.text, 14, 10, -28, true)
+teks(f, "tempel teks preset ke sini, lalu tekan tombol di bawahnya",
+11, T.dim, 14, 30, -28)
+local box = Instance.new("TextBox")
+box.Size = UDim2.new(1, -28, 0, 36)
+box.Position = UDim2.fromOffset(14, 50)
+box.BackgroundColor3 = T.bg
+box.BorderSizePixel = 0
+box.Font = Enum.Font.Gotham
+box.TextSize = skalaHuruf(12)
+box.TextColor3 = T.text
+box.PlaceholderText = "tempel teks preset di sini"
+box.PlaceholderColor3 = T.dim
+box.TextXAlignment = Enum.TextXAlignment.Left
+box.ClearTextOnFocus = false
+box.TextTruncate = Enum.TextTruncate.AtEnd
+box.Text = ""
+box.Parent = f
+Instance.new("UICorner", box).CornerRadius = UDim.new(0, 8)
+local pad = Instance.new("UIPadding", box)
+pad.PaddingLeft = UDim.new(0, 10)
+pad.PaddingRight = UDim.new(0, 10)
+local garis = Instance.new("UIStroke", box)
+garis.Color = T.line
+garis.Thickness = 1
+garis.Transparency = 0.4
+AUX.kotakPreset = box
+end
 tombol(pConfig, "Salin Preset ke Clipboard", "buat dipindah ke perangkat lain", function(b)
 local teksJson = KON.sandi(KON.kumpul())
 local salin = (setclipboard) or (toclipboard) or (writeclipboard)
 or (syn and syn.write_clipboard)
-local ok = teksJson ~= nil and salin ~= nil and pcall(salin, teksJson)
-b.Text = ok and "    Tersalin!" or "    executor tidak punya setclipboard"
+local hasil
+if teksJson == nil then
+hasil = "preset gagal dibaca"
+elseif salin ~= nil and pcall(salin, teksJson) then
+hasil = "Tersalin!"
+if AUX.kotakPreset then AUX.kotakPreset.Text = teksJson end
+elseif AUX.kotakPreset then
+AUX.kotakPreset.Text = teksJson
+hasil = "ada di Kotak Preset, salin dari sana"
+else
+hasil = "executor tidak punya setclipboard"
+end
+b.Text = "    " .. hasil
 task.delay(2.5, function()
 if b and b.Parent then b.Text = "    Salin Preset ke Clipboard" end
 end)
 end)
-tombol(pConfig, "Tempel Preset dari Clipboard", "pakai preset yang ada di clipboard sekarang",
+tombol(pConfig, "Pakai Preset dari Kotak atau Clipboard",
+"isi Kotak Preset dipakai, kalau kosong baru clipboard dicoba",
 function(b)
+local isi = AUX.kotakPreset and AUX.kotakPreset.Text or ""
+local dari = "kotak"
+if isi == "" then
 local baca = (getclipboard) or (readclipboard) or (getclipboardtext)
-local hasil = "executor tidak punya getclipboard"
+or (getclipboardText) or (get_clipboard)
+or (syn and syn.get_clipboard)
 if baca then
-local ok, isi = pcall(baca)
-if ok and type(isi) == "string" and #isi > 0 then
+local ok, teksnya = pcall(baca)
+if ok and type(teksnya) == "string" then
+isi = teksnya
+dari = "clipboard"
+end
+end
+end
+local hasil
+if isi == "" then
+hasil = "kotaknya kosong, tempel presetnya dulu"
+else
 local d = KON.urai(isi)
 if d then
 local ok2, kenapa = KON.terap(d)
-hasil = ok2 and "preset dari clipboard dipakai" or kenapa
+hasil = ok2 and ("preset dari " .. dari .. " dipakai") or kenapa
 for _, f in ipairs(repaints) do pcall(f) end
 else
-hasil = "isi clipboard bukan preset"
-end
-else
-hasil = "clipboard kosong"
+hasil = "isi " .. dari .. " bukan preset"
 end
 end
 say("%s", hasil)
 b.Text = "    " .. hasil
 task.delay(2.5, function()
-if b and b.Parent then b.Text = "    Tempel Preset dari Clipboard" end
+if b and b.Parent then
+b.Text = "    Pakai Preset dari Kotak atau Clipboard"
+end
 end)
 end)
 tombol(pConfig, "Segarkan Daftar Preset", "baca ulang folder ArchHub", function()
