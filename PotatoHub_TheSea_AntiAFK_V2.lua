@@ -9,6 +9,7 @@ local UIS       = game:GetService("UserInputService")
 local CS        = game:GetService("CollectionService")
 local Workspace = game:GetService("Workspace")
 local LP        = Players.LocalPlayer
+local AUX = {}
 local WADAH = { nama = "belum dicoba" }
 local function tempel(gui)
 local calon = {}
@@ -49,7 +50,7 @@ local UBAHAN = {
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
 local R  = Color3.fromRGB(255,90,90)
-local GD = Color3.fromRGB(120,190,230)
+AUX.GD = Color3.fromRGB(120,190,230)
 local alive = true
 local conns = {}
 local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; return c end
@@ -78,7 +79,7 @@ end)
 local RANGE      = 900     -- chest / ESP search radius
 local SETTLE     = 0.45    -- pause after warping so the server sees us arrive
 local ACT_WAIT   = 0.25
-local O2_FLOOR   = 25      -- surface below this: chests can sit underwater
+AUX.O2_FLOOR   = 25      -- surface below this: chests can sit underwater
 local FLY_SPEED  = 90      -- studs/sec, Shift doubles it
 local WALK_SPEED = 16      -- WalkSpeed saat fitur Movement Speed menyala
 local function char() return LP.Character end
@@ -91,15 +92,15 @@ hp.AssemblyLinearVelocity = Vector3.zero
 hp.CFrame = cf
 return true
 end
-local function pivotOf(inst)
+function AUX.pivotOf(inst)
 local ok, p = pcall(function() return inst:GetPivot().Position end)
 return ok and p or nil
 end
-local function partOf(inst)
+function AUX.partOf(inst)
 if inst:IsA("BasePart") then return inst end
 return inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart", true)
 end
-local function itemName(inst, kind)
+function AUX.itemName(inst, kind)
 if kind == "creature" or kind == "chest" or kind == "boss"
 or kind == "player" or kind == "ikan" then
 return (inst.Name:gsub("_CLIENT$", ""))
@@ -108,7 +109,7 @@ local n = inst:GetAttribute("Item")
 if type(n) == "string" and n ~= "" then return n end
 local sackKind = inst:GetAttribute("Sack")
 if type(sackKind) == "string" and sackKind ~= "" then return sackKind end
-local p = partOf(inst)
+local p = AUX.partOf(inst)
 if p and not tonumber(p.Name) and p.Name ~= "HumanoidRootPart" then return p.Name end
 return inst.Name
 end
@@ -152,23 +153,23 @@ say("back at base %d, %d, %d",
 math.floor(baseCF.Position.X), math.floor(baseCF.Position.Y), math.floor(baseCF.Position.Z))
 return true
 end
-local function o2Guard()
+function AUX.o2Guard()
 local o2, hp = att("O2"), hrp()
-if not hp or type(o2) ~= "number" or o2 > O2_FLOOR then return false end
+if not hp or type(o2) ~= "number" or o2 > AUX.O2_FLOOR then return false end
 mode = "surfacing"
 warp(CFrame.new(hp.Position + Vector3.new(0, 18, 0)))
 task.wait(0.6)
 return true
 end
 local chestDone = {}
-local function chestTargets()
+function AUX.chestTargets()
 local hp = hrp(); if not hp then return {} end
 local out = {}
 local folder = Workspace:FindFirstChild("Chests")
 if not folder then return out end
 for _, c in ipairs(folder:GetChildren()) do
 if c:IsA("Model") and not chestDone[c] then
-local p = pivotOf(c)
+local p = AUX.pivotOf(c)
 if p then
 local d = (p - hp.Position).Magnitude
 if d <= RANGE then out[#out+1] = { inst=c, pos=p, d=d } end
@@ -178,7 +179,7 @@ end
 table.sort(out, function(a,b) return a.d < b.d end)
 return out
 end
-local function openOne(t)
+function AUX.openOne(t)
 warp(CFrame.new(t.pos + Vector3.new(0, 5, 0)))
 task.wait(SETTLE)
 local okp, pr = pcall(function()
@@ -301,12 +302,12 @@ tanganManual = false
 pantauTangan(c)
 if alive and S.Fly then startFly() end
 end)
-local ESP_MAX  = 300     -- dinaikkan, pemain dan boss tetap didahulukan
-local ESP_OPSI = { gaya = "aura" }
-local ESP_TICK = 0.25    -- pemindaian target baru, bukan pembaruan posisi
+AUX.ESP_MAX  = 300     -- dinaikkan, pemain dan boss tetap didahulukan
+AUX.ESP_OPSI = { gaya = "aura" }
+AUX.ESP_TICK = 0.25    -- pemindaian target baru, bukan pembaruan posisi
 local espBoard = nil
-local espMarks = {}
-local ESP_COLOR = {
+AUX.espMarks = {}
+AUX.ESP_COLOR = {
 loot     = Color3.fromRGB(120, 200, 255),
 chest    = Color3.fromRGB(255, 205, 90),
 creature = Color3.fromRGB(255, 105, 105),
@@ -315,21 +316,21 @@ boss     = Color3.fromRGB(255, 160, 60),
 ikan     = Color3.fromRGB(110, 240, 190),
 terumbu  = Color3.fromRGB(255, 215, 120),
 }
-local function espClear()
-for inst, mark in pairs(espMarks) do
+function AUX.espClear()
+for inst, mark in pairs(AUX.espMarks) do
 pcall(function() if mark.hl then mark.hl:Destroy() end end)
 pcall(function() if mark.gui then mark.gui:Destroy() end end)
 pcall(function() if mark.box then mark.box:Destroy() end end)
-espMarks[inst] = nil
+AUX.espMarks[inst] = nil
 end
 end
-local function espMark(inst, kind, dist)
-local mark = espMarks[inst]
+function AUX.espMark(inst, kind, dist)
+local mark = AUX.espMarks[inst]
 if not mark then
 local hl = Instance.new("Highlight")
-hl.FillColor = ESP_COLOR[kind]
+hl.FillColor = AUX.ESP_COLOR[kind]
 hl.FillTransparency = 0.25
-hl.OutlineColor = ESP_COLOR[kind]
+hl.OutlineColor = AUX.ESP_COLOR[kind]
 hl.OutlineTransparency = 0
 hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 hl.Adornee = inst
@@ -339,14 +340,14 @@ gui.Size = UDim2.fromOffset(170, 36)
 gui.StudsOffset = Vector3.new(0, 2.6, 0)
 gui.AlwaysOnTop = true
 gui.MaxDistance = math.huge
-gui.Adornee = partOf(inst)
+gui.Adornee = AUX.partOf(inst)
 gui.Parent = espBoard
 local lbl = Instance.new("TextLabel")
 lbl.Size = UDim2.new(1, 0, 0, 18)
 lbl.BackgroundTransparency = 1
 lbl.Font = Enum.Font.GothamBold
 lbl.TextSize = 13
-lbl.TextColor3 = ESP_COLOR[kind]
+lbl.TextColor3 = AUX.ESP_COLOR[kind]
 lbl.TextXAlignment = Enum.TextXAlignment.Center
 lbl.TextStrokeTransparency = 0
 lbl.Parent = gui
@@ -356,23 +357,23 @@ lbl2.Position = UDim2.fromOffset(0, 18)
 lbl2.BackgroundTransparency = 1
 lbl2.Font = Enum.Font.GothamBold
 lbl2.TextSize = 12
-lbl2.TextColor3 = ESP_COLOR[kind]
+lbl2.TextColor3 = AUX.ESP_COLOR[kind]
 lbl2.TextXAlignment = Enum.TextXAlignment.Center
 lbl2.TextStrokeTransparency = 0
 lbl2.Parent = gui
 mark = { hl = hl, gui = gui, lbl = lbl, lbl2 = lbl2, kind = kind }
-espMarks[inst] = mark
+AUX.espMarks[inst] = mark
 elseif mark.kind ~= kind then
 mark.kind = kind
 pcall(function()
-mark.hl.FillColor = ESP_COLOR[kind]
-mark.hl.OutlineColor = ESP_COLOR[kind]
-mark.lbl.TextColor3 = ESP_COLOR[kind]
-if mark.lbl2 then mark.lbl2.TextColor3 = ESP_COLOR[kind] end
+mark.hl.FillColor = AUX.ESP_COLOR[kind]
+mark.hl.OutlineColor = AUX.ESP_COLOR[kind]
+mark.lbl.TextColor3 = AUX.ESP_COLOR[kind]
+if mark.lbl2 then mark.lbl2.TextColor3 = AUX.ESP_COLOR[kind] end
 end)
 end
 do
-local kotak = (ESP_OPSI.gaya == "kotak")
+local kotak = (AUX.ESP_OPSI.gaya == "kotak")
 if mark.hl then mark.hl.Enabled = not kotak end
 if kotak then
 if not mark.box or not mark.box.Parent then
@@ -382,10 +383,10 @@ bx.SurfaceTransparency = 0.85
 bx.Parent = espBoard
 mark.box = bx
 end
-local sasaran = partOf(inst) or inst
+local sasaran = AUX.partOf(inst) or inst
 if mark.box.Adornee ~= sasaran then mark.box.Adornee = sasaran end
-mark.box.Color3 = ESP_COLOR[kind]
-mark.box.SurfaceColor3 = ESP_COLOR[kind]
+mark.box.Color3 = AUX.ESP_COLOR[kind]
+mark.box.SurfaceColor3 = AUX.ESP_COLOR[kind]
 elseif mark.box then
 pcall(function() mark.box:Destroy() end)
 mark.box = nil
@@ -402,7 +403,7 @@ elseif hv and hv:IsA("NumberValue") then
 ekor = string.format("  %d hp", math.floor(hv.Value))
 end
 end
-mark.lbl.Text = itemName(inst, kind)
+mark.lbl.Text = AUX.itemName(inst, kind)
 if mark.lbl2 then
 mark.lbl2.Text = string.format("[%d studs]%s", math.floor(dist), ekor)
 end
@@ -413,7 +414,7 @@ task.spawn(function()
 while alive do
 pcall(function()
 if not (S.ESP or S.PlayerESP) then
-if next(espMarks) then espClear() end
+if next(AUX.espMarks) then AUX.espClear() end
 return
 end
 if not espBoard or not espBoard.Parent then
@@ -422,12 +423,12 @@ espBoard.Name = "PotatoESP"
 tempel(espBoard)
 end
 local hp = hrp(); if not hp then return end
-for _, mark in pairs(espMarks) do mark.seen = false end
+for _, mark in pairs(AUX.espMarks) do mark.seen = false end
 local pool = {}
 if S.ESP and S.EspLoot then
 for _, v in ipairs(CS:GetTagged("Interactable")) do
 if v.Parent then
-local p = pivotOf(v)
+local p = AUX.pivotOf(v)
 if p then
 local d = (p - hp.Position).Magnitude
 if d <= RANGE then pool[#pool+1] = { inst=v, kind="loot", d=d } end
@@ -439,7 +440,7 @@ local chests = (S.ESP and S.EspPeti) and Workspace:FindFirstChild("Chests") or n
 if chests then
 for _, c in ipairs(chests:GetChildren()) do
 if c:IsA("Model") and not chestDone[c] then
-local p = pivotOf(c)
+local p = AUX.pivotOf(c)
 if p then
 local d = (p - hp.Position).Magnitude
 if d <= RANGE then pool[#pool+1] = { inst=c, kind="chest", d=d } end
@@ -453,7 +454,7 @@ for _, m in ipairs(cc:GetChildren()) do
 if m:IsA("Model") and not string.match(m.Name, "_CLIENT$") then
 local h = m:FindFirstChildOfClass("Humanoid")
 if (not h) or h.Health > 0 then
-local p = pivotOf(m)
+local p = AUX.pivotOf(m)
 if p then
 local d = (p - hp.Position).Magnitude
 local jenis = "creature"
@@ -476,7 +477,7 @@ if S.PlayerESP then
 for _, pl in ipairs(Players:GetPlayers()) do
 if pl ~= LP and pl.Character then
 local pp = pl.Character:FindFirstChild("HumanoidRootPart")
-or partOf(pl.Character)
+or AUX.partOf(pl.Character)
 if pp then
 local d = (pp.Position - hp.Position).Magnitude
 pool[#pool+1] = { inst = pl.Character, kind = "player", d = d }
@@ -492,22 +493,22 @@ local pa, pb = pri(a.kind), pri(b.kind)
 if pa ~= pb then return pa < pb end
 return a.d < b.d
 end)
-local batasEsp = ESP_MAX
-if S.AntiLag and S.AutoShot then batasEsp = math.min(ESP_MAX, 12) end
+local batasEsp = AUX.ESP_MAX
+if S.AntiLag and S.AutoShot then batasEsp = math.min(AUX.ESP_MAX, 12) end
 for i = 1, math.min(#pool, batasEsp) do
-espMark(pool[i].inst, pool[i].kind, pool[i].d)
+AUX.espMark(pool[i].inst, pool[i].kind, pool[i].d)
 end
-for inst, mark in pairs(espMarks) do
+for inst, mark in pairs(AUX.espMarks) do
 if mark.seen then mark.t = os.clock() end
 if (not inst.Parent) or (os.clock() - (mark.t or 0)) > 2 then
 pcall(function() if mark.hl then mark.hl:Destroy() end end)
 pcall(function() if mark.gui then mark.gui:Destroy() end end)
 pcall(function() if mark.box then mark.box:Destroy() end end)
-espMarks[inst] = nil
+AUX.espMarks[inst] = nil
 end
 end
 end)
-task.wait((S.AntiLag and S.AutoShot) and 0.4 or ESP_TICK)
+task.wait((S.AntiLag and S.AutoShot) and 0.4 or AUX.ESP_TICK)
 end
 end)
 local IKAN = {
@@ -731,9 +732,9 @@ mk = { part = part, gui = gui, lbl = lbl, lbl2 = lbl2 }
 IKAN.marks[key] = mk
 end
 pcall(function() mk.part.Position = pos end)
-local warna = ESP_COLOR.ikan
-if peran == "boss" then warna = ESP_COLOR.boss
-elseif peran == "terumbu" then warna = ESP_COLOR.terumbu end
+local warna = AUX.ESP_COLOR.ikan
+if peran == "boss" then warna = AUX.ESP_COLOR.boss
+elseif peran == "terumbu" then warna = AUX.ESP_COLOR.terumbu end
 mk.lbl.TextColor3 = warna
 mk.lbl.Text = nama
 if mk.lbl2 then
@@ -741,7 +742,7 @@ mk.lbl2.TextColor3 = warna
 mk.lbl2.Text = string.format("[%d studs]", math.floor(d))
 end
 if typeof(inst) == "Instance" and inst.Parent then
-local liveP = partOf(inst)
+local liveP = AUX.partOf(inst)
 if liveP then
 if mk.gui.Adornee ~= liveP then mk.gui.Adornee = liveP end
 elseif mk.gui.Adornee ~= mk.part then
@@ -813,7 +814,7 @@ pos = ra.Position
 elseif typeof(e.targetCF) == "CFrame" then
 pos = e.targetCF.Position
 elseif typeof(e.model) == "Instance" and e.model.Parent then
-pos = pivotOf(e.model)
+pos = AUX.pivotOf(e.model)
 end
 if pos then
 local d = (pos - hp.Position).Magnitude
@@ -848,7 +849,7 @@ local t = mahkota:FindFirstChildWhichIsA("TextLabel", true)
 if t and t.Text ~= "" then nama = t.Text end
 end
 if not mahkota then return end
-local p3 = pivotOf(m)
+local p3 = AUX.pivotOf(m)
 if not p3 then return end
 local d3 = (p3 - hp.Position).Magnitude
 if d3 > IKAN.range then return end
@@ -889,7 +890,7 @@ local tampil2 = (IKAN.mode == "semua")
 or (IKAN.mode == "boss" and peran2 == "boss")
 or (IKAN.mode == "langka" and peran2 ~= "lain")
 if tampil2 and not sudah[m.Name] then
-local p2 = pivotOf(m)
+local p2 = AUX.pivotOf(m)
 if p2 then
 local d2 = (p2 - hp.Position).Magnitude
 if d2 <= IKAN.range then
@@ -1053,7 +1054,7 @@ task.wait(0.5)
 end
 end)
 local Lighting = game:GetService("Lighting")
-local fogRestore
+AUX.fogRestore = nil
 do
 local FOG_FAR = 1e6
 local SISIR = 2        -- detik antar sisir ulang sasaran
@@ -1180,7 +1181,7 @@ if ok and vis then pcall(function() o.Visible = false end) end
 end
 end
 end
-fogRestore = function()
+AUX.fogRestore = function()
 if fogSaved then
 pcall(function()
 Lighting.FogEnd = fogSaved.FogEnd
@@ -1218,15 +1219,15 @@ end
 pcall(fogApply)
 elseif wasOn then
 wasOn = false
-pcall(fogRestore)
+pcall(AUX.fogRestore)
 end
 end)
 end
-local AMB_LIFT = Color3.fromRGB(150, 150, 150)
-local shadowSaved = nil
-local function shadowApply()
-if not shadowSaved then
-shadowSaved = {
+AUX.AMB_LIFT = Color3.fromRGB(150, 150, 150)
+AUX.shadowSaved = nil
+function AUX.shadowApply()
+if not AUX.shadowSaved then
+AUX.shadowSaved = {
 GlobalShadows          = Lighting.GlobalShadows,
 Ambient                = Lighting.Ambient,
 OutdoorAmbient         = Lighting.OutdoorAmbient,
@@ -1235,15 +1236,15 @@ EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
 }
 end
 if Lighting.GlobalShadows then Lighting.GlobalShadows = false end
-if Lighting.Ambient ~= AMB_LIFT then Lighting.Ambient = AMB_LIFT end
-if Lighting.OutdoorAmbient ~= AMB_LIFT then Lighting.OutdoorAmbient = AMB_LIFT end
+if Lighting.Ambient ~= AUX.AMB_LIFT then Lighting.Ambient = AUX.AMB_LIFT end
+if Lighting.OutdoorAmbient ~= AUX.AMB_LIFT then Lighting.OutdoorAmbient = AUX.AMB_LIFT end
 if Lighting.Brightness < 2 then Lighting.Brightness = 2 end
 if Lighting.EnvironmentDiffuseScale < 1 then Lighting.EnvironmentDiffuseScale = 1 end
 end
-local function shadowRestore()
-if not shadowSaved then return end
-local old = shadowSaved
-shadowSaved = nil
+function AUX.shadowRestore()
+if not AUX.shadowSaved then return end
+local old = AUX.shadowSaved
+AUX.shadowSaved = nil
 pcall(function()
 Lighting.GlobalShadows           = old.GlobalShadows
 Lighting.Ambient                 = old.Ambient
@@ -1258,10 +1259,10 @@ while alive do
 pcall(function()
 if S.NoShadow or (S.AntiLag and S.AutoShot) then
 wasOn = true
-shadowApply()
+AUX.shadowApply()
 elseif wasOn then
 wasOn = false
-shadowRestore()
+AUX.shadowRestore()
 end
 end)
 task.wait(0.5)
@@ -1342,7 +1343,7 @@ return (tonumber(a:GetAttribute("Damage")) or 0) > (tonumber(b:GetAttribute("Dam
 end)
 return out
 end
-local function gantiGun(sekarang, hindari)
+function AUX.gantiGun(sekarang, hindari)
 local list = daftarGun()
 if #list < 2 then return nil end
 local h = hum(); if not h then return nil end
@@ -1363,7 +1364,7 @@ if string.find(string.lower(t.Name), cari, 1, true) then return t end
 end
 return list[1]
 end
-local function dmgOf(t)
+function AUX.dmgOf(t)
 return (tonumber(t and t:GetAttribute("Damage")) or 0) * 0.78
 end
 local function pakaiTool(t)
@@ -1399,10 +1400,10 @@ tanganManual = true
 end
 end)
 pantauTangan(char())
-local function gunBusy(tool)
+function AUX.gunBusy(tool)
 return tool:GetAttribute("Reloading") == true or tool:GetAttribute("Firing") == true
 end
-local function muzzlePos(tool)
+function AUX.muzzlePos(tool)
 if not tool then return nil, nil end
 local h = tool:FindFirstChild("Handle"); if not h then return nil, nil end
 local m = h:FindFirstChild("Muzzle")
@@ -1417,7 +1418,7 @@ return m:FindFirstChild("Hitbox")
 or m:FindFirstChild("Root")
 or m:FindFirstChild("HumanoidRootPart")
 or m:FindFirstChild("Torso")
-or partOf(m)
+or AUX.partOf(m)
 end
 local function hpOf(m)
 local h = m:FindFirstChildOfClass("Humanoid")
@@ -1489,7 +1490,7 @@ ALAG.elT = now
 ALAG.el = hitungMusuh()
 return ALAG.el
 end
-local function pilihTarget(list, paket)
+function AUX.pilihTarget(list, paket)
 local batas = math.max(1, math.floor(MAX_TARGETS))
 paket = math.max(1, paket or 1)
 if SHOT_MODE == "serbu" then
@@ -1512,7 +1513,7 @@ local out = {}
 for i = 1, terbaik do out[#out+1] = lemah[i].inst end
 return out, terbaik
 end
-local function nearestEnemy()
+function AUX.nearestEnemy()
 local list = enemyList()
 local first = list[1]
 if not first then return nil end
@@ -1520,7 +1521,7 @@ return first.inst, first.d
 end
 local AIM_MODE = "target"
 local function shootMany(tool, targets)
-local handle, from = muzzlePos(tool)
+local handle, from = AUX.muzzlePos(tool)
 if not handle or not from then return false, nil, 0 end
 local cfs = {}
 for _, target in ipairs(targets) do
@@ -1566,7 +1567,7 @@ local function testShot()
 local tool = pickGun()
 if not tool then return "pegang dulu senjata ber-IsGun" end
 if not network() then return "network tidak ketemu" end
-local target, d = nearestEnemy()
+local target, d = AUX.nearestEnemy()
 if not target then return "tidak ada musuh dalam " .. SHOOT_RANGE .. " studs" end
 local before = hpOf(target) or 0
 local ok, res = shootAt(tool, target)
@@ -1677,7 +1678,7 @@ airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
 local hidup = { lootDone = {}, eatBukan = {} }  -- lootDone dipakai barangDekat
 local mouse = LP:GetMouse()
-local function heldNamed(nama)
+function AUX.heldNamed(nama)
 local c = char(); if not c then return nil end
 for _, t in ipairs(c:GetChildren()) do
 if t:IsA("Tool") and string.find(string.lower(t.Name), string.lower(nama), 1, true) then
@@ -1814,7 +1815,7 @@ end)
 task.wait(0.1)
 end
 end)
-local function airLevel()
+function AUX.airLevel()
 for _, n in ipairs({ "Ocean", "Water", "Sea", "WaterPlane" }) do
 local v = Workspace:FindFirstChild(n, true)
 if v and v:IsA("BasePart") then
@@ -1829,7 +1830,7 @@ pcall(function()
 if not S.AutoFish then task.wait(0.4) return end
 if not network() then task.wait(1) return end
 local hp = hrp(); if not hp then task.wait(0.5) return end
-if not heldNamed("Fishing Rod") then
+if not AUX.heldNamed("Fishing Rod") then
 mode = "pegang Fishing Rod dulu"
 task.wait(0.5)
 return
@@ -1839,7 +1840,7 @@ if not titik then
 local arah = hp.CFrame.LookVector
 titik = hp.Position + Vector3.new(arah.X, 0, arah.Z).Unit * 6
 end
-titik = Vector3.new(titik.X, airLevel(), titik.Z)
+titik = Vector3.new(titik.X, AUX.airLevel(), titik.Z)
 local beda = titik - hp.Position
 if beda.Magnitude > HID.fishRange then
 titik = hp.Position + beda.Unit * HID.fishRange
@@ -2217,7 +2218,7 @@ end
 local function arPasang(inst, nama, baris2, warna)
 local m = arTanda[inst]
 if not m then
-local part = partOf(inst)
+local part = AUX.partOf(inst)
 if not part then return end
 local gui = Instance.new("BillboardGui")
 gui.Size = UDim2.fromOffset(220, 36)
@@ -2270,7 +2271,7 @@ local folder = Workspace:FindFirstChild("ChristmasArenas")
 if folder then
 for _, a in ipairs(folder:GetChildren()) do
 if a:IsA("Model") then
-local pos = pivotOf(a)
+local pos = AUX.pivotOf(a)
 if pos then arena[#arena+1] = { a = a, pos = pos } end
 end
 end
@@ -2279,7 +2280,7 @@ local bahanArena = {}
 for _, v in ipairs(CS:GetTagged("Interactable")) do
 if v:IsDescendantOf(Workspace)
 and v:GetAttribute("ChristmasArenaItem") == true then
-local pos = pivotOf(v)
+local pos = AUX.pivotOf(v)
 if pos then
 local d = (pos - hp.Position).Magnitude
 if d <= 1500 then
@@ -2513,7 +2514,7 @@ korPesan = string.format(
 "menunggu pengumuman, diam %d detik", math.floor(diam))
 end
 if nganggur and diam > KOR_DIAM then
-local pv = pivotOf(pk)
+local pv = AUX.pivotOf(pk)
 if pv and (pv - hp.Position).Magnitude >= 55 then
 korPesan = "peragaan diam, mendekati konsolnya dulu"
 pcall(function()
@@ -2556,7 +2557,7 @@ end
 local function korPasang(inst, baris1, baris2, warna)
 local m = korTanda[inst]
 if not m then
-local part = partOf(inst)
+local part = AUX.partOf(inst)
 if not part then return end
 local gui = Instance.new("BillboardGui")
 gui.Size = UDim2.fromOffset(240, 36)
@@ -2649,7 +2650,7 @@ if string.find(string.lower(p.Name), "chest", 1, true) then
 local ch = p:FindFirstChild("Chests")
 for _, c in ipairs(ch and ch:GetChildren() or {}) do
 if c:IsA("Model") then
-local pos = pivotOf(c)
+local pos = AUX.pivotOf(c)
 if pos and (pos - hp.Position).Magnitude <= 400 then
 local isi = c:GetAttribute("ItemDrop")
 local d = (pos - hp.Position).Magnitude
@@ -2802,7 +2803,7 @@ local jaGeser, jaGeserT, jaDenahPesan = Vector3.new(), 0, false
 local function posOf(inst)
 if not inst then return nil end
 if inst:IsA("BasePart") then return inst.Position end
-local ok, pv = pcall(function() return pivotOf(inst) end)
+local ok, pv = pcall(function() return AUX.pivotOf(inst) end)
 if ok and pv then return pv end
 local b = inst:FindFirstChildWhichIsA("BasePart", true)
 return b and b.Position or nil
@@ -2972,7 +2973,7 @@ for _, c in ipairs(cc and cc:GetChildren() or {}) do
 local nm = string.lower(c.Name)
 if string.find(nm, "corrupt", 1, true)
 or string.find(nm, "jelly", 1, true) then
-local p = pivotOf(c)
+local p = AUX.pivotOf(c)
 local h = c:FindFirstChildWhichIsA("Humanoid")
 if p and (p - pos).Magnitude <= jangkauan
 and (not h or h.Health > 0) then
@@ -2987,7 +2988,7 @@ local out = {}
 local cc = Workspace:FindFirstChild("CreatureContainer")
 for _, c in ipairs(cc and cc:GetChildren() or {}) do
 local h = c:FindFirstChildWhichIsA("Humanoid")
-local pv = pivotOf(c)
+local pv = AUX.pivotOf(c)
 local nm = string.lower(c.Name)
 local samar = string.find(nm, "mimic", 1, true)
 or string.find(nm, "chest", 1, true)
@@ -3092,7 +3093,7 @@ if string.find(nm, "corruptedportal", 1, true)
 or string.find(nm, "corruptportal", 1, true) then
 local ow = nil
 pcall(function() ow = d:GetAttribute("Owner") end)
-local pv = pivotOf(d)
+local pv = AUX.pivotOf(d)
 local jr = (hp and pv) and (pv - hp.Position).Magnitude or 0
 if uid and ow ~= nil and tostring(ow) == tostring(uid) then
 if jr < milikD then milikD, milik = jr, d end
@@ -3114,7 +3115,7 @@ return false
 end
 local akt = portal:FindFirstChild("ACTIVATOR", true)
 if akt then
-local pp = partOf(akt) or partOf(portal)
+local pp = AUX.partOf(akt) or AUX.partOf(portal)
 if pp then keTitik(pp.Position, 3) end
 task.wait(SETTLE)
 picu(promptDi(akt))
@@ -3122,7 +3123,7 @@ pesan("portal dinyalakan")
 task.wait(2)
 end
 local pintu = portal:FindFirstChild("Portal", true) or portal
-local pp2 = partOf(pintu)
+local pp2 = AUX.partOf(pintu)
 if pp2 then keTitik(pp2.Position, 3) end
 task.wait(SETTLE)
 picu(promptDi(pintu))
@@ -3346,7 +3347,7 @@ end)
 pesan(string.format("membuka %d peti", #daftar))
 for i, c in ipairs(daftar) do
 if not jaOn then return false end
-local p = pivotOf(c)
+local p = AUX.pivotOf(c)
 if p then
 keTitik(p, 4)
 task.wait(SETTLE)
@@ -3816,7 +3817,7 @@ end
 function GAL.titik(inst)
 if not inst then return nil end
 if inst:IsA("BasePart") then return inst.Position end
-local ok, pv = pcall(function() return pivotOf(inst) end)
+local ok, pv = pcall(function() return AUX.pivotOf(inst) end)
 if ok and pv then return pv end
 return nil
 end
@@ -4834,7 +4835,7 @@ for _, pulau in ipairs(ic:GetChildren()) do
 local aksi = nil
 pcall(function() aksi = pulau:GetAttribute("Action") end)
 if aksi == "Lever" and pulau:FindFirstChild("LeverSpawns") then
-local pv = pivotOf(pulau)
+local pv = AUX.pivotOf(pulau)
 local d = (hp and pv) and (pv - hp.Position).Magnitude or 0
 if d < dekat then baik, dekat = pulau, d end
 end
@@ -4889,7 +4890,7 @@ if string.find(b.Name, "Goo Generator", 1, true) then
 local body = b:FindFirstChild("Body")
 local att = body and body:FindFirstChild("ACTIVATE")
 local pr = att and att:FindFirstChildWhichIsA("ProximityPrompt")
-if pr then out[#out+1] = { m = b, pr = pr, p = pivotOf(b) } end
+if pr then out[#out+1] = { m = b, pr = pr, p = AUX.pivotOf(b) } end
 end
 end
 return out
@@ -5355,7 +5356,7 @@ local h = hum()
 if not h or h.Health <= 0 then task.wait(0.5) return end
 local tool = pickGun()
 if not tool then mode = "tidak ada senjata"; task.wait(0.5) return end
-if not S.ExploitWeapon and gunBusy(tool) then
+if not S.ExploitWeapon and AUX.gunBusy(tool) then
 mode = "senjata sibuk"; task.wait(0.1) return
 end
 local list = enemyList()
@@ -5384,7 +5385,7 @@ local n = math.min(#list, math.max(1, math.floor(MAX_TARGETS)))
 local pamungkas = (LAST_HIT or #list <= 1) and finishGun() or nil
 local tutup = {}
 if pamungkas then
-local satuPaket = dmgOf(pamungkas)
+local satuPaket = AUX.dmgOf(pamungkas)
 for _, e in ipairs(list) do
 local persenOk = false
 if SNIPE_HP > 0 and e.mx and e.mx > 0 then
@@ -5441,7 +5442,7 @@ rotasi = (rotasi + ns) % math.max(#sasaran, 1)
 mode = "rotasi " .. tostring(tool.Name)
 end
 else
-local grup = select(1, pilihTarget(list, paket))
+local grup = select(1, AUX.pilihTarget(list, paket))
 for _ = 1, paket do
 if not (alive and S.AutoShot) then break end
 local targets = {}
@@ -5689,15 +5690,15 @@ while alive do
 local ok, err = pcall(function()
 if not S.Chest then mode = "idle"; task.wait(0.4); return end
 if not network() then mode = "no network"; task.wait(1); return end
-if o2Guard() then return end
-local targets = chestTargets()
+if AUX.o2Guard() then return end
+local targets = AUX.chestTargets()
 if #targets == 0 then
 mode = "no chests in range"
 task.wait(1)
 return
 end
 mode = "chests"
-openOne(targets[1])
+AUX.openOne(targets[1])
 end)
 if not ok then mode = "err"; say("%s", tostring(err)) end
 task.wait(0.15)
@@ -6741,12 +6742,12 @@ corrupt  = Color3.fromRGB(182, 126, 226),
 material = Color3.fromRGB(214, 190, 110),
 config   = Color3.fromRGB(170, 184, 196),
 }
-local IKONTAB = {
+AUX.IKONTAB = {
 main = "rumah", combat = "silang", hidup = "tambah", player = "panah",
 dunia = "mata", corrupt = "berlian", material = "kotak",
 config = "gerigi",
 }
-local IKONKATA = {
+AUX.IKONKATA = {
 { "mode", "rumah" },
 { "status", "mata" },
 { "pintasan", "panah" },
@@ -6777,15 +6778,15 @@ local IKONKATA = {
 { "info", "gerigi" },
 { "sesi", "gerigi" },
 }
-local function ikonSeksi(txt)
+function AUX.ikonSeksi(txt)
 local t = string.lower(tostring(txt or ""))
-for _, pasang in ipairs(IKONKATA) do
+for _, pasang in ipairs(AUX.IKONKATA) do
 if string.find(t, pasang[1], 1, true) then return pasang[2] end
 end
 return "titik"
 end
 local LEKUK_TAB = "        "
-local LEKUK_SEKSI = "       "
+AUX.LEKUK_SEKSI = "       "
 local sideOrder = 0
 local function tab(id, label)
 sideOrder = sideOrder + 1
@@ -6803,7 +6804,7 @@ b.LayoutOrder = sideOrder
 b.Parent = side
 Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
 b:SetAttribute("Label", label)
-gambarIkon(b, IKONTAB[id] or "titik", 14, IKONWARNA[id] or T.acc, 10)
+gambarIkon(b, AUX.IKONTAB[id] or "titik", 14, IKONWARNA[id] or T.acc, 10)
 local garis = Instance.new("Frame")
 garis.Name = "Garis"
 garis.Size = UDim2.fromOffset(3, 16)
@@ -6883,11 +6884,11 @@ l.Font = Enum.Font.GothamBold
 l.TextSize = 12
 l.TextColor3 = T.acc
 l.TextXAlignment = Enum.TextXAlignment.Left
-l.Text = LEKUK_SEKSI .. txt:upper()
+l.Text = AUX.LEKUK_SEKSI .. txt:upper()
 l.LayoutOrder = 0
 l.Parent = grup
 l:SetAttribute("Hdr", true)
-gambarIkon(l, ikonSeksi(txt), 10,
+gambarIkon(l, AUX.ikonSeksi(txt), 10,
 IKONWARNA[page:GetAttribute("Tab")] or T.acc, 2)
 l:SetAttribute("Tutup", false)
 local isi = Instance.new("Frame")
@@ -8091,10 +8092,10 @@ saklar(pVisual, "ESP", "Item ESP", "penanda untuk benda dan makhluk di dunia")
 dropdown(pVisual, "Gaya Penanda Badan",
 "aura menyala atau kotak garis saja",
 { { "aura", "Aura" }, { "kotak", "Kotak Hitbox" } },
-function() return ESP_OPSI.gaya end,
+function() return AUX.ESP_OPSI.gaya end,
 function(v)
-ESP_OPSI.gaya = v
-pcall(espClear)
+AUX.ESP_OPSI.gaya = v
+pcall(AUX.espClear)
 end)
 dropdown(pVisual, "Target ESP", "apa saja yang ditandai Item ESP",
 { { "EspLoot", "Loot, biru" }, { "EspPeti", "Peti, emas" },
@@ -8162,7 +8163,7 @@ kena = true
 end
 if kena then
 local m = d:FindFirstAncestorWhichIsA("Model") or d.Parent
-local p = m and pivotOf(m)
+local p = m and AUX.pivotOf(m)
 if p and (p - hp.Position).Magnitude <= 2000 then
 n = n + 1
 if n <= 6 then
@@ -8288,7 +8289,7 @@ function() return HID.colArmorMin end, function(v) HID.colArmorMin = v end },
 { "fishMode", { langka = true, boss = true, semua = true },
 function() return IKAN.mode end, function(v) IKAN.mode = v end },
 { "espGaya", { aura = true, kotak = true },
-function() return ESP_OPSI.gaya end, function(v) ESP_OPSI.gaya = v end },
+function() return AUX.ESP_OPSI.gaya end, function(v) AUX.ESP_OPSI.gaya = v end },
 }
 function KON.kumpul()
 local d = { versi = 2, S = {}, N = {}, B = {}, P = {} }
@@ -8932,9 +8933,9 @@ for k in pairs(S) do S[k] = false end
 pcall(stopFly)
 pcall(function() BOOST.on = false end)
 pcall(BOOST.pulih)
-pcall(fogRestore)
-pcall(shadowRestore)
-pcall(espClear)
+pcall(AUX.fogRestore)
+pcall(AUX.shadowRestore)
+pcall(AUX.espClear)
 pcall(function() if espBoard then espBoard:Destroy() end end)
 pcall(IKAN.bersih)
 pcall(function() IKAN.bersih("reef:") end)
