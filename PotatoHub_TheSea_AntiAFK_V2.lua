@@ -11,11 +11,11 @@ local LP        = Players.LocalPlayer
 -- berkas terbaru tanpa menyadarinya. Tanpa nomor yang terlihat, laporan bug
 -- tidak bisa dilacak ke berkas mana, dan pemain tidak punya tanda bahwa
 -- script ini masih dirawat. Ditambahkan 1 Januari 08:55.
-local VERSI = "2.2.0"
+local VERSI = "2.2.1"
 local UBAHAN = {
+    "Sela ikon ke tulisan dilebarkan, di tab dan di judul seksi",
     "Ikon tiap tab dan tiap judul seksi, digambar dari Frame",
     "Lambang orb jatuh ke rbxthumb kalau rbxassetid ditolak",
-    "Mode Cepat di halaman Utama, empat kombinasi sekali ketuk",
 }
 
 local W  = Color3.fromRGB(255,255,255)
@@ -9265,6 +9265,18 @@ local function ikonSeksi(txt)
     return "titik"
 end
 
+-- Lekuk label, satu tempat saja. Tab ditulis di dua tempat, tab() dan
+-- UIX.terapkan, dan sebelumnya keduanya memegang angka spasinya sendiri, jadi
+-- mengubah jarak di satu tempat berarti lupa di tempat lain.
+--
+-- Dilaporkan 1 Januari 13:12: jaraknya terlalu mepet. Ikon tab 14 piksel mulai
+-- di x 10, jadi berakhir di 24, sedangkan tujuh spasi Gotham 15 cuma sampai
+-- sekitar 29. Dinaikkan ke delapan spasi, sekitar 34, jadi selanya sekitar 10
+-- piksel. Untuk judul seksi ikonnya 10 piksel mulai di x 2 dengan huruf Gotham
+-- 12, jadi tujuh spasi sudah memberi sela yang setara.
+local LEKUK_TAB = "        "
+local LEKUK_SEKSI = "       "
+
 local sideOrder = 0
 local function tab(id, label)
     sideOrder = sideOrder + 1
@@ -9277,7 +9289,7 @@ local function tab(id, label)
     b.TextSize = 15
     b.TextColor3 = T.dim
     b.TextXAlignment = Enum.TextXAlignment.Left
-    b.Text = "       " .. label
+    b.Text = LEKUK_TAB .. label
     b.LayoutOrder = sideOrder
     b.Parent = side
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
@@ -9388,11 +9400,10 @@ local function judul(page, txt)
     l.TextSize = 12
     l.TextColor3 = T.acc
     l.TextXAlignment = Enum.TextXAlignment.Left
-    -- Lekuk enam spasi menyisakan tempat untuk ikon seksi di depannya. Baris
-    -- judul punya UIPadding kiri 4 piksel yang menggeser ikon dan tulisan
-    -- sekaligus, jadi ikon 10 piksel berakhir di sekitar x 16 dan enam spasi
-    -- Gotham 12 berakhir sedikit sesudahnya.
-    l.Text = "      " .. txt:upper()
+    -- Lekuk menyisakan tempat untuk ikon seksi di depannya. Baris judul punya
+    -- UIPadding kiri 4 piksel yang menggeser ikon dan tulisan sekaligus, jadi
+    -- selanya dihitung dari jarak nisbi keduanya, bukan dari x mutlaknya.
+    l.Text = LEKUK_SEKSI .. txt:upper()
     l.LayoutOrder = 0
     l.Parent = grup
     l:SetAttribute("Hdr", true)
@@ -10187,9 +10198,9 @@ UIX.terapkan = function()
         if b then
             local label = b:GetAttribute("Label") or ""
             if kata == "" then
-                b.Text = "       " .. label
+                b.Text = LEKUK_TAB .. label
             else
-                b.Text = "       " .. label .. "  (" .. tostring(jml) .. ")"
+                b.Text = LEKUK_TAB .. label .. "  (" .. tostring(jml) .. ")"
             end
         end
         if id == aktif then kena = jml end
