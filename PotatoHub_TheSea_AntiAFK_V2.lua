@@ -44,10 +44,10 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.7.0"
+local VERSI = "2.7.1"
 local UBAHAN = {
-"Lebar Panel terpisah dari Skala Panel, jendela kecil isinya tetap besar",
-"Akses Cepat, lencana, dan papan larian ikut berganti bahasa",
+"Baris kaki, petunjuk kotak cari, dan warna ESP ikut bahasa",
+"Lebar Panel terpisah dari Skala Panel",
 "Pilihan bahasa tersimpan sendiri, tidak perlu lewat preset",
 }
 local W  = Color3.fromRGB(255,255,255)
@@ -7158,6 +7158,12 @@ AUX.EN = {
 ["Mode aktif: %s  .  %d fitur menyala"] = "Active mode: %s  .  %d features on",
 ["ubahan sendiri"] = "your own changes",
 ["tidak ada"] = "none",
+["Kayu"] = "Wood",
+["Logam"] = "Metal",
+["Lain-lain"] = "Others",
+["Tombol E di sekitar"] = "E prompts nearby",
+["Amunisi"] = "Ammo",
+["Loot, biru"] = "Loot, blue",
 ["Lebar Panel"] = "Panel Width",
 ["besar jendelanya, isinya tidak ikut mengecil"] = "the window size, the contents do not shrink with it",
 ["besar huruf dan saklar, isinya saja"] = "text and switch size, the contents only",
@@ -7857,7 +7863,7 @@ for _, o in ipairs(opsi) do
 if ambil(o[1]) then n = n + 1 end
 end
 tombolPilih.Text =
-string.format("%d dari %d", n, #opsi)
+string.format(AUX.tr("%d dari %d"), n, #opsi)
 else
 local v = ambil()
 local nm = tostring(v)
@@ -9556,6 +9562,9 @@ if b == nil or b == AUX.BHS then return end
 AUX.BHS = b
 AUX.segarBahasa()
 end)
+pcall(function()
+if AUX.segarBahasa then AUX.segarBahasa() end
+end)
 do
 local dragging, dragStart, startPos
 bind(bar.InputBegan, function(i)
@@ -9682,12 +9691,12 @@ local jalan = h and math.floor(h.WalkSpeed) or 0
 local lompat = h and math.floor(h.JumpPower or 0) or 0
 UIX.kakiTxt.Text = string.format(
 '%sHP</font> %s/%s   %sFOOD</font> %d   %sO2</font> %d'
-.. '   %s' .. "JALAN" .. '</font> %d'
-.. '   %s' .. "TERBANG" .. '</font> %d%s'
-.. '   %s' .. "LOMPAT" .. '</font> %d'
+.. '   %s' .. AUX.tr("JALAN") .. '</font> %d'
+.. '   %s' .. AUX.tr("TERBANG") .. '</font> %d%s'
+.. '   %s' .. AUX.tr("LOMPAT") .. '</font> %d'
 .. '   %sSTREAK</font> %d'
 .. '   %sFPS</font> %d'
-.. '   %s' .. "AKTIF" .. '</font> %d',
+.. '   %s' .. AUX.tr("AKTIF") .. '</font> %d',
 abu, h and tostring(math.floor(h.Health)) or "-",
 h and tostring(math.floor(h.MaxHealth)) or "-",
 abu, math.floor(tonumber(att("Food")) or 0),
