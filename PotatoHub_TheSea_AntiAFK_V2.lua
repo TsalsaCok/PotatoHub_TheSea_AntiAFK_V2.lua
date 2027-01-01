@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.5.0"
+local VERSI = "2.6.0"
 local UBAHAN = {
-"Notifikasi dan teks tombol ikut dua bahasa, bukan cuma label tetap",
+"Akses Cepat, lencana, dan papan larian ikut berganti bahasa",
+"Kamus 489 kalimat, keadaan otomasi ikut diterjemahkan",
 "Pilihan bahasa tersimpan sendiri, tidak perlu lewat preset",
-"Panel mulai dalam bahasa Inggris, Indonesia ada di Pengaturan",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -520,7 +520,7 @@ board = nil, marks = {}, ping = {}, rare = {}, modul = nil, lbl = nil,
 mode = "langka",     -- langka | boss | semua
 range = 8000,
 pingPasang = false,
-ringkas = "finder mati",
+ringkas = AUX.tr("finder mati"),
 }
 IKAN.umum = {
 Shark = true, Crab = true, Seagull = true, Snorfler = true, Sniffler = true,
@@ -778,7 +778,7 @@ while alive do
 pcall(function()
 if not S.FishESP then
 if next(IKAN.marks) then IKAN.bersih() end
-IKAN.ringkas = "finder mati"
+IKAN.ringkas = AUX.tr("finder mati")
 return
 end
 if not IKAN.board or not IKAN.board.Parent then
@@ -957,7 +957,7 @@ end
 end
 end
 if #out == 0 then
-IKAN.ringkas = mod and "tidak ada yang cocok dalam jangkauan"
+IKAN.ringkas = mod and AUX.tr("tidak ada yang cocok dalam jangkauan")
 or "tabel CreatureClient tidak ketemu"
 else
 local bits = {}
@@ -965,21 +965,21 @@ for i = 1, math.min(#out, 6) do
 bits[#bits+1] = string.format("  %s  %dm",
 out[i].nama, math.floor(out[i].d))
 end
-IKAN.ringkas = string.format("%d terlihat\n%s", #out,
+IKAN.ringkas = string.format(AUX.tr("%d terlihat\n%s"), #out,
 table.concat(bits, "\n"))
 end
 end)
 task.wait(0.3)
 end
 end)
-IKAN.reefRingkas = "esp terumbu mati"
+IKAN.reefRingkas = AUX.tr("esp terumbu mati")
 IKAN.reefHasil = {}
 task.spawn(function()
 while alive do
 pcall(function()
 if not S.ReefESP then
 if next(IKAN.marks) then IKAN.bersih("reef:") end
-IKAN.reefRingkas = "esp terumbu mati"
+IKAN.reefRingkas = AUX.tr("esp terumbu mati")
 IKAN.reefHasil = {}
 return
 end
@@ -1043,14 +1043,14 @@ end
 end
 IKAN.reefHasil = out
 if #out == 0 then
-IKAN.reefRingkas = "tidak ada terumbu yang terbaca"
+IKAN.reefRingkas = AUX.tr("tidak ada terumbu yang terbaca")
 else
 local bits = {}
 for i = 1, math.min(#out, 5) do
 bits[#bits+1] = string.format("  %s  %dm",
 out[i].nama, math.floor(out[i].d))
 end
-IKAN.reefRingkas = string.format("%d terumbu\n%s", #out,
+IKAN.reefRingkas = string.format(AUX.tr("%d terumbu\n%s"), #out,
 table.concat(bits, "\n"))
 end
 end)
@@ -1579,15 +1579,15 @@ if not ok then return "gagal kirim" end
 local jenis = bacaBalasan(res)
 stats.shots = stats.shots + 1
 if jenis == "tolak" then
-return string.format("DITOLAK server, magasin %s", (select(1, ammoInfo(tool))))
+return string.format(AUX.tr("DITOLAK server, magasin %s"), (select(1, ammoInfo(tool))))
 end
 if type(res) == "string" then
-return string.format("server membalas %q, bukan konfirmasi kena", res)
+return string.format(AUX.tr("server membalas %q, bukan konfirmasi kena"), res)
 end
 task.wait(0.5)
 local after = (target.Parent and hpOf(target)) or 0
 if after < before then
-return string.format("KENA %s, HP %.1f -> %.1f (jarak %.0f)", target.Name, before, after, d)
+return string.format(AUX.tr("KENA %s, HP %.1f -> %.1f (jarak %.0f)"), target.Name, before, after, d)
 end
 return string.format("diterima tapi HP %s tidak turun (jarak %.0f)", target.Name, d)
 end
@@ -3647,21 +3647,22 @@ return tahapKonsol(3, titikKonsol(3), "BossDoor") end },
 DUNG.jaKeadaan = function()
 if not jaOn then
 local ekor = (jaPesan ~= "mati" and jaPesan ~= "")
-and (" . " .. jaPesan) or ""
+and (" . " .. AUX.tr(jaPesan)) or ""
 if jaJalan then return "berhenti, menutup tahap" .. ekor end
 if S.CorruptRun and jaPenuhSelesai then
-return "larian selesai, menunggu portal siap lagi"
+return AUX.tr("larian selesai, menunggu portal siap lagi")
 end
 if jaPenuhSelesai or jaSemiSelesai then
 if string.find(jaPesan, "larian selesai", 1, true) then
-return jaPesan
+return AUX.tr(jaPesan)
 end
 return "selesai, matikan saklarnya" .. ekor
 end
 return "mati" .. ekor
 end
 local nm = URUT[jaTahap] and URUT[jaTahap][1] or "-"
-return string.format("%d/%d %s . %s", jaTahap, #URUT, nm, jaPesan)
+return string.format("%d/%d %s . %s", jaTahap, #URUT,
+AUX.tr(nm), AUX.tr(jaPesan))
 end
 DUNG.jaLanjut = function() jaLanjut = true end
 DUNG.jaUlang = function() jaTahap = 0 end
@@ -4463,7 +4464,8 @@ GAL.URUT = {
 GAL.keadaan = function()
 if not GAL.on then return "mati" end
 local t = GAL.URUT[GAL.tahap]
-return string.format("%s . %s", t and t[1] or "siap", GAL.pesan)
+return string.format("%s . %s", t and AUX.tr(t[1]) or AUX.tr("siap"),
+AUX.tr(GAL.pesan))
 end
 GAL.jamTampil = function()
 if not GAL.on then return "-" end
@@ -4965,7 +4967,7 @@ if t and t.m and t.m.Parent then
 if MAT.tarikTuas(t) then n = n + 1 end
 end
 MAT.ladang = n
-MAT.pesan = string.format("ladang goo, %d tuas merah, %d tarikan, %d generator",
+MAT.pesan = string.format(AUX.tr("ladang goo, %d tuas merah, %d tarikan, %d generator"),
 #tuas, n, MAT.gen or 0)
 if (os.clock() - (MAT.lapor or 0)) > 2 then
 MAT.lapor = os.clock()
@@ -5038,7 +5040,7 @@ end)
 end
 end
 MAT.tampil = function()
-return string.format("%s . kayu %d, logam %d, goo %d", MAT.pesan,
+return string.format(AUX.tr("%s . kayu %d, logam %d, goo %d"), AUX.tr(MAT.pesan),
 MAT.golongan.Wood or 0, MAT.golongan.Metal or 0,
 MAT.golongan.Goo or 0)
 end
@@ -5140,7 +5142,7 @@ end
 if nama == "Grinder" then
 MAT.bukaPeti(30)
 end
-MAT.pesan = string.format("%s, muat %d, %d masuk, %d keluar", label,
+MAT.pesan = string.format(AUX.tr("%s, muat %d, %d masuk, %d keluar"), AUX.tr(label),
 muat, masuk, n)
 if (os.clock() - (MAT.lapor or 0)) > 2 then
 MAT.lapor = os.clock()
@@ -5252,7 +5254,7 @@ end)
 AFK.tampil = function()
 if not S.AntiAFK then return "mati" end
 if AFK.jumlah == 0 then return "siaga" end
-return string.format("%d sentuhan, %.0f menit lalu", AFK.jumlah,
+return string.format(AUX.tr("%d sentuhan, %.0f menit lalu"), AFK.jumlah,
 (os.clock() - AFK.akhir) / 60)
 end
 task.spawn(function()
@@ -5407,7 +5409,7 @@ for k = 1, n2 do
 if not (alive and S.AutoShot) then break end
 antar(tool, tutup[k].inst)
 end
-mode = "tutup " .. n2 .. " dengan " .. pamungkas.Name
+mode = AUX.tr("tutup ") .. n2 .. AUX.tr(" dengan ") .. pamungkas.Name
 else
 if ROTASI_GUN then
 local semua = daftarGun()
@@ -5443,7 +5445,7 @@ local idx = ((rotasi + k - 1) % #sasaran) + 1
 antar(tool, sasaran[idx].inst)
 end
 rotasi = (rotasi + ns) % math.max(#sasaran, 1)
-mode = "rotasi " .. tostring(tool.Name)
+mode = AUX.tr("rotasi ") .. tostring(tool.Name)
 end
 else
 local grup = select(1, AUX.pilihTarget(list, paket))
@@ -5468,7 +5470,7 @@ tolakRun = 0
 end
 end)
 end
-mode = "auto shot " .. SHOT_MODE
+mode = AUX.tr("auto shot ") .. SHOT_MODE
 end
 if os.clock() - lapor >= 2 then
 lapor = os.clock()
@@ -6220,7 +6222,7 @@ UIX.modeTampil = function()
 local sb = UIX.sebab[mode]
 if sb and S[sb[1]] == true then return AUX.tr(sb[2]) end
 if UIX.diam[mode] then return AUX.tr("siap") end
-return mode
+return AUX.tr(mode)
 end
 UIX.pesanTampil = function()
 if (os.clock() - (stats.logT or 0)) > 5 then return "" end
@@ -6262,7 +6264,7 @@ c.MouseButton1Click:Connect(function()
 local key = c:GetAttribute("Kunci")
 if key and S[key] ~= nil then
 S[key] = false
-say("%s dimatikan lewat chip", UIX.nama[key] or key)
+say("%s dimatikan lewat chip", AUX.tr(UIX.nama[key] or key))
 if UIX.repaintAll then UIX.repaintAll() end
 if UIX.lepasMode then UIX.lepasMode() end
 UIX.segarChip()
@@ -6274,7 +6276,7 @@ if c then
 local key = hidupKey[i]
 if key then
 c:SetAttribute("Kunci", key)
-c.Text = UIX.nama[key]
+c.Text = AUX.tr(UIX.nama[key])
 c.Visible = true
 else
 c.Visible = false
@@ -6298,7 +6300,8 @@ box.BorderSizePixel = 0
 box.Font = Enum.Font.Gotham
 box.TextSize = skalaHuruf(14)
 box.TextColor3 = T.text
-box.PlaceholderText = "cari fitur, misal sniper"
+box:SetAttribute("AsliPetunjuk", "cari fitur, misal sniper")
+box.PlaceholderText = AUX.tr("cari fitur, misal sniper")
 box.PlaceholderColor3 = T.dim
 box.TextXAlignment = Enum.TextXAlignment.Left
 box.ClearTextOnFocus = false
@@ -6321,7 +6324,7 @@ liveBadge.BackgroundColor3 = T.card
 liveBadge.Font = Enum.Font.GothamBold
 liveBadge.TextSize = skalaHuruf(11)
 liveBadge.TextColor3 = T.ok
-liveBadge.Text = "READY"
+liveBadge.Text = AUX.tr("READY")
 liveBadge.Parent = bar
 Instance.new("UICorner", liveBadge).CornerRadius = UDim.new(1, 0)
 do
@@ -7133,6 +7136,195 @@ AUX.EN = {
 ["Mode aktif: %s  .  %d fitur menyala"] = "Active mode: %s  .  %d features on",
 ["ubahan sendiri"] = "your own changes",
 ["tidak ada"] = "none",
+["%s  .  %s  .  kanvas 883 x 760  .  diperkecil %s kali  .  wadah %s"] = "%s  .  %s  .  canvas 883 x 760  .  scaled down %s times  .  container %s",
+["%d terlihat\n%s"] = "%d visible\n%s",
+["%s . kayu %d, logam %d, goo %d"] = "%s . wood %d, metal %d, goo %d",
+["%s, muat %d, %d masuk, %d keluar"] = "%s, fits %d, %d in, %d out",
+["langka"] = "rare",
+["mancing"] = "fishing",
+["tangan manual"] = "manual hand",
+["tutup "] = "closing ",
+["rotasi "] = "rotation ",
+["auto shot "] = "auto shot ",
+["chests"] = "chests",
+["heal"] = "heal",
+[" . ulang %d, dobel %d"] = " . repeat %d, double %d",
+["    Daftar Peti Direset"] = "    Chest List Reset",
+["    Periksa Ikan Dekat"] = "    Check Nearby Fish",
+["    Reset Daftar Peti"] = "    Reset Chest List",
+["  .  wadah %s"] = "  .  container %s",
+[" belum ada"] = " not there yet",
+[" belum masuk, warna berikutnya"] = " not in yet, next colour",
+[" dengan "] = " with ",
+[" gagal, berhenti di sini"] = " failed, stopping here",
+[" gagal, mengulang dari lonceng"] = " failed, restarting from the bell",
+[" habis, auto shot yang mengerjakan"] = " gone, auto shot is handling it",
+[" tidak ada, mendekatlah ke konsolnya"] = " not there, move closer to the console",
+[" tidak datang, mencoba ulang"] = " did not come, retrying",
+[" tidak habis, lanjut saja"] = " not finished, carrying on",
+[" tidak ketemu di pulau"] = " not found on the island",
+[" untuk 100 Days at Sea"] = " for 100 Days at Sea",
+[" untuk mengembalikan"] = " to restore",
+["%d bahan dikirim ke tas"] = "%d materials sent to the sack",
+["%d drum masuk tas"] = "%d drums into the sack",
+["%d drum masuk tas dari jarak %d stud"] = "%d drums into the sack from %d studs away",
+["%d sentuhan, %.0f menit lalu"] = "%d taps, %.0f minutes ago",
+["%d terumbu\n%s"] = "%d reefs\n%s",
+[", menunggu tanda dari server"] = ", waiting for the server to confirm",
+[", tapi executor ini tidak punya pemicunya"] = ", but this executor has no trigger for it",
+["1 Lonceng"] = "1 Bell",
+["4 Kotak warna"] = "4 Colour boxes",
+["5 Boss"] = "5 Boss",
+[": pintunya sudah terbuka"] = ": the door is already open",
+["Bahan Bakar"] = "Fuel",
+["Boss, oranye"] = "Boss, orange",
+["DITOLAK server, magasin %s"] = "REJECTED by server, magazine %s",
+["Harpoon tidak ada di tangan maupun di ransel"] = "Harpoon is neither in hand nor in the backpack",
+["Hasil Uji Jarak Jauh"] = "Ranged Test Result",
+["KENA %s, HP %.1f -> %.1f (jarak %.0f)"] = "HIT %s, HP %.1f -> %.1f (range %.0f)",
+["Keadaan Anti AFK"] = "Anti AFK State",
+["Keadaan Bahan"] = "Material State",
+["Konsol : "] = "Console : ",
+["Konsol : -"] = "Console : -",
+["Makhluk, merah"] = "Creature, red",
+["Mode aktif: tidak ada"] = "Active mode: none",
+["Musuh jelly"] = "Jelly enemy",
+["Musuh minigun"] = "Minigun enemy",
+["Musuh tengah"] = "Middle enemy",
+["Pasang baterai"] = "Fit the battery",
+["Peragaan 1"] = "Display 1",
+["Peragaan 2"] = "Display 2",
+["Peragaan 3"] = "Display 3",
+["Peti baterai"] = "Battery chest",
+["Peti, emas"] = "Chest, gold",
+["Pintu batu"] = "Stone door",
+["Sisa waktu : "] = "Time left : ",
+["Sisa waktu : -"] = "Time left : -",
+["Tahap Larian"] = "Run Stage",
+["Terumbu "] = "Reef ",
+["Urutan Warna"] = "Colour Order",
+["Warna : "] = "Colour : ",
+["Warna : -"] = "Colour : -",
+["[ArchHub] siap. C terbang, B sembunyikan panel, H sembunyikan HUD, X atau End unload."] = "[ArchHub] ready. C fly, B hide panel, H hide HUD, X or End unload.",
+["baterai belum ada, buka petinya dulu"] = "no battery yet, open the chest first",
+["baterai beres"] = "battery done",
+["baterai terpasang %d dari %d, putaran %d"] = "battery fitted %d of %d, round %d",
+["belum ada preset tersimpan, isi namanya lalu tekan Simpan Preset"] = "no preset saved yet, type a name then press Save Preset",
+["belum di dungeon Corrupt"] = "not in the Corrupt dungeon yet",
+["belum diuji"] = "not tested yet",
+["benar, %d warna terkunci"] = "correct, %d colours locked",
+["berkas gagal ditulis"] = "the file could not be written",
+["boss fase dua, yang berevolusi"] = "boss phase two, the evolved one",
+["boss lahir"] = "boss spawned",
+["boss: "] = "boss: ",
+["cari fitur, misal sniper"] = "search a feature, e.g. sniper",
+["crate %d kg meleset, diulang"] = "crate %d kg missed, retrying",
+["denah dungeon berbeda dari rekaman, selisih %d studs, titik tetap dipakai sebagai perkiraan"] = "the dungeon layout differs from the recording, %d studs off, the points are still used as an estimate",
+["diterima server"] = "accepted by the server",
+["ditolak server, mendatangi satu per satu"] = "rejected by the server, going one by one",
+["drum untuk pintu ke-%d tidak dapat"] = "could not get a drum for door %d",
+["executor ini tidak punya fireproximityprompt"] = "this executor has no fireproximityprompt",
+["executor ini tidak punya writefile, preset tidak bisa disimpan"] = "this executor has no writefile, presets cannot be saved",
+["executor tidak punya getcustomasset"] = "executor has no getcustomasset",
+["gagal kirim"] = "send failed",
+["huruf, angka, strip, dan garis bawah saja"] = "letters, digits, hyphen and underscore only",
+["kelebihan %d kg, menurunkan crate"] = "%d kg over, taking a crate off",
+["keluar lewat portal"] = "leaving through the portal",
+["kembali ke depan lonceng"] = "back in front of the bell",
+["kotak "] = "box ",
+["kotak %s nomor %d dari %d"] = "box %s number %d of %d",
+["kotak ini tidak punya pendeteksi, lewat kursor"] = "this box has no detector, using the cursor",
+["kurang %d kg = %d merah + %d hijau + %d biru"] = "%d kg short = %d red + %d green + %d blue",
+["kurang %d kg tapi tidak ada crate yang muat"] = "%d kg short but no crate fits",
+["kurang %d kg, mengumpulkan %d crate di samping pad"] = "%d kg short, gathering %d crates beside the pad",
+["ladang goo, %d tuas merah, %d tarikan, %d generator"] = "goo field, %d red levers, %d pulls, %d generators",
+["larian dimulai"] = "run started",
+["larian selesai"] = "run finished",
+["larian selesai, matikan saklarnya kalau sudah"] = "run finished, turn the switch off when you are done",
+["larian selesai, menunggu portal siap lagi"] = "run finished, waiting for the portal to be ready again",
+["layar timbangan belum terbaca"] = "the scale screen is not readable yet",
+["layar timbangan tidak ketemu"] = "the scale screen was not found",
+["lonceng ada tapi promptnya tidak ketemu"] = "the bell is there but its prompt was not found",
+["lonceng galeon tidak ketemu di pulau, bangun dulu"] = "the galleon bell was not found on the island, build it first",
+["masih kurang %d kg, dihitung ulang"] = "still %d kg short, recalculating",
+["masuk lewat portal"] = "entering through the portal",
+["masuk portal"] = "entering the portal",
+["matikan semua fitur, tekan lagi untuk kembali"] = "turn off every feature, press again to restore",
+["meledakkan pintu batu ke-%d"] = "blowing up stone door %d",
+["memasang baterai ke slot %d"] = "fitting the battery into slot %d",
+["membaca urutan, %d warna"] = "reading the order, %d colours",
+["membereskan %d musuh di area tengah"] = "clearing %d enemies in the middle area",
+["membereskan musuh di geladak"] = "clearing the enemies on deck",
+["membereskan penjaga di dalam"] = "clearing the guards inside",
+["membuka %d peti"] = "opening %d chests",
+["membunyikan lonceng"] = "ringing the bell",
+["mengambil hadiah boss"] = "collecting the boss reward",
+["menuju lonceng"] = "heading for the bell",
+["menunggu boss datang"] = "waiting for the boss to arrive",
+["menunggu boss mati, auto shot yang mengerjakan"] = "waiting for the boss to die, auto shot is handling it",
+["menunggu galeon tenggelam di depan lonceng"] = "waiting for the galleon to sink in front of the bell",
+["menunggu portal siap lagi"] = "waiting for the portal to be ready again",
+["menyeret kotak "] = "dragging box ",
+["musuh di balik pintu ke-%d"] = "enemies behind door %d",
+["musuh geladak"] = "deck enemies",
+["musuh pintu masuk"] = "entrance enemies",
+["musuh terdekat, damage pamungkas, laju paket"] = "nearest enemy, finishing damage, packet rate",
+["network tidak ketemu"] = "network not found",
+["no clip hidup atau mati"] = "no clip on or off",
+["pasang baterai"] = "fit the battery",
+["pegang Fishing Rod dulu"] = "hold a Fishing Rod first",
+["pegang Old Sack dulu"] = "hold an Old Sack first",
+["pegang dulu senjata ber-IsGun"] = "hold a weapon with IsGun first",
+["peragaan "] = "display ",
+["peragaan diam "] = "display idle ",
+["peragaan diam, mendekati konsolnya dulu"] = "display idle, moving closer to the console first",
+["peti %d dari %d"] = "chest %d of %d",
+["peti tidak ketemu"] = "chest not found",
+["pintu batu ke-%d belum meledak"] = "stone door %d has not blown yet",
+["pintu batu ke-%d terbuka"] = "stone door %d is open",
+["portal corrupt belum ada, ditunggu sampai 60 detik"] = "no corrupt portal yet, waiting up to 60 seconds",
+["portal corrupt tidak ketemu, pasang dulu portalnya lalu nyalakan lagi"] = "corrupt portal not found, place the portal first then turn this on again",
+["portal dinyalakan"] = "portal lit",
+["portal keluar tidak ketemu"] = "the exit portal was not found",
+["portal siap lagi, larian diulang"] = "portal ready again, running once more",
+["pulau tuas tidak ketemu, dekati dulu pulaunya"] = "the lever island was not found, get closer to it first",
+["salah, teka-tekinya mulai dari awal"] = "wrong, the puzzle starts over",
+["sembunyikan atau buka HUD tempur"] = "hide or show the combat HUD",
+["sembunyikan atau buka panel"] = "hide or show the panel",
+["semi menunggu pintu peragaan 1 terbuka"] = "semi waiting for display 1's door to open",
+["semua peti dibuka"] = "every chest opened",
+["senjata sibuk"] = "weapon busy",
+["sentuhan "] = "tap ",
+["server membalas %q, bukan konfirmasi kena"] = "the server replied %q, not a hit confirmation",
+["sudah di dalam dungeon"] = "already inside the dungeon",
+["tabel CreatureClient tidak ketemu"] = "the CreatureClient table was not found",
+["tas %d, grinder %d, campfire %d, peti %d, antar %d"] = "sack %d, grinder %d, campfire %d, chest %d, delivered %d",
+["tas 0, grinder 0, campfire 0"] = "sack 0, grinder 0, campfire 0",
+["tas jarak jauh ditolak server, mendatangi satu per satu"] = "the server rejected the ranged sack, going one by one",
+["tas kosong di pintu ke-%d, mengambil drum lagi"] = "sack empty at door %d, fetching another drum",
+["tas tidak ada di tangan maupun di ransel"] = "the sack is neither in hand nor in the backpack",
+["teleport ke petak pemicu boss"] = "teleporting to the boss trigger tile",
+["tempel teks preset di kotak, lalu tekan Pakai di sebelahnya"] = "paste the preset text in the box, then press Apply beside it",
+["tenggelam tidak datang, mencoba ulang"] = "the sinking did not come, retrying",
+["terbang hidup atau mati"] = "fly on or off",
+["tidak ada Bandage"] = "no Bandage",
+["tidak ada bahan dalam jangkauan"] = "no material in range",
+["tidak ada musuh"] = "no enemy",
+["tidak ada musuh dalam "] = "no enemy within ",
+["tidak ada musuh di pintu masuk"] = "no enemy at the entrance",
+["tidak ada senjata"] = "no weapon",
+["tidak ada senjata terbaca, pastikan ada di tangan atau Backpack"] = "no weapon detected, make sure it is in hand or in the Backpack",
+["tidak ada terumbu yang terbaca"] = "no reef detected",
+["tidak ada tuas berkain merah di pulau ini"] = "no red-cloth lever on this island",
+["tidak ada yang cocok dalam jangkauan"] = "nothing matching in range",
+["tidak bernama"] = "unnamed",
+["timbangan beres"] = "scale done",
+["timbangan pas di %d kg"] = "scale exact at %d kg",
+["unduhan gagal"] = "download failed",
+["urutan dikirim, menunggu pengumuman"] = "order sent, waiting for the announcement",
+["waktu habis"] = "out of time",
+["ESP Terumbu"] = "Reef ESP",
+["READY"] = "READY",
 ["%d penanda dibuang"] = "%d markers dropped",
 ["nyalakan ESP terumbu dulu"] = "turn on reef ESP first",
 ["%s jauh, %d ditarik, %d siap, %d terkirim"] = "%s away, %d pulled, %d ready, %d sent",
@@ -7160,6 +7352,15 @@ AUX.EN = {
 ["executor tidak punya setclipboard"] = "executor has no setclipboard",
 ["%d dimatikan, tekan lagi untuk kembali"] = "%d turned off, press again to restore",
 }
+AUX.ENbalik = {}
+for k, v in pairs(AUX.EN) do
+if AUX.ENbalik[v] == nil then AUX.ENbalik[v] = k end
+end
+function AUX.kunci(t)
+if type(t) ~= "string" then return t end
+if AUX.EN[t] ~= nil then return t end
+return AUX.ENbalik[t] or t
+end
 function AUX.tr(s)
 if AUX.BHS ~= "en" then return s end
 local t = AUX.EN[s]
@@ -7176,6 +7377,7 @@ if gaya == "besar" then return string.upper(s) end
 return s
 end
 function AUX.hias(inst, asli, gaya)
+asli = AUX.kunci(asli)
 if AUX.EN[asli] ~= nil then
 inst:SetAttribute("Asli", asli)
 if gaya then inst:SetAttribute("Gaya", gaya) end
@@ -7188,6 +7390,10 @@ for _, d in ipairs(sg:GetDescendants()) do
 local asli = d:GetAttribute("Asli")
 if asli ~= nil and (d:IsA("TextLabel") or d:IsA("TextButton")) then
 d.Text = AUX.rakit(asli, d:GetAttribute("Gaya"))
+end
+local pet = d:GetAttribute("AsliPetunjuk")
+if pet ~= nil and d:IsA("TextBox") then
+d.PlaceholderText = AUX.tr(pet)
 end
 end
 if UIX.repaintAll then pcall(UIX.repaintAll) end
@@ -7626,7 +7832,7 @@ for _, o in ipairs(opsi) do
 if ambil(o[1]) then n = n + 1 end
 end
 tombolPilih.Text =
-string.format(AUX.tr("%d dari %d"), n, #opsi)
+string.format("%d dari %d", n, #opsi)
 else
 local v = ambil()
 local nm = tostring(v)
@@ -7988,13 +8194,13 @@ kp.lampu.BackgroundColor3 = on and T.ok or T.off
 end
 local nyala = 0
 for _, v in pairs(S) do if v == true then nyala = nyala + 1 end end
-local nama = AUX.tr("tidak ada")
+local nama = "tidak ada"
 if UIX.modeAktif then
 for _, kp in ipairs(kepingan) do
 if kp.def.id == UIX.modeAktif then nama = AUX.tr(kp.def.nama) end
 end
 elseif UIX.modePernah then
-nama = AUX.tr("ubahan sendiri")
+nama = "ubahan sendiri"
 end
 aktifLbl.Text = string.format(AUX.tr("Mode aktif: %s  .  %d fitur menyala"),
 nama, nyala)
@@ -8060,7 +8266,9 @@ local urut = {}
 for k in pairs(UIX.nama) do
 if UIX.pin[k] then urut[#urut+1] = k end
 end
-table.sort(urut, function(x, y) return UIX.nama[x] < UIX.nama[y] end)
+table.sort(urut, function(x, y)
+return AUX.tr(UIX.nama[x]) < AUX.tr(UIX.nama[y])
+end)
 for i = 1, math.max(#urut, #kolam) do
 local b = kolam[i]
 if not b and urut[i] then
@@ -8097,7 +8305,7 @@ if b then
 local key = urut[i]
 if key then
 b:SetAttribute("Kunci", key)
-b.Text = "        " .. UIX.nama[key]
+b.Text = LEKUK_TAB .. AUX.tr(UIX.nama[key])
 b.Visible = true
 else
 b.Visible = false
@@ -8311,17 +8519,17 @@ bungkus(f, lt)
 repaints[#repaints+1] = function()
 local d = DUNG.korPapan and DUNG.korPapan() or nil
 if not d or not (S.AutoCorrupt or S.CorruptESP) then
-lk.Text = "Konsol : -"
-lw.Text = "Warna : -"
+lk.Text = AUX.tr("Konsol : -")
+lw.Text = AUX.tr("Warna : -")
 lt.Text = string.format(AUX.tr("Tekan : %d dari %d"), 0, 0)
 lw.TextColor3 = T.dim
 return
 end
-lk.Text = "Konsol : " .. tostring(d.konsol)
-lw.Text = "Warna : " .. tostring(d.warna)
+lk.Text = AUX.tr("Konsol : ") .. tostring(d.konsol)
+lw.Text = AUX.tr("Warna : ") .. tostring(d.warna)
 lt.Text = string.format(AUX.tr("Tekan : %d dari %d"), d.tekan or 0, d.total or 0)
 if (d.ulang or 0) > 0 or (d.dobel or 0) > 0 then
-lt.Text = lt.Text .. string.format(" . ulang %d, dobel %d",
+lt.Text = lt.Text .. string.format(AUX.tr(" . ulang %d, dobel %d"),
 d.ulang or 0, d.dobel or 0)
 end
 lw.TextColor3 = (d.warna ~= "-") and T.acc or T.dim
@@ -8348,7 +8556,7 @@ repaints[#repaints+1] = function()
 local t = GAL.keadaan and GAL.keadaan() or "mati"
 lbl.Text = t
 lbl.TextColor3 = (t == "mati") and T.dim or T.acc
-jam.Text = "Sisa waktu : " .. (GAL.jamTampil and GAL.jamTampil() or "-")
+jam.Text = AUX.tr("Sisa waktu : ") .. (GAL.jamTampil and GAL.jamTampil() or "-")
 end
 end
 judul(pMaterial, "Tas")
@@ -8392,7 +8600,7 @@ bungkus(f, lbl)
 bungkus(f, hit)
 repaints[#repaints+1] = function()
 lbl.Text = MAT.tampil and MAT.tampil() or AUX.tr("mati")
-hit.Text = string.format("tas %d, grinder %d, campfire %d, peti %d, antar %d",
+hit.Text = string.format(AUX.tr("tas %d, grinder %d, campfire %d, peti %d, antar %d"),
 MAT.masuk or 0, MAT.olah or 0, MAT.bakar or 0, MAT.peti or 0,
 MAT.antar or 0)
 end
@@ -8404,7 +8612,7 @@ local lbl = teks(f, "belum diuji", 12, T.acc, 14, 24, -20, true)
 bungkus(f, lbl)
 repaints[#repaints+1] = function()
 local v = HID.tasJauhOk
-local t = (v == nil) and "belum diuji"
+local t = (v == nil) and AUX.tr("belum diuji")
 or (v and "diterima server" or "ditolak server, mendatangi satu per satu")
 lbl.Text = t
 lbl.TextColor3 = (v == false) and T.dim or T.acc
@@ -8415,8 +8623,10 @@ saklar(pChest, "Chest", "Auto Chests", "buka peti yang belum dijarah di sekitar"
 tombol(pChest, "Reset Daftar Peti", "peti yang sudah ditandai dicoba lagi", function(b)
 chestDone = {}
 say("chest list cleared")
-b.Text = "    Daftar Peti Direset"
-task.delay(2, function() if b and b.Parent then b.Text = "    Reset Daftar Peti" end end)
+b.Text = AUX.tr("    Daftar Peti Direset")
+task.delay(2, function()
+if b and b.Parent then b.Text = AUX.rakit("Reset Daftar Peti", "tombol") end
+end)
 end)
 judul(pChest, "Auto Collect")
 saklar(pChest, "AutoCollect", "Auto Collect",
@@ -8592,7 +8802,7 @@ say("ikan langka terdekat: %s", table.concat(temu, " | "))
 b.Text = string.format(AUX.rakit("%d ketemu, lihat baris status", "tombol"), n)
 end
 task.delay(6, function()
-if b and b.Parent then b.Text = "    Periksa Ikan Dekat" end
+if b and b.Parent then b.Text = AUX.rakit("Periksa Ikan Dekat", "tombol") end
 end)
 end)
 tombol(pHidup, "Hapus Penanda Berbayar", "buang penanda berbayar yang tersimpan",
@@ -8788,7 +8998,7 @@ if not isfolder(KON.folder) then pcall(makefolder, KON.folder) end
 end
 local ok = pcall(writefile, KON.jalur(n), teksJson)
 return ok, ok and string.format(AUX.tr("tersimpan sebagai %s"), KON.bersih(n))
-or AUX.tr("gagal menulis file")
+or "gagal menulis file"
 end
 function KON.muat(n)
 if not KON.bisa() then return false, AUX.tr("executor tidak punya readfile") end
@@ -9267,13 +9477,13 @@ local lbl = teks(f, "", 12, T.cool, 14, 24, -20, true)
 bungkus(f, lbl)
 repaints[#repaints+1] = function()
 lbl.Text = string.format(
-"%s  .  %s  .  kanvas 883 x 760  .  diperkecil %s kali"
-.. "  .  wadah %s",
+AUX.tr("%s  .  %s  .  kanvas 883 x 760  .  diperkecil %s kali"
+.. "  .  wadah %s"),
 tostring(sg:GetAttribute("Alat")),
 tostring(sg:GetAttribute("Layar")),
 tostring(sg:GetAttribute("Muat")),
 (WADAH.nama == "gagal")
-and string.format(AUX.tr("gagal, %d calon dicoba"), WADAH.calon)
+and string.format("gagal, %d calon dicoba", WADAH.calon)
 or AUX.tr(tostring(WADAH.nama)))
 end
 end
@@ -9389,7 +9599,8 @@ for _, f in ipairs(repaints) do pcall(f) end
 end
 local nyala = 0
 for _, v in pairs(S) do if v then nyala = nyala + 1 end end
-local want = (nyala == 0) and "READY" or (nyala .. " AKTIF")
+local want = (nyala == 0) and "READY"
+or (nyala .. " " .. AUX.tr("AKTIF"))
 if liveBadge.Text ~= want then
 liveBadge.Text = want
 liveBadge.TextColor3 = (nyala == 0) and T.dim or T.ok
@@ -9435,12 +9646,12 @@ local jalan = h and math.floor(h.WalkSpeed) or 0
 local lompat = h and math.floor(h.JumpPower or 0) or 0
 UIX.kakiTxt.Text = string.format(
 '%sHP</font> %s/%s   %sFOOD</font> %d   %sO2</font> %d'
-.. '   %s' .. AUX.tr("JALAN") .. '</font> %d'
-.. '   %s' .. AUX.tr("TERBANG") .. '</font> %d%s'
-.. '   %s' .. AUX.tr("LOMPAT") .. '</font> %d'
+.. '   %s' .. "JALAN" .. '</font> %d'
+.. '   %s' .. "TERBANG" .. '</font> %d%s'
+.. '   %s' .. "LOMPAT" .. '</font> %d'
 .. '   %sSTREAK</font> %d'
 .. '   %sFPS</font> %d'
-.. '   %s' .. AUX.tr("AKTIF") .. '</font> %d',
+.. '   %s' .. "AKTIF" .. '</font> %d',
 abu, h and tostring(math.floor(h.Health)) or "-",
 h and tostring(math.floor(h.MaxHealth)) or "-",
 abu, math.floor(tonumber(att("Food")) or 0),
@@ -9561,4 +9772,4 @@ do
 local hp = hrp()
 baseCF = hp and hp.CFrame or nil
 end
-warn("[ArchHub] siap. C terbang, B sembunyikan panel, H sembunyikan HUD, X atau End unload.")
+warn(AUX.tr("[ArchHub] siap. C terbang, B sembunyikan panel, H sembunyikan HUD, X atau End unload."))
