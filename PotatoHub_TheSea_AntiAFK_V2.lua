@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.17.2"
+local VERSI = "2.19.0"
 local UBAHAN = {
-"Kartu Tahap Galeon kini menyebut apa yang benar-benar dilihat klien",
-"Auto Galeon dari base: titik geladak kini terbaca, karakter benar berpindah",
-"Peragaan konsol kini disimak sejak pintu gate terbuka, tidak perlu dipancing",
+"Galeon memakai pengumuman hijau game sebagai penanda muncul dan tenggelam",
+"Sapuan pencari kapal diperbaiki, yang kemarin mentok jauh sebelum kapalnya",
+"Posisi kapal diingat antar sesi, lompatan pertama langsung ke sana",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -4142,7 +4142,64 @@ GAL.kata("membunyikan lonceng")
 GAL.tekan(pr)
 task.wait(1)
 if not GAL.luar() then GAL.tekan(pr) end
-return GAL.tunggu(function() return GAL.luar() ~= nil end, 90, "galeon")
+local sejak = os.clock()
+if GAL.tunggu(function()
+return GAL.luar() ~= nil or GAL.lahirAt > sejak
+end, 40, "kapal") then
+if GAL.luar() then return true end
+GAL.kata("kapal sudah lahir tapi masih di luar jangkauan, mendekat")
+else
+if not GAL.on then return false end
+GAL.kata("kapal belum terbaca dari sini, mendekat dulu")
+end
+if not GAL.on then return false end
+return GAL.cariKapal()
+end
+function GAL.cariKapal()
+local hp = hrp()
+if not hp then return false end
+local asal = GAL.titikDepan() or hp.Position
+local ingat = GAL.muatKapal and GAL.muatKapal() or nil
+if ingat then
+GAL.kata("menengok tempat kapal terakhir")
+GAL.ke(ingat + Vector3.new(0, 40, 0), 0)
+pcall(function() LP:RequestStreamingAroundPosition(ingat) end)
+task.wait(1.5)
+if GAL.luar() then
+GAL.kata("kapal terbaca di tempat yang sama, lanjut naik")
+return true
+end
+end
+local langkah = 900
+pcall(function()
+local v = Workspace.StreamingTargetRadius
+if type(v) == "number" and v * 1.5 > langkah then
+langkah = math.floor(v * 1.5)
+end
+end)
+for lingkar = 1, 6 do
+for arah = 1, 8 do
+if not GAL.on then return false end
+if GAL.luar() then return true end
+local sudut = (arah - 1) * (math.pi / 4)
+local jauh = langkah * lingkar
+local t = asal + Vector3.new(math.cos(sudut) * jauh, 40,
+math.sin(sudut) * jauh)
+GAL.kata(string.format(
+"mencari kapal, %d stud, penjuru %d dari 8, lingkar %d dari 6",
+math.floor(jauh), arah, lingkar))
+GAL.ke(t, 0)
+pcall(function() LP:RequestStreamingAroundPosition(t) end)
+task.wait(1.2)
+if GAL.luar() then
+GAL.kata("kapal terbaca, lanjut naik ke geladak")
+return true
+end
+end
+end
+GAL.kata("kapal tidak ketemu sesudah sapuan penuh, kembali ke lonceng")
+GAL.keLonceng()
+return false
 end
 function GAL.tahapMasuk()
 if GAL.diDalam() then return true end
@@ -4154,6 +4211,7 @@ if not pos then
 GAL.kata("kapalnya ada tapi titik geladaknya belum terbaca")
 return false
 end
+if GAL.simpanKapal then pcall(GAL.simpanKapal, pos) end
 GAL.kata("menuju geladak galeon")
 GAL.ke(pos, 8)
 task.wait(1.5)
@@ -4441,6 +4499,65 @@ end
 return true
 end
 GAL.BERKAS = "ArchHub/galeon_titik_boss.txt"
+GAL.BERKAS_KAPAL = "ArchHub/galeon_titik_kapal.txt"
+GAL.lahirAt = 0
+GAL.tenggelamAt = 0
+local function galPesan(t)
+if type(t) ~= "string" or #t == 0 or #t > 200 then return end
+local n = string.lower(t)
+if not string.find(n, "galleon", 1, true) then return end
+if string.find(n, "appear", 1, true) then
+GAL.lahirAt = os.clock()
+GAL.kata("pengumuman: kapal hantu sudah muncul")
+elseif string.find(n, "sunk", 1, true) or string.find(n, "sank", 1, true) then
+GAL.tenggelamAt = os.clock()
+GAL.kata("pengumuman: kapal hantu sudah tenggelam")
+end
+end
+local function galDengarLabel(d)
+if not (d:IsA("TextLabel") or d:IsA("TextButton")) then return end
+pcall(function() galPesan(d.Text) end)
+bind(d:GetPropertyChangedSignal("Text"), function()
+pcall(function() galPesan(d.Text) end)
+end)
+end
+task.spawn(function()
+local pg = LP:FindFirstChildOfClass("PlayerGui")
+if not pg then
+pg = LP:WaitForChild("PlayerGui", 20)
+end
+if not pg then return end
+for _, d in ipairs(pg:GetDescendants()) do pcall(galDengarLabel, d) end
+bind(pg.DescendantAdded, function(d) pcall(galDengarLabel, d) end)
+end)
+GAL.simpanKapalT = 0
+function GAL.simpanKapal(pos)
+if not (typeof(writefile) == "function" and pos) then return end
+if (os.clock() - GAL.simpanKapalT) < 10 then return end
+GAL.simpanKapalT = os.clock()
+pcall(function()
+if typeof(isfolder) == "function" and typeof(makefolder) == "function"
+and not isfolder("ArchHub") then
+makefolder("ArchHub")
+end
+writefile(GAL.BERKAS_KAPAL,
+string.format("%.1f,%.1f,%.1f", pos.X, pos.Y, pos.Z))
+end)
+end
+function GAL.muatKapal()
+if not (typeof(readfile) == "function" and typeof(isfile) == "function") then
+return nil
+end
+local ok, isi = pcall(function()
+if isfile(GAL.BERKAS_KAPAL) then return readfile(GAL.BERKAS_KAPAL) end
+return nil
+end)
+if not (ok and isi) then return nil end
+local x, y, z = string.match(tostring(isi),
+"(-?[%d%.]+),(-?[%d%.]+),(-?[%d%.]+)")
+if not x then return nil end
+return Vector3.new(tonumber(x), tonumber(y), tonumber(z))
+end
 function GAL.simpanBoss()
 if not (typeof(writefile) == "function") then return end
 local g = GAL.geserBoss
@@ -4597,8 +4714,21 @@ GAL.keLonceng()
 local b = GAL.lonceng()
 local titikB = GAL.titik(b)
 local cek = 0
+local sejak = os.clock()
+local pernahTerbaca = (GAL.luar() ~= nil)
 while GAL.on do
-if GAL.luar() == nil then return true end
+if GAL.tenggelamAt > sejak then
+GAL.kata("kapal tenggelam, siap membunyikan lonceng lagi")
+return true
+end
+if GAL.luar() ~= nil then
+pernahTerbaca = true
+if GAL.simpanKapal then
+pcall(GAL.simpanKapal, GAL.titik(GAL.luar()))
+end
+elseif pernahTerbaca then
+return true
+end
 local hp = hrp()
 if hp and titikB then
 local jauh = (hp.Position - titikB).Magnitude
@@ -7593,6 +7723,29 @@ AUX.EN = {
 "Auto Galleon from base: the deck point now resolves, the character really moves",
 ["Kartu Tahap Galeon kini menyebut apa yang benar-benar dilihat klien"] =
 "the Galleon Stage card now states what the client actually sees",
+["Auto Galeon dari base: kapal yang belum terkirim dicari sambil mendekat"] =
+"Auto Galleon from base: a ship not yet streamed in is found by closing in",
+["Galeon memakai pengumuman hijau game sebagai penanda muncul dan tenggelam"] =
+"the galleon run now uses the game's green announcements as its markers",
+["Sapuan pencari kapal diperbaiki, yang kemarin mentok jauh sebelum kapalnya"] =
+"the ship sweep is fixed, yesterday's stopped far short of the ship",
+["Posisi kapal diingat antar sesi, lompatan pertama langsung ke sana"] =
+"the ship position is remembered between sessions, the first hop goes straight there",
+["pengumuman: kapal hantu sudah muncul"] = "announcement: the ghost galleon has appeared",
+["pengumuman: kapal hantu sudah tenggelam"] = "announcement: the ghost galleon has sunk",
+["menengok tempat kapal terakhir"] = "checking where the ship was last time",
+["kapal terbaca di tempat yang sama, lanjut naik"] =
+"ship readable in the same place, heading up",
+["kapal sudah lahir tapi masih di luar jangkauan, mendekat"] =
+"the ship has spawned but is still out of range, closing in",
+["kapal tenggelam, siap membunyikan lonceng lagi"] =
+"ship sunk, ready to ring the bell again",
+["kapal belum terbaca dari sini, mendekat dulu"] =
+"the ship is not readable from here, closing in first",
+["kapal terbaca, lanjut naik ke geladak"] =
+"ship readable, heading up to the deck",
+["kapal tidak ketemu sesudah sapuan penuh, kembali ke lonceng"] =
+"ship not found after a full sweep, returning to the bell",
 ["kapalnya ada tapi titik geladaknya belum terbaca"] =
 "the ship is there but its deck point cannot be read yet",
 ["teleport ke geladak tidak mendarat, mengulang"] =
