@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.10.0"
+local VERSI = "2.11.0"
 local UBAHAN = {
+"Mode Cepat jadi satu: Tak Terkalahkan, preset utuh sekali ketuk",
 "Gambar orb menyegarkan dirinya sendiri sekali sehari",
-"Tombol melayang mengecil di HP dan tablet, ukuran PC tetap",
-"Geseran tidak lagi bisa menyalakan fitur, diam berapa lama pun",
+"Tombol melayang mengecil di HP, dan geseran tidak menyalakan fitur",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -6226,24 +6226,53 @@ AutoScrap = "Auto Scrap", AutoBakar = "Auto Bakar",
 LadangGoo = "Ladang Goo", NoClip = "No Clip",
 }
 UIX.mode = {
-{ id = "afk", nama = "AFK Aman", ket = "bertahan hidup, tidak bergerak",
-isi = { "AntiAFK", "AutoHeal", "AutoEat", "AntiLag", "BoostFPS" } },
-{ id = "tani", nama = "Farming Bahan", ket = "peti, bahan, ESP barang",
-tab = "material",
-isi = { "AntiAFK", "AutoHeal", "AutoEat", "Chest", "AutoCollect",
-"AutoSack", "AutoScrap", "ESP", "AntiLag" },
-esp = { EspLoot = true, EspPeti = true,
-EspMakhluk = false, EspBoss = false } },
-{ id = "perang", nama = "Tempur", ket = "auto shot, ESP makhluk",
-tab = "combat",
-isi = { "AntiAFK", "AutoHeal", "AutoEat", "AutoShot", "ExploitWeapon",
-"AntiLag", "ESP" },
-esp = { EspLoot = false, EspPeti = false,
-EspMakhluk = true, EspBoss = true } },
-{ id = "ikan", nama = "Mancing", ket = "umpan dan pencari ikan",
-tab = "hidup",
-isi = { "AntiAFK", "AutoHeal", "AutoEat", "AutoFish", "FishESP",
-"NoFog" } },
+{
+id = "takterkalahkan",
+nama = "Tak Terkalahkan",
+ket = "satu sesi penuh, tempur dan mancing sekaligus",
+lewat = {
+BoostFPS = true, NoFog = true, NoShadow = true, skala = true,
+lebar = true
+},
+data = {
+versi = 2,
+S = {
+AntiAFK = true, AntiLag = true, ArenaESP = true,
+AutoBakar = false, AutoCollect = true, AutoCorrupt = false,
+AutoEat = true, AutoFish = true, AutoHeal = true,
+AutoSack = false, AutoScrap = false, AutoShot = true,
+Chest = false, ColAmmo = true, ColArmor = true,
+ColArmorUp = true, ColBahan = true, ColLain = true,
+ColPrompt = true, ColSenjata = true, CorruptESP = false,
+CorruptRun = false, ESP = true, EspBoss = true,
+EspLoot = false, EspMakhluk = false, EspPeti = false,
+ExploitWeapon = true, FishESP = true, Fly = false,
+GalleonRun = false, LadangGoo = false, NoClip = false,
+PlayerESP = true, ReefESP = true, Speed = true
+},
+N = {
+FLY_SPEED = 300, IKAN_RANGE = 10000, MAX_TARGETS = 5,
+RANGE = 900, ROT_AMBANG = 1, SHOOT_GAP = 0.05,
+SHOOT_RANGE = 400, SHOTS_PER = 5, SNIPE_HP = 0,
+WALK_SPEED = 60, colRange = 15, fishAcak = 0, healAt = 85,
+tembus = 0.25
+},
+B = {
+AUTO_EQUIP = false, LAST_HIT = false, ROTASI_GUN = true
+},
+P = {
+AIM_MODE = "target", SHOT_MODE = "serbu", bahasa = "en",
+colArmorMin = "diamond", eatMode = "ambang",
+espGaya = "aura", fishMode = "langka"
+},
+pin = {
+"AutoScrap", "AutoBakar", "AutoCorrupt", "GalleonRun",
+"CorruptRun", "ExploitWeapon", "Fly", "AntiAFK", "AutoShot",
+"Speed"
+},
+finish = "Sniper",
+},
+},
 }
 UIX.modeAktif = nil
 UIX.lepasMode = function()
@@ -7078,6 +7107,9 @@ AUX.EN = {
 ["10 Timbangan"] = "10 Scale",
 ["11 Peragaan 3"] = "11 Display 3",
 ["12 Boss"] = "12 Boss",
+["Tak Terkalahkan"] = "Untouchable",
+["satu sesi penuh, tempur dan mancing sekaligus"] =
+"one full session, combat and fishing at once",
 ["AFK Aman"] = "Safe AFK",
 ["bertahan hidup, tidak bergerak"] = "stay alive, never moves",
 ["Farming Bahan"] = "Material Farming",
@@ -8276,7 +8308,9 @@ end
 judul(pMain, "Mode")
 do
 local f = kartu(pMain, 112)
-f.Size = UDim2.new(1, 0, 0, 2 * 62 + 16)
+local modeKolom = (#UIX.mode <= 1) and 1 or 2
+local modeBaris = math.ceil(#UIX.mode / modeKolom)
+f.Size = UDim2.new(1, 0, 0, modeBaris * 62 + 16)
 do
 local te = f:FindFirstChild("TepiAksen")
 if te then te.Visible = false end
@@ -8286,7 +8320,8 @@ pad.PaddingTop = UDim.new(0, 12)
 pad.PaddingLeft = UDim.new(0, 12)
 pad.PaddingRight = UDim.new(0, 12)
 local gr = Instance.new("UIGridLayout", f)
-gr.CellSize = UDim2.new(0.5, -5, 0, 52)
+gr.CellSize = UDim2.new(1 / modeKolom,
+(modeKolom > 1) and -5 or 0, 0, 52)
 gr.CellPadding = UDim2.fromOffset(10, 10)
 gr.SortOrder = Enum.SortOrder.LayoutOrder
 local kepingan = {}
@@ -8335,38 +8370,10 @@ end
 aktifLbl.Text = string.format(AUX.tr("Mode aktif: %s  .  %d fitur menyala"),
 nama, nyala)
 end
-local function pakaiMode(def)
-if UIX.modeAktif == def.id then
-for _, k in ipairs(def.isi) do S[k] = false end
-UIX.modeAktif = nil
-else
-for k, v in pairs(S) do
-if type(v) == "boolean"
-and not string.find(k, "^Esp")
-and not string.find(k, "^Col") then
-S[k] = false
-end
-end
-for _, k in ipairs(def.isi) do S[k] = true end
-if def.esp then
-for k, v in pairs(def.esp) do S[k] = v end
-end
-UIX.modeAktif = def.id
-if def.tab then pcall(pilih, def.tab) end
-end
-UIX.modePernah = true
-if UIX.repaintAll then UIX.repaintAll() end
-if UIX.segarPin then pcall(UIX.segarPin) end
-if UIX.hitungSeksi then pcall(UIX.hitungSeksi) end
-UIX.segarMode()
-if UIX.modeAktif then
-say("Mode %s, %d fitur dinyalakan", AUX.tr(def.nama), #def.isi)
-else
-say("Mode %s dimatikan", AUX.tr(def.nama))
-end
-end
 for _, kp in ipairs(kepingan) do
-kp.b.MouseButton1Click:Connect(function() pakaiMode(kp.def) end)
+kp.b.MouseButton1Click:Connect(function()
+if AUX.pakaiMode then AUX.pakaiMode(kp.def) end
+end)
 end
 repaints[#repaints+1] = function() pcall(UIX.segarMode) end
 UIX.segarMode()
@@ -9143,6 +9150,44 @@ FINISH_NAMA = d.finish
 end
 if UIX.lepasMode then UIX.lepasMode() end
 return true
+end
+AUX.pakaiMode = function(def)
+if type(def) ~= "table" or type(def.data) ~= "table" then return end
+local lewat = def.lewat or {}
+if UIX.modeAktif == def.id then
+for k, v in pairs(def.data.S) do
+if v == true and not lewat[k] and type(S[k]) == "boolean" then
+S[k] = false
+end
+end
+UIX.modeAktif = nil
+else
+local d = { versi = 2, S = {}, N = {},
+B = def.data.B, P = def.data.P,
+pin = def.data.pin, finish = def.data.finish }
+for k, v in pairs(def.data.S) do
+if not lewat[k] then d.S[k] = v end
+end
+for k, v in pairs(def.data.N) do
+if not lewat[k] then d.N[k] = v end
+end
+if not KON.terap(d) then return end
+UIX.modeAktif = def.id
+end
+UIX.modePernah = true
+if UIX.repaintAll then pcall(UIX.repaintAll) end
+if UIX.segarPin then pcall(UIX.segarPin) end
+if UIX.hitungSeksi then pcall(UIX.hitungSeksi) end
+if UIX.segarMode then pcall(UIX.segarMode) end
+if UIX.modeAktif then
+local jml = 0
+for k, v in pairs(def.data.S) do
+if v == true and not lewat[k] then jml = jml + 1 end
+end
+say("Mode %s, %d fitur dinyalakan", AUX.tr(def.nama), jml)
+else
+say("Mode %s dimatikan", AUX.tr(def.nama))
+end
 end
 function KON.bersih(n)
 n = string.lower(tostring(n or "")):gsub("[^%w_%-]", "")
