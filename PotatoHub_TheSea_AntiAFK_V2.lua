@@ -41,10 +41,10 @@ end
 WADAH.nama = "gagal, " .. tostring(#calon) .. " calon dicoba"
 return nil
 end
-local VERSI = "2.4.1"
+local VERSI = "2.4.2"
 local UBAHAN = {
+"Pilihan bahasa tersimpan sendiri, tidak perlu lewat preset",
 "Panel mulai dalam bahasa Inggris, Indonesia ada di Pengaturan",
-"Saklar bahasa Indonesia dan Inggris di tab Pengaturan",
 "Ikon tiap tab dan tiap judul seksi, digambar dari Frame",
 }
 local W  = Color3.fromRGB(255,255,255)
@@ -5779,15 +5779,19 @@ local IKONWARTA = { status = "belum dicoba", sumber = "-" }
 local function pasangIkon(img, selesai)
 task.spawn(function()
 local CP = game:GetService("ContentProvider")
-local daftar = {}
 local lokal = AUX.ikonLokal()
-if lokal then daftar[#daftar + 1] = lokal end
-for _, v in ipairs(IKON_SUMBER) do daftar[#daftar + 1] = v end
-if #daftar == 0 then
+if lokal then
+img.Image = lokal
+IKONWARTA.sumber = lokal
+IKONWARTA.status = "Lokal"
+if selesai then pcall(selesai) end
+return
+end
+if #IKON_SUMBER == 0 then
 IKONWARTA.status = AUX.ikonAlasan
 return
 end
-for _, src in ipairs(daftar) do
+for _, src in ipairs(IKON_SUMBER) do
 img.Image = src
 local hasil = "TimedOut"
 pcall(function()
@@ -7063,7 +7067,7 @@ AUX.EN = {
 "Auto Shot stopped, hands used manually",
 ["Auto Sack menunggu Old Sack di tangan"] =
 "Auto Sack is waiting for the Old Sack in hand",
-["bahasa tulisan di panel"] = "panel text language",
+["bahasa tulisan di panel, tersimpan sendiri"] = "panel text language, saved automatically",
 ["Perangkat yang terbaca"] = "Device detected",
 ["Lambang"] = "Emblem",
 ["Ubahan terakhir"] = "Latest changes",
@@ -8611,6 +8615,7 @@ function() return AUX.BHS end,
 function(v)
 AUX.BHS = v
 if AUX.segarBahasa then pcall(AUX.segarBahasa) end
+if not KON.memuatAwal then pcall(KON.bahasaTulis, v) end
 end },
 { "espGaya", { aura = true, kotak = true },
 function() return AUX.ESP_OPSI.gaya end, function(v) AUX.ESP_OPSI.gaya = v end },
@@ -8736,6 +8741,25 @@ if typeof(makefolder) == "function" and typeof(isfolder) == "function" then
 if not isfolder(KON.folder) then pcall(makefolder, KON.folder) end
 end
 return (pcall(writefile, jalur, KON.bersih(n)))
+end
+KON.bahasaJalur = function() return KON.folder .. "/bahasa.txt" end
+function KON.bahasaTulis(v)
+if not KON.bisa() then return false end
+if v ~= "id" and v ~= "en" then return false end
+if typeof(makefolder) == "function" and typeof(isfolder) == "function" then
+if not isfolder(KON.folder) then pcall(makefolder, KON.folder) end
+end
+return (pcall(writefile, KON.bahasaJalur(), v))
+end
+function KON.bahasaBaca()
+if not KON.bisa() then return nil end
+local jalur = KON.bahasaJalur()
+if not isfile(jalur) then return nil end
+local ok, isi = pcall(readfile, jalur)
+if not ok then return nil end
+isi = tostring(isi):gsub("%s", "")
+if isi == "id" or isi == "en" then return isi end
+return nil
 end
 function KON.baca()
 local out = {}
@@ -9030,12 +9054,13 @@ UIX.pin[k] = v or nil
 if UIX.segarPin then pcall(UIX.segarPin) end
 end, true)
 judul(pConfig, "Panel")
-dropdown(pConfig, "Bahasa", "bahasa tulisan di panel",
+dropdown(pConfig, "Bahasa", "bahasa tulisan di panel, tersimpan sendiri",
 { { "id", "Indonesia" }, { "en", "English" } },
 function() return AUX.BHS end,
 function(v)
 AUX.BHS = v
 AUX.segarBahasa()
+pcall(KON.bahasaTulis, v)
 end)
 geser(pConfig, "Transparansi Panel", "0 pekat, 0,9 nyaris tembus pandang",
 0, 0.9, 0.05, function() return UIX.tembus end,
@@ -9167,6 +9192,7 @@ local okP, errP = pcall(pilih, "main")
 if not okP then warn("[ArchHub] pilih main: " .. tostring(errP)) end
 end
 if UIX.terapkan then pcall(UIX.terapkan) end
+KON.memuatAwal = true
 local okAuto, errAuto = pcall(function()
 local n = KON.autoNama()
 if n then
@@ -9186,7 +9212,14 @@ n, w(S.AutoShot), w(ROTASI_GUN), w(LAST_HIT), FINISH_NAMA, w(AUTO_EQUIP))
 end
 end
 end)
+KON.memuatAwal = false
 if not okAuto then say("auto load gagal: %s", tostring(errAuto)) end
+pcall(function()
+local b = KON.bahasaBaca()
+if b == nil or b == AUX.BHS then return end
+AUX.BHS = b
+AUX.segarBahasa()
+end)
 do
 local dragging, dragStart, startPos
 bind(bar.InputBegan, function(i)
