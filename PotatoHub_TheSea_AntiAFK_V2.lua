@@ -41,11 +41,11 @@ end
 WADAH.nama = "gagal, " .. tostring(#calon) .. " calon dicoba"
 return nil
 end
-local VERSI = "2.3.0"
+local VERSI = "2.4.0"
 local UBAHAN = {
+"Saklar bahasa Indonesia dan Inggris di tab Pengaturan",
 "Panel dicoba ke gethui, CoreGui, lalu PlayerGui, masing-masing aman",
-"Baris judul dirapikan, tiga tindihan di dalamnya dibereskan",
-"Tiga kartu baru tidak lagi menimpa kartu di bawahnya",
+"Ikon tiap tab dan tiap judul seksi, digambar dari Frame",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -6152,8 +6152,8 @@ UIX.sebab = {
 }
 UIX.modeTampil = function()
 local sb = UIX.sebab[mode]
-if sb and S[sb[1]] == true then return sb[2] end
-if UIX.diam[mode] then return "siap" end
+if sb and S[sb[1]] == true then return AUX.tr(sb[2]) end
+if UIX.diam[mode] then return AUX.tr("siap") end
 return mode
 end
 UIX.pesanTampil = function()
@@ -6787,6 +6787,264 @@ return "titik"
 end
 local LEKUK_TAB = "        "
 AUX.LEKUK_SEKSI = "       "
+AUX.BHS = "id"
+AUX.EN = {
+["Utama"] = "Main",
+["Bahan"] = "Materials",
+["Tempur"] = "Combat",
+["Bertahan"] = "Survival",
+["Gerak"] = "Movement",
+["Tampilan"] = "Visuals",
+["Pengaturan"] = "Settings",
+["Akses Cepat"] = "Quick Access",
+["Pintasan"] = "Shortcuts",
+["Lanjutan"] = "Advanced",
+["Senjata"] = "Weapons",
+["Dungeon Corrupt"] = "Corrupt Dungeon",
+["Galeon Hantu"] = "Ghost Galleon",
+["Tas"] = "Bag",
+["Ladang Goo"] = "Goo Farm",
+["Peti"] = "Chests",
+["Teleport"] = "Teleport",
+["Sesi"] = "Session",
+["Pencari Ikan Langka"] = "Rare Fish Finder",
+["Terumbu Bawah Air"] = "Underwater Reefs",
+["Petunjuk Corrupt"] = "Corrupt Hints",
+["Corrupt Jalur Penuh"] = "Corrupt Full Run",
+["Galeon Jalur Penuh"] = "Galleon Full Run",
+["Auto Bakar"] = "Auto Burn",
+["Armor Lebih Baik Saja"] = "Better Armour Only",
+["Kecepatan Gerak"] = "Movement Speed",
+["ESP Arena Natal"] = "Christmas Arena ESP",
+["ESP Terumbu Pusaran"] = "Whirlpool Reef ESP",
+["Rotasi Senjata"] = "Weapon Rotation",
+["Auto Equip Senjata"] = "Auto Equip Weapon",
+["Antar Jarak Jauh"] = "Long Range Delivery",
+["Paket per Siklus"] = "Packets per Cycle",
+["Jarak Tembak (Studs)"] = "Shot Range (Studs)",
+["Jeda Siklus"] = "Cycle Delay",
+["Serahkan di HP"] = "Hand Over at HP",
+["Ambang Rotasi"] = "Rotation Threshold",
+["Ambang Heal"] = "Heal Threshold",
+["Sebaran Umpan"] = "Cast Spread",
+["Jangkauan Tas"] = "Bag Range",
+["Jangkauan Collect"] = "Collect Range",
+["Kecepatan Terbang"] = "Fly Speed",
+["Kecepatan Jalan"] = "Walk Speed",
+["Jangkauan Finder"] = "Finder Range",
+["Transparansi Panel"] = "Panel Transparency",
+["Skala Panel"] = "Panel Scale",
+["TES 1 TEMBAK"] = "TEST 1 SHOT",
+["Pindai Senjata"] = "Scan Weapons",
+["Lanjut Tahap"] = "Next Stage",
+["Ulangi dari Tahap Satu"] = "Restart from Stage One",
+["    Rekam Petak Pemicu Boss"] = "    Record Boss Trigger Tile",
+["Reset Daftar Peti"] = "Reset Chest List",
+["Teleport ke Ikan Terdekat"] = "Teleport to Nearest Fish",
+["Periksa Ikan Dekat"] = "Inspect Nearby Fish",
+["Hapus Penanda Berbayar"] = "Remove Paid Marker",
+["Teleport ke Terumbu Terdekat"] = "Teleport to Nearest Reef",
+["Simpan Preset"] = "Save Preset",
+["Muat Preset"] = "Load Preset",
+["Hapus Preset"] = "Delete Preset",
+["Auto Load Preset Ini"] = "Auto Load This Preset",
+["Salin Preset ke Clipboard"] = "Copy Preset to Clipboard",
+["Segarkan Daftar Preset"] = "Refresh Preset List",
+["Matikan Semua Fitur  [Delete]"] = "Turn Off All Features  [Delete]",
+["Sembunyikan Panel  [B]"] = "Hide Panel  [B]",
+["Discord - Salin Undangan"] = "Discord - Copy Invite",
+["Mode Tembak"] = "Shot Mode",
+["Mode Bidik"] = "Aim Mode",
+["Mode Makan"] = "Eat Mode",
+["Mulai dari Tahap"] = "Start from Stage",
+["Golongan Bahan"] = "Material Classes",
+["Tujuan Jatuhan"] = "Drop Target",
+["Isi Collect"] = "Collect Contents",
+["Armor Minimum"] = "Minimum Armour",
+["Gaya Penanda Badan"] = "Body Marker Style",
+["Target ESP"] = "ESP Targets",
+["Mode Finder"] = "Finder Mode",
+["Level Boost"] = "Boost Level",
+["Isi Akses Cepat"] = "Quick Access Contents",
+["Serbu"] = "Rush",
+["Sapu"] = "Sweep",
+["Pintar"] = "Smart",
+["Titik Kena"] = "Hit Point",
+["Moncong"] = "Muzzle",
+["Ambang 80"] = "Threshold 80",
+["Brutal"] = "Brutal",
+["Auto, baca dari badan"] = "Auto, read from body",
+["Wooden ke atas"] = "Wooden and up",
+["Bronze ke atas"] = "Bronze and up",
+["Iron ke atas"] = "Iron and up",
+["Warrior ke atas"] = "Warrior and up",
+["Diamond saja"] = "Diamond only",
+["Langka"] = "Rare",
+["Boss Saja"] = "Boss Only",
+["Semua"] = "All",
+["Aura"] = "Aura",
+["Kotak Hitbox"] = "Hitbox Box",
+["Ringan"] = "Light",
+["Sedang"] = "Medium",
+["Grinder"] = "Grinder",
+["Campfire"] = "Campfire",
+["Tidak diantar"] = "Not delivered",
+["1 Portal"] = "1 Portal",
+["2 Musuh tengah"] = "2 Middle enemies",
+["3 Pintu batu"] = "3 Stone door",
+["4 Musuh jelly"] = "4 Jelly enemies",
+["5 Peragaan 1"] = "5 Display 1",
+["6 Peti baterai"] = "6 Battery chest",
+["7 Pasang baterai"] = "7 Fit battery",
+["8 Peragaan 2"] = "8 Display 2",
+["9 Musuh minigun"] = "9 Minigun enemies",
+["10 Timbangan"] = "10 Scale",
+["11 Peragaan 3"] = "11 Display 3",
+["12 Boss"] = "12 Boss",
+["AFK Aman"] = "Safe AFK",
+["bertahan hidup, tidak bergerak"] = "stay alive, never moves",
+["Farming Bahan"] = "Material Farming",
+["peti, bahan, ESP barang"] = "chests, materials, item ESP",
+["auto shot, ESP makhluk"] = "auto shot, creature ESP",
+["Mancing"] = "Fishing",
+["umpan dan pencari ikan"] = "casting and fish finder",
+["tembak musuh terdekat, senjata dipegang"] = "shoots the nearest enemy, weapon in hand",
+["client tidak pernah menghalangi tembakan"] = "the client never blocks your shots",
+["hemat beban, damage tidak berubah"] = "lighter load, damage unchanged",
+["pakai Bandage sampai HP di atas ambang"] = "uses Bandage until HP clears the threshold",
+["makan sendiri saat Food di bawah 80"] = "eats by itself when Food drops below 80",
+["pegang Fishing Rod, lempar tiap 0,7 detik"] = "hold a Fishing Rod, casts every 0.7 s",
+["portal, drum, dan jelly Anda sendiri"] = "portal, drums and jelly on your own",
+["tandai peti baterai dan hitung timbangan"] = "marks battery chests, solves the scale",
+["satu larian utuh, portal sampai pulang"] = "one whole run, portal to home",
+["lonceng sampai hadiah, berputar sendiri"] = "bell to reward, loops by itself",
+["sapu bahan ke tas tanpa perlu mendekat"] = "sweeps materials in without walking over",
+["sapu bahan dan peti sepeta ke grinder"] = "sweeps map-wide loot into the grinder",
+["sama, tapi ke campfire dan bukan logam"] = "same, but campfire and non-metal",
+["tarik tuas merah supaya ghost pirate muncul"] = "pulls the red lever to call the ghost pirate",
+["buka peti yang belum dijarah di sekitar"] = "opens unlooted chests nearby",
+["pungut barang di sekitar tanpa menekan E"] = "picks up nearby items without pressing E",
+["armor langsung dipakai saat dipungut"] = "armour is worn the moment it is picked up",
+["WASD, Space naik, Ctrl turun"] = "WASD, Space up, Ctrl down",
+["WalkSpeed dipatok, kebal reset game"] = "WalkSpeed pinned, survives game resets",
+["tembus dinding, lambung kapal, dan pintu"] = "through walls, hulls and doors",
+["menahan tendangan menganggur 20 menit"] = "blocks the 20 minute idle kick",
+["penanda untuk benda dan makhluk di dunia"] = "markers for world items and creatures",
+["arena boss Natal, teka-teki, dan bahannya"] = "Christmas boss arena, puzzle and parts",
+["pemain lain disorot beserta jarak dan HP"] = "other players, with distance and HP",
+["baca tabel client, tanpa beli penanda"] = "reads client tables, no paid marker",
+["tujuh terumbu, terbaca dari jauh"] = "seven reefs, readable from far away",
+["kabut hilang, jarak pandang terbuka"] = "fog gone, the view opens up",
+["bayangan mati, area gelap jadi terlihat"] = "shadows off, dark areas become visible",
+["pangkas gambar, kembali saat dimatikan"] = "trims visuals, restored when switched off",
+["senjata baru langsung dapat jatah penuh"] = "a new weapon gets its full quota at once",
+["musuh sekarat ditutup sniper"] = "dying enemies finished by the sniper",
+["ambil senjata dari tas kalau tangan kosong"] = "draws from the bag when hands are empty",
+["Scrap dan Bakar bekerja dari seluruh peta"] = "Scrap and Burn work map-wide",
+["WalkSpeed, bawaan game 16"] = "WalkSpeed, game default 16",
+["dipakai fitur Fly, Shift dua kali lipat"] = "used by Fly, Shift doubles it",
+["berapa kali menembak tiap putaran"] = "how many shots each round",
+["musuh di luar jarak ini tidak dibidik"] = "enemies beyond this are not targeted",
+["detik antar siklus, 0,1 ikut tick server"] = "seconds per cycle, 0.1 tracks server tick",
+["batas musuh atau titik tiap putaran"] = "cap on enemies or points per round",
+["persen darah, 0 berarti sekali tembak mati"] = "health percent, 0 means one shot kill",
+["penolakan beruntun sebelum ganti senjata"] = "refusals in a row before switching weapon",
+["HP di bawah persen ini mulai diobati"] = "HP under this percent starts healing",
+["sebaran lemparan, 0 berarti satu titik"] = "cast spread, 0 means a single point",
+["pengaman saja, 2000 stud sudah sepeta"] = "a guard only, 2000 studs is map-wide",
+["server cuma menyambut sekitar 10 studs"] = "the server only accepts about 10 studs",
+["terbaca walau ribuan studs jauhnya"] = "readable thousands of studs away",
+["0 pekat, 0,9 nyaris tembus pandang"] = "0 solid, 0.9 nearly see through",
+["perbesar atau perkecil seluruh isi panel"] = "grow or shrink the whole panel",
+["uji satu paket, lapor HP sebelum dan sesudah"] = "one packet, reports HP before and after",
+["baca ulang senjata di tangan dan tas"] = "re-reads weapons in hand and bag",
+["paksa pindah ke tahap berikutnya kalau macet"] = "force the next stage when stuck",
+["mulai larian dari portal lagi"] = "start the run from the portal again",
+["berdiri di petak pemicu boss, lalu tekan"] = "stand on the boss trigger tile, then press",
+["peti yang sudah ditandai dicoba lagi"] = "marked chests are tried again",
+["kembali ke titik awal script"] = "back to where the script started",
+["pindah ke target terdekat yang ditandai"] = "moves to the nearest marked target",
+["lapor jalur ikan langka di sekitar"] = "reports rare fish paths nearby",
+["buang penanda berbayar yang tersimpan"] = "drops the stored paid marker",
+["pindah ke permukaan tepat di atas terumbu"] = "to the surface right above the reef",
+["tulis semua setelan sekarang ke nama di atas"] = "writes current settings to the name above",
+["pakai setelan dari preset yang dipilih"] = "apply settings from the chosen preset",
+["tekan dua kali, berkasnya hilang"] = "press twice, the file is gone",
+["muat preset otomatis saat dijalankan"] = "load it automatically on start",
+["buat dipindah ke perangkat lain"] = "to move it to another device",
+["baca ulang folder ArchHub"] = "re-read the ArchHub folder",
+["tekan lagi dalam 4 detik untuk mengembalikan"] = "press again within 4 s to restore",
+["panel disembunyikan, script tetap jalan"] = "panel hidden, the script keeps running",
+["semua fitur dimatikan dan panel ditutup"] = "all features off and the panel closes",
+["serbu tercepat, sapu serentak, pintar berhitung"] = "rush fastest, sweep at once, smart counts",
+["titik kena dari jauh, moncong hanya dekat"] = "hit point from afar, muzzle only up close",
+["ambang 80, brutal makan terus"] = "threshold 80, brutal keeps eating",
+["pilih tahap lalu nyalakan Corrupt Jalur Penuh"] = "pick a stage then switch on Corrupt Full Run",
+["boleh centang lebih dari satu jenis"] = "more than one kind can be ticked",
+["barang yang dibuang diantar ke mesin ini"] = "dropped items are sent to this machine",
+["jenis barang yang dipungut"] = "which kinds of items get picked up",
+["tingkat terendah yang mau diambil"] = "the lowest tier worth taking",
+["aura menyala atau kotak garis saja"] = "glowing aura or outline box only",
+["apa saja yang ditandai Item ESP"] = "what Item ESP marks",
+["langka paling bersih, semua paling ramai"] = "rare is cleanest, all is busiest",
+["ringan hanya render, sedang plus partikel"] = "light is render only, medium adds particles",
+["fitur yang dipin muncul di halaman Utama"] = "pinned features show on the Main page",
+["Bahasa"] = "Language",
+["%d dari %d"] = "%d of %d",
+["siap"] = "ready",
+["JALAN"] = "WALK",
+["TERBANG"] = "FLY",
+["LOMPAT"] = "JUMP",
+["AKTIF"] = "ACTIVE",
+["Auto Shot menunggu senjata di tangan"] =
+"Auto Shot is waiting for a weapon in hand",
+["Auto Shot menunggu senjata siap"] = "Auto Shot is waiting for the weapon",
+["Auto Shot tidak menemukan musuh dalam jarak"] =
+"Auto Shot found no enemy in range",
+["Auto Shot berhenti, tangan dipakai manual"] =
+"Auto Shot stopped, hands used manually",
+["Auto Sack menunggu Old Sack di tangan"] =
+"Auto Sack is waiting for the Old Sack in hand",
+["bahasa tulisan di panel"] = "panel text language",
+["Perangkat yang terbaca"] = "Device detected",
+["Lambang"] = "Emblem",
+["Ubahan terakhir"] = "Latest changes",
+["Kotak Preset"] = "Preset Box",
+["tempel teks preset ke sini, lalu tekan tombol di bawahnya"] = "paste preset text here, then press the button below",
+}
+function AUX.tr(s)
+if AUX.BHS ~= "en" then return s end
+local t = AUX.EN[s]
+if t == nil then return s end
+return t
+end
+function AUX.rakit(asli, gaya)
+local s = AUX.tr(asli)
+if gaya == "seksi" then return AUX.LEKUK_SEKSI .. string.upper(s) end
+if gaya == "tab" then return LEKUK_TAB .. s end
+if gaya == "tombol" then return "    " .. s end
+if gaya == "opsi" then return "   " .. s end
+if gaya == "besar" then return string.upper(s) end
+return s
+end
+function AUX.hias(inst, asli, gaya)
+if AUX.EN[asli] ~= nil then
+inst:SetAttribute("Asli", asli)
+if gaya then inst:SetAttribute("Gaya", gaya) end
+end
+inst.Text = AUX.rakit(asli, gaya)
+return inst
+end
+function AUX.segarBahasa()
+for _, d in ipairs(sg:GetDescendants()) do
+local asli = d:GetAttribute("Asli")
+if asli ~= nil and (d:IsA("TextLabel") or d:IsA("TextButton")) then
+d.Text = AUX.rakit(asli, d:GetAttribute("Gaya"))
+end
+end
+if UIX.repaintAll then pcall(UIX.repaintAll) end
+if UIX.terapkan then pcall(UIX.terapkan) end
+end
 local sideOrder = 0
 local function tab(id, label)
 sideOrder = sideOrder + 1
@@ -6799,7 +7057,7 @@ b.Font = Enum.Font.GothamBold
 b.TextSize = 15
 b.TextColor3 = T.dim
 b.TextXAlignment = Enum.TextXAlignment.Left
-b.Text = LEKUK_TAB .. label
+AUX.hias(b, label, "tab")
 b.LayoutOrder = sideOrder
 b.Parent = side
 Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
@@ -6884,7 +7142,7 @@ l.Font = Enum.Font.GothamBold
 l.TextSize = 12
 l.TextColor3 = T.acc
 l.TextXAlignment = Enum.TextXAlignment.Left
-l.Text = AUX.LEKUK_SEKSI .. txt:upper()
+AUX.hias(l, txt, "seksi")
 l.LayoutOrder = 0
 l.Parent = grup
 l:SetAttribute("Hdr", true)
@@ -7007,7 +7265,7 @@ l.TextSize = size
 l.TextColor3 = warna
 l.TextXAlignment = Enum.TextXAlignment.Left
 l.TextTruncate = Enum.TextTruncate.AtEnd
-l.Text = txt
+AUX.hias(l, txt)
 l.Parent = parent
 return l
 end
@@ -7219,14 +7477,15 @@ local n = 0
 for _, o in ipairs(opsi) do
 if ambil(o[1]) then n = n + 1 end
 end
-tombolPilih.Text = string.format("%d dari %d", n, #opsi)
+tombolPilih.Text =
+string.format(AUX.tr("%d dari %d"), n, #opsi)
 else
 local v = ambil()
 local nm = tostring(v)
 for _, o in ipairs(opsi) do
 if o[1] == v then nm = o[2] end
 end
-tombolPilih.Text = string.upper(nm)
+tombolPilih.Text = string.upper(AUX.tr(nm))
 end
 for _, b in ipairs(baris) do
 local hidup = banyak and ambil(b.nilai) or (ambil() == b.nilai)
@@ -7245,7 +7504,7 @@ b.AutoButtonColor = false
 b.Font = Enum.Font.Gotham
 b.TextSize = 11
 b.TextXAlignment = Enum.TextXAlignment.Left
-b.Text = "   " .. o[2]
+AUX.hias(b, o[2], "opsi")
 b.Parent = kotak
 Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
 baris[#baris+1] = { btn = b, nilai = o[1] }
@@ -7401,7 +7660,7 @@ b.Font = Enum.Font.GothamBold
 b.TextSize = 13
 b.TextColor3 = T.acc
 b.TextXAlignment = Enum.TextXAlignment.Left
-b.Text = "    " .. nama
+AUX.hias(b, nama, "tombol")
 b.Parent = f
 if ket then
 b.TextYAlignment = Enum.TextYAlignment.Top
@@ -7510,9 +7769,10 @@ local b = tabs[id]
 if b then
 local label = b:GetAttribute("Label") or ""
 if kata == "" then
-b.Text = LEKUK_TAB .. label
+b.Text = LEKUK_TAB .. AUX.tr(label)
 else
-b.Text = LEKUK_TAB .. label .. "  (" .. tostring(jml) .. ")"
+b.Text = LEKUK_TAB .. AUX.tr(label)
+.. "  (" .. tostring(jml) .. ")"
 end
 end
 if id == aktif then kena = jml end
@@ -8288,6 +8548,12 @@ warrior = true, diamond = true },
 function() return HID.colArmorMin end, function(v) HID.colArmorMin = v end },
 { "fishMode", { langka = true, boss = true, semua = true },
 function() return IKAN.mode end, function(v) IKAN.mode = v end },
+{ "bahasa", { id = true, en = true },
+function() return AUX.BHS end,
+function(v)
+AUX.BHS = v
+if AUX.segarBahasa then pcall(AUX.segarBahasa) end
+end },
 { "espGaya", { aura = true, kotak = true },
 function() return AUX.ESP_OPSI.gaya end, function(v) AUX.ESP_OPSI.gaya = v end },
 }
@@ -8706,6 +8972,13 @@ UIX.pin[k] = v or nil
 if UIX.segarPin then pcall(UIX.segarPin) end
 end, true)
 judul(pConfig, "Panel")
+dropdown(pConfig, "Bahasa", "bahasa tulisan di panel",
+{ { "id", "Indonesia" }, { "en", "English" } },
+function() return AUX.BHS end,
+function(v)
+AUX.BHS = v
+AUX.segarBahasa()
+end)
 geser(pConfig, "Transparansi Panel", "0 pekat, 0,9 nyaris tembus pandang",
 0, 0.9, 0.05, function() return UIX.tembus end,
 function(v)
@@ -8980,9 +9253,12 @@ local jalan = h and math.floor(h.WalkSpeed) or 0
 local lompat = h and math.floor(h.JumpPower or 0) or 0
 UIX.kakiTxt.Text = string.format(
 '%sHP</font> %s/%s   %sFOOD</font> %d   %sO2</font> %d'
-.. '   %sJALAN</font> %d   %sTERBANG</font> %d%s'
-.. '   %sLOMPAT</font> %d   %sSTREAK</font> %d'
-.. '   %sFPS</font> %d   %sAKTIF</font> %d',
+.. '   %s' .. AUX.tr("JALAN") .. '</font> %d'
+.. '   %s' .. AUX.tr("TERBANG") .. '</font> %d%s'
+.. '   %s' .. AUX.tr("LOMPAT") .. '</font> %d'
+.. '   %sSTREAK</font> %d'
+.. '   %sFPS</font> %d'
+.. '   %s' .. AUX.tr("AKTIF") .. '</font> %d',
 abu, h and tostring(math.floor(h.Health)) or "-",
 h and tostring(math.floor(h.MaxHealth)) or "-",
 abu, math.floor(tonumber(att("Food")) or 0),
