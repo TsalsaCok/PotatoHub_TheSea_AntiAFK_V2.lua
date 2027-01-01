@@ -44,10 +44,10 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.6.0"
+local VERSI = "2.7.0"
 local UBAHAN = {
+"Lebar Panel terpisah dari Skala Panel, jendela kecil isinya tetap besar",
 "Akses Cepat, lencana, dan papan larian ikut berganti bahasa",
-"Kamus 489 kalimat, keadaan otomasi ikut diterjemahkan",
 "Pilihan bahasa tersimpan sendiri, tidak perlu lewat preset",
 }
 local W  = Color3.fromRGB(255,255,255)
@@ -5885,14 +5885,22 @@ sg:SetAttribute("Alat", alat)
 sg:SetAttribute("Muat", math.floor(muat * 100 + 0.5) / 100)
 sg:SetAttribute("Skala", 1.12)
 sg:SetAttribute("Kartu", 1.05)
+local lebar = sg:GetAttribute("LebarUser") or 1
+if type(lebar) ~= "number" or lebar ~= lebar then lebar = 1 end
+lebar = math.clamp(lebar, 0.6, 1)
+local KW = math.floor(KANVAS_W * lebar)
+local KH = math.floor(KANVAS_H * lebar)
+sg:SetAttribute("Lebar", math.floor(lebar * 100 + 0.5) / 100)
+sg:SetAttribute("KanvasW", KW)
 local total = muat * (sg:GetAttribute("SkalaUser") or 1)
 mSkala.Scale = total
+if AUX.tataJudul then pcall(AUX.tataJudul, KW) end
 if m:GetAttribute("Lipat") == true then return end
-m.Size = UDim2.fromOffset(KANVAS_W, KANVAS_H)
+m.Size = UDim2.fromOffset(KW, KH)
 local px, py = 8, 8
 pcall(function()
-px = math.floor((vp.X - KANVAS_W * total) / 2)
-py = math.floor((vp.Y - KANVAS_H * total) / 2)
+px = math.floor((vp.X - KW * total) / 2)
+py = math.floor((vp.Y - KH * total) / 2)
 end)
 if m:GetAttribute("Digeser") ~= true then
 m.Position = UDim2.fromOffset(math.max(8, px), math.max(8, py))
@@ -5906,6 +5914,7 @@ bind(cam:GetPropertyChangedSignal("ViewportSize"), ukurPanel)
 end
 bind(sg:GetAttributeChangedSignal("PaksaAlat"), ukurPanel)
 bind(sg:GetAttributeChangedSignal("SkalaUser"), ukurPanel)
+bind(sg:GetAttributeChangedSignal("LebarUser"), ukurPanel)
 bind(Workspace:GetPropertyChangedSignal("CurrentCamera"), function()
 local c = Workspace.CurrentCamera
 if c then bind(c:GetPropertyChangedSignal("ViewportSize"), ukurPanel) end
@@ -6307,6 +6316,7 @@ box.TextXAlignment = Enum.TextXAlignment.Left
 box.ClearTextOnFocus = false
 box.Text = ""
 box.Parent = bar
+AUX.kotakCari = box
 Instance.new("UICorner", box).CornerRadius = UDim.new(0, 9)
 local pad = Instance.new("UIPadding", box)
 pad.PaddingLeft = UDim.new(0, 10)
@@ -6326,6 +6336,17 @@ liveBadge.TextSize = skalaHuruf(11)
 liveBadge.TextColor3 = T.ok
 liveBadge.Text = AUX.tr("READY")
 liveBadge.Parent = bar
+AUX.TEPI_TOMBOL = 92
+function AUX.tataJudul(KW)
+KW = KW or (sg:GetAttribute("KanvasW") or 883)
+local badgeX = math.min(440, KW - AUX.TEPI_TOMBOL - 80)
+liveBadge.Position = UDim2.fromOffset(badgeX, 29)
+if AUX.kotakCari then
+local w = math.clamp(badgeX - 12 - 222, 110, 206)
+AUX.kotakCari.Size = UDim2.fromOffset(w, 34)
+end
+end
+pcall(AUX.tataJudul)
 Instance.new("UICorner", liveBadge).CornerRadius = UDim.new(1, 0)
 do
 local TS = game:GetService("TweenService")
@@ -6455,6 +6476,7 @@ if not UIX.kecil then return end
 UIX.kecil = false
 m:SetAttribute("Lipat", false)
 m.Visible = true
+pcall(ukurPanel)
 m.BackgroundTransparency = math.min(0.6, UIX.tembus or 0.25)
 TS:Create(orb, halus, { Size = UDim2.fromOffset(KECIL, KECIL) }):Play()
 end
@@ -7136,6 +7158,9 @@ AUX.EN = {
 ["Mode aktif: %s  .  %d fitur menyala"] = "Active mode: %s  .  %d features on",
 ["ubahan sendiri"] = "your own changes",
 ["tidak ada"] = "none",
+["Lebar Panel"] = "Panel Width",
+["besar jendelanya, isinya tidak ikut mengecil"] = "the window size, the contents do not shrink with it",
+["besar huruf dan saklar, isinya saja"] = "text and switch size, the contents only",
 ["%s  .  %s  .  kanvas 883 x 760  .  diperkecil %s kali  .  wadah %s"] = "%s  .  %s  .  canvas 883 x 760  .  scaled down %s times  .  container %s",
 ["%d terlihat\n%s"] = "%d visible\n%s",
 ["%s . kayu %d, logam %d, goo %d"] = "%s . wood %d, metal %d, goo %d",
@@ -8884,6 +8909,11 @@ for _, f in ipairs(UIX.kaca) do
 if f and f.Parent then f.BackgroundTransparency = v end
 end
 end },
+{ "lebar", 0.6, 1.0, function() return UIX.lebar or 1 end,
+function(v)
+UIX.lebar = v
+sg:SetAttribute("LebarUser", v)
+end },
 { "skala", 0.7, 2.0, function() return UIX.skala or 1 end,
 function(v)
 UIX.skala = v
@@ -9369,11 +9399,17 @@ for _, f in ipairs(UIX.kaca) do
 if f and f.Parent then f.BackgroundTransparency = v end
 end
 end, "%.2f")
-geser(pConfig, "Skala Panel", "perbesar atau perkecil seluruh isi panel",
+geser(pConfig, "Skala Panel", "besar huruf dan saklar, isinya saja",
 0.7, 2.0, 0.05, function() return UIX.skala or 1 end,
 function(v)
 UIX.skala = v
 sg:SetAttribute("SkalaUser", v)
+end, "%.2f")
+geser(pConfig, "Lebar Panel", "besar jendelanya, isinya tidak ikut mengecil",
+0.6, 1.0, 0.05, function() return UIX.lebar or 1 end,
+function(v)
+UIX.lebar = v
+sg:SetAttribute("LebarUser", v)
 end, "%.2f")
 UIX.matikanSemua = function()
 if UIX.matiLalu and (os.clock() - (UIX.matiT or 0)) < 4 then
