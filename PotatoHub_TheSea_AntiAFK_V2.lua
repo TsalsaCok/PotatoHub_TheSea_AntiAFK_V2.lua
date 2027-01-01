@@ -41,10 +41,10 @@ end
 WADAH.nama = "gagal, " .. tostring(#calon) .. " calon dicoba"
 return nil
 end
-local VERSI = "2.4.0"
+local VERSI = "2.4.1"
 local UBAHAN = {
+"Panel mulai dalam bahasa Inggris, Indonesia ada di Pengaturan",
 "Saklar bahasa Indonesia dan Inggris di tab Pengaturan",
-"Panel dicoba ke gethui, CoreGui, lalu PlayerGui, masing-masing aman",
 "Ikon tiap tab dan tiap judul seksi, digambar dari Frame",
 }
 local W  = Color3.fromRGB(255,255,255)
@@ -5724,12 +5724,70 @@ if IKON_ID ~= "" then
 IKON_SUMBER[1] = "rbxassetid://" .. IKON_ID
 IKON_SUMBER[2] = "rbxthumb://type=Asset&id=" .. IKON_ID .. "&w=150&h=150"
 end
+AUX.ikonUrl = "https://raw.githubusercontent.com/TsalsaCok/"
+.. "PotatoHub_TheSea_AntiAFK_V2.lua/refs/heads/main/archhub_ikon.png"
+AUX.ikonBerkas = "ArchHub/ikon_v1.png"
+AUX.ikonAlasan = "-"
+AUX.ikonLokal = function()
+local ambil = (typeof(getcustomasset) == "function" and getcustomasset)
+or (typeof(getsynasset) == "function" and getsynasset)
+if not ambil then
+AUX.ikonAlasan = "executor tidak punya getcustomasset"
+return nil
+end
+local punya = false
+pcall(function()
+punya = (typeof(isfile) == "function") and isfile(AUX.ikonBerkas)
+end)
+if not punya then
+if typeof(writefile) ~= "function" then
+AUX.ikonAlasan = "executor tidak punya writefile"
+return nil
+end
+pcall(function()
+if typeof(isfolder) == "function"
+and typeof(makefolder) == "function"
+and not isfolder("ArchHub") then
+makefolder("ArchHub")
+end
+end)
+local ok, data = pcall(function()
+return game:HttpGet(AUX.ikonUrl, true)
+end)
+if not ok or type(data) ~= "string" then
+AUX.ikonAlasan = "unduhan gagal"
+return nil
+end
+if #data < 200 or string.byte(data, 1) ~= 137
+or string.sub(data, 2, 4) ~= "PNG" then
+AUX.ikonAlasan = "yang diunduh bukan PNG"
+return nil
+end
+if not pcall(writefile, AUX.ikonBerkas, data) then
+AUX.ikonAlasan = "berkas gagal ditulis"
+return nil
+end
+end
+local okc, alamat = pcall(ambil, AUX.ikonBerkas)
+if okc and type(alamat) == "string" and alamat ~= "" then
+return alamat
+end
+AUX.ikonAlasan = "getcustomasset menolak berkasnya"
+return nil
+end
 local IKONWARTA = { status = "belum dicoba", sumber = "-" }
 local function pasangIkon(img, selesai)
-if #IKON_SUMBER == 0 then return end
 task.spawn(function()
 local CP = game:GetService("ContentProvider")
-for _, src in ipairs(IKON_SUMBER) do
+local daftar = {}
+local lokal = AUX.ikonLokal()
+if lokal then daftar[#daftar + 1] = lokal end
+for _, v in ipairs(IKON_SUMBER) do daftar[#daftar + 1] = v end
+if #daftar == 0 then
+IKONWARTA.status = AUX.ikonAlasan
+return
+end
+for _, src in ipairs(daftar) do
 img.Image = src
 local hasil = "TimedOut"
 pcall(function()
@@ -6787,7 +6845,7 @@ return "titik"
 end
 local LEKUK_TAB = "        "
 AUX.LEKUK_SEKSI = "       "
-AUX.BHS = "id"
+AUX.BHS = "en"
 AUX.EN = {
 ["Utama"] = "Main",
 ["Bahan"] = "Materials",
@@ -9075,8 +9133,9 @@ teks(f, "Lambang", 12, T.dim, 14, 8, -20)
 local lbl = teks(f, "", 12, T.cool, 14, 24, -20, true)
 bungkus(f, lbl)
 repaints[#repaints+1] = function()
-lbl.Text = string.format("%s  .  %s",
-tostring(IKONWARTA.status), tostring(IKONWARTA.sumber))
+lbl.Text = string.format("%s  .  %s  .  lokal: %s",
+tostring(IKONWARTA.status), tostring(IKONWARTA.sumber),
+tostring(AUX.ikonAlasan))
 end
 end
 tombol(pConfig, "Discord - Salin Undangan", "discord.gg/SgBZtPnTkd", function(b)
