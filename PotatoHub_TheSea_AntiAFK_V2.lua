@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.13.0"
+local VERSI = "2.13.1"
 local UBAHAN = {
+"Fly jalan di hp dan gamepad, bukan cuma keyboard",
 "Auto Scrap dan Auto Bakar tidak bisa hidup bersama lagi",
 "Auto Scrap memegang tas sendiri, dan mengembalikan alat lama saat mati",
-"Titik jatuh campfire dinaikkan dari 6 ke 8 stud",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -248,6 +248,20 @@ if UIS:IsKeyDown(Enum.KeyCode.A) then dir = dir - cf.RightVector end
 if UIS:IsKeyDown(Enum.KeyCode.Space) then dir = dir + Vector3.new(0, 1, 0) end
 if UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.LeftAlt) then
 dir = dir - Vector3.new(0, 1, 0)
+end
+local h = hum()
+local md = h and h.MoveDirection or Vector3.zero
+if md.Magnitude > 0.05 then
+local datar = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+if datar.Magnitude > 1e-4 then
+datar = datar.Unit
+local kanan = Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z)
+kanan = (kanan.Magnitude > 1e-4) and kanan.Unit or Vector3.zero
+dir = dir + cf.LookVector * md:Dot(datar)
++ cf.RightVector * md:Dot(kanan)
+else
+dir = dir + md
+end
 end
 local speed = FLY_SPEED * (UIS:IsKeyDown(Enum.KeyCode.LeftShift) and 2 or 1)
 flyBV.Velocity = (dir.Magnitude > 0) and (dir.Unit * speed) or Vector3.zero
@@ -7150,6 +7164,8 @@ AUX.EN = {
 ["Borong Loot"] = "Loot Sweep",
 ["%s dimatikan, tidak boleh jalan bersama %s"] =
 "%s turned off, it cannot run together with %s",
+["WASD atau analog, Space naik, arahkan kamera untuk naik turun"] =
+"WASD or thumbstick, Space to rise, aim the camera to climb or dive",
 ["Auto Scrap tidak menemukan tas di tangan maupun di ransel"] =
 "Auto Scrap found no sack in hand or backpack",
 ["sapu peti dan barang, tanpa berkelahi"] =
@@ -8886,7 +8902,8 @@ geser(pChest, "Jangkauan Collect", "server cuma menyambut sekitar 10 studs",
 5, 200, 5, function() return HID.colRange end,
 function(v) HID.colRange = v end, "%d st")
 judul(pMove, "Gerak")
-saklar(pMove, "Fly", "Fly  [C]", "WASD, Space naik, Ctrl turun")
+saklar(pMove, "Fly", "Fly  [C]",
+"WASD atau analog, Space naik, arahkan kamera untuk naik turun")
 geser(pMove, "Kecepatan Terbang", "dipakai fitur Fly, Shift dua kali lipat",
 20, 400, 10,
 function() return FLY_SPEED end, function(v) FLY_SPEED = v end, "%d")
