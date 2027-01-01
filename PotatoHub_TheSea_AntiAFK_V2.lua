@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.9.1"
+local VERSI = "2.10.0"
 local UBAHAN = {
+"Gambar orb menyegarkan dirinya sendiri sekali sehari",
 "Tombol melayang mengecil di HP dan tablet, ukuran PC tetap",
 "Geseran tidak lagi bisa menyalakan fitur, diam berapa lama pun",
-"Tombol melayang bisa digeser sendiri, dan Fly kembali di sampingnya",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -5732,8 +5732,25 @@ IKON_SUMBER[2] = "rbxthumb://type=Asset&id=" .. IKON_ID .. "&w=150&h=150"
 end
 AUX.ikonUrl = "https://raw.githubusercontent.com/TsalsaCok/"
 .. "PotatoHub_TheSea_AntiAFK_V2.lua/refs/heads/main/archhub_ikon.png"
-AUX.ikonBerkas = "ArchHub/ikon_v1.png"
+AUX.ikonBerkas = "ArchHub/ikon.png"
+AUX.ikonLama = "ArchHub/ikon_v1.png"
+AUX.ikonCap = "ArchHub/ikon_cap.txt"
+AUX.IKON_UMUR = 86400
 AUX.ikonAlasan = "-"
+AUX.ikonMasihSegar = function()
+if typeof(isfile) ~= "function" or typeof(readfile) ~= "function" then
+return false
+end
+local ok, isi = pcall(function()
+if not isfile(AUX.ikonCap) then return nil end
+return readfile(AUX.ikonCap)
+end)
+if not ok then return false end
+local bersih = tostring(isi or ""):gsub("%s", "")
+local cap = tonumber(bersih)
+if type(cap) ~= "number" or cap ~= cap then return false end
+return math.abs(os.time() - cap) < AUX.IKON_UMUR
+end
 AUX.ikonLokal = function()
 local ambil = (typeof(getcustomasset) == "function" and getcustomasset)
 or (typeof(getsynasset) == "function" and getsynasset)
@@ -5745,7 +5762,13 @@ local punya = false
 pcall(function()
 punya = (typeof(isfile) == "function") and isfile(AUX.ikonBerkas)
 end)
-if not punya then
+pcall(function()
+if typeof(delfile) == "function" and typeof(isfile) == "function"
+and isfile(AUX.ikonLama) then
+delfile(AUX.ikonLama)
+end
+end)
+if not punya or not AUX.ikonMasihSegar() then
 if typeof(writefile) ~= "function" then
 AUX.ikonAlasan = "executor tidak punya writefile"
 return nil
@@ -5760,18 +5783,27 @@ end)
 local ok, data = pcall(function()
 return game:HttpGet(AUX.ikonUrl, true)
 end)
-if not ok or type(data) ~= "string" then
-AUX.ikonAlasan = "unduhan gagal"
+local sah = ok and type(data) == "string" and #data >= 200
+and string.byte(data, 1) == 137 and string.sub(data, 2, 4) == "PNG"
+if not sah then
+if not punya then
+AUX.ikonAlasan = (ok and type(data) == "string")
+and "yang diunduh bukan PNG" or "unduhan gagal"
 return nil
 end
-if #data < 200 or string.byte(data, 1) ~= 137
-or string.sub(data, 2, 4) ~= "PNG" then
-AUX.ikonAlasan = "yang diunduh bukan PNG"
-return nil
+else
+local sama = false
+if punya and typeof(readfile) == "function" then
+pcall(function() sama = (readfile(AUX.ikonBerkas) == data) end)
 end
-if not pcall(writefile, AUX.ikonBerkas, data) then
+if not sama and not pcall(writefile, AUX.ikonBerkas, data) then
+if not punya then
 AUX.ikonAlasan = "berkas gagal ditulis"
 return nil
+end
+else
+pcall(writefile, AUX.ikonCap, tostring(os.time()))
+end
 end
 end
 local okc, alamat = pcall(ambil, AUX.ikonBerkas)
