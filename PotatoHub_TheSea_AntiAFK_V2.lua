@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.14.0"
+local VERSI = "2.14.1"
 local UBAHAN = {
+"Auto Sack ikut memegang tas sendiri, sama seperti Auto Scrap",
 "Geser Kecerahan di tab Tampilan, meredupkan pemandangan saja",
 "Fly jalan di hp dan gamepad, bukan cuma keyboard",
-"Auto Scrap dan Auto Bakar tidak bisa hidup bersama lagi",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -7212,8 +7212,8 @@ AUX.EN = {
 "dims the scene only, the panel stays as bright",
 ["WASD atau analog, Space naik, arahkan kamera untuk naik turun"] =
 "WASD or thumbstick, Space to rise, aim the camera to climb or dive",
-["Auto Scrap tidak menemukan tas di tangan maupun di ransel"] =
-"Auto Scrap found no sack in hand or backpack",
+["tas tidak ada di tangan maupun di ransel"] =
+"no sack in hand or backpack",
 ["sapu peti dan barang, tanpa berkelahi"] =
 "sweep chests and items, no fighting",
 ["satu sesi penuh, tempur dan mancing sekaligus"] =
@@ -7235,6 +7235,8 @@ AUX.EN = {
 ["tandai peti baterai dan hitung timbangan"] = "marks battery chests, solves the scale",
 ["satu larian utuh, portal sampai pulang"] = "one whole run, portal to home",
 ["lonceng sampai hadiah, berputar sendiri"] = "bell to reward, loops by itself",
+["sapu bahan ke tas tanpa mendekat, tas dipegang sendiri"] =
+"sweeps materials into the sack from afar, holds it for you",
 ["sapu bahan ke tas tanpa perlu mendekat"] = "sweeps materials in without walking over",
 ["sapu bahan dan peti sepeta ke grinder"] = "sweeps map-wide loot into the grinder",
 ["sama, tapi ke campfire dan bukan logam"] = "same, but campfire and non-metal",
@@ -8865,7 +8867,7 @@ function(v) HID.tasRange = v; HID.tasJauhOk = nil end,
 "%d stud")
 judul(pMaterial, "Bahan")
 saklar(pMaterial, "AutoSack", "Auto Sack Material",
-"sapu bahan ke tas tanpa perlu mendekat")
+"sapu bahan ke tas tanpa mendekat, tas dipegang sendiri")
 dropdown(pMaterial, "Golongan Bahan",
 "boleh centang lebih dari satu jenis",
 { { "sackWood", "Kayu" }, { "sackMetal", "Logam" },
@@ -9301,8 +9303,15 @@ AUX.pasanganLalu[a] = S[a] == true
 AUX.pasanganLalu[b] = S[b] == true
 end
 end
+AUX.TAS_FITUR = { "AutoScrap", "AutoSack" }
 AUX.scrapLalu = false
 AUX.scrapTool = nil
+AUX.butuhTas = function()
+for _, k in ipairs(AUX.TAS_FITUR) do
+if S[k] == true then return true end
+end
+return false
+end
 AUX.cariTas = function()
 local c = char()
 for _, t in ipairs(c and c:GetChildren() or {}) do
@@ -9321,7 +9330,7 @@ end
 return nil
 end
 AUX.jagaScrap = function()
-local on = S.AutoScrap == true
+local on = AUX.butuhTas()
 if on == AUX.scrapLalu then return end
 local c = char()
 if not c then return end
@@ -9340,7 +9349,7 @@ local tas = AUX.cariTas()
 if tas then
 pakaiTool(tas)
 else
-say("Auto Scrap tidak menemukan tas di tangan maupun di ransel")
+say("tas tidak ada di tangan maupun di ransel")
 end
 else
 local h = hum()
