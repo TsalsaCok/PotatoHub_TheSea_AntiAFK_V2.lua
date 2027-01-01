@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.14.3"
+local VERSI = "2.16.0"
 local UBAHAN = {
-"Kecerahan dapat tuas kedua, penjaga, dan kartu keadaan di Info",
-"No Fog tidak lagi mematikan geser Kecerahan",
-"Auto Sack ikut memegang tas sendiri, sama seperti Auto Scrap",
+"HUD tempur melayang dibubarkan, isinya pindah ke kartu Tempur di tab Main",
+"Panel Status, Hasil Uji Jarak Jauh, dan lima tombol uji coba dihapus",
+"Auto Equip Senjata dihapus beserta isiannya di preset",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -1251,7 +1251,7 @@ AUX.pajanAsli = nil
 function AUX.terapKecerahan()
 local v = tonumber(AUX.KECERAHAN) or 1
 if v ~= v then v = 1 end
-v = math.clamp(v, 0.5, 1.2)
+v = math.clamp(v, 0.2, 1.2)
 AUX.KECERAHAN = v
 if math.abs(v - 1) < 0.001 then
 if AUX.ccTerang then
@@ -1321,7 +1321,15 @@ return math.abs(cc.TintColor.R - v) < 0.01 and cc.Brightness == 0
 end
 return math.abs(cc.Brightness - (v - 1) * 0.5) < 0.01
 end)
-return ok and sehat == true
+if not (ok and sehat == true) then return false end
+if AUX.pajanAsli ~= nil then
+local okp, sama = pcall(function()
+return math.abs(Lighting.ExposureCompensation
+- (AUX.pajanAsli + (v - 1))) < 0.01
+end)
+if not okp or sama ~= true then return false end
+end
+return true
 end
 task.spawn(function()
 while alive do
@@ -1333,6 +1341,14 @@ end
 end)
 AUX.AMB_LIFT = Color3.fromRGB(150, 150, 150)
 AUX.shadowSaved = nil
+function AUX.ambLift()
+local v = tonumber(AUX.KECERAHAN) or 1
+if v ~= v then v = 1 end
+v = math.clamp(v, 0.2, 1.2)
+v = math.min(v, 1)
+local a = math.clamp(math.floor(150 * v + 0.5), 0, 255)
+return Color3.fromRGB(a, a, a), v
+end
 function AUX.shadowApply()
 if not AUX.shadowSaved then
 AUX.shadowSaved = {
@@ -1343,10 +1359,11 @@ Brightness             = Lighting.Brightness,
 EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
 }
 end
+local amb, v = AUX.ambLift()
 if Lighting.GlobalShadows then Lighting.GlobalShadows = false end
-if Lighting.Ambient ~= AUX.AMB_LIFT then Lighting.Ambient = AUX.AMB_LIFT end
-if Lighting.OutdoorAmbient ~= AUX.AMB_LIFT then Lighting.OutdoorAmbient = AUX.AMB_LIFT end
-if Lighting.Brightness < 2 then Lighting.Brightness = 2 end
+if Lighting.Ambient ~= amb then Lighting.Ambient = amb end
+if Lighting.OutdoorAmbient ~= amb then Lighting.OutdoorAmbient = amb end
+if Lighting.Brightness < 2 * v then Lighting.Brightness = 2 * v end
 if Lighting.EnvironmentDiffuseScale < 1 then Lighting.EnvironmentDiffuseScale = 1 end
 end
 function AUX.shadowRestore()
@@ -6064,66 +6081,17 @@ local function skalaHuruf(size)
 local s = sg:GetAttribute("Skala") or 1.25
 return math.max(9, math.floor(size * s + 0.5))
 end
-local hud = Instance.new("Frame")
-hud.Size = UDim2.fromOffset(212, 76)
-hud.Position = UDim2.new(1, -210, 0, 12)
-hud.BackgroundColor3 = T.bg
-hud.BackgroundTransparency = 0.3
-hud.BorderSizePixel = 0
-hud.Active = true
-hud.Visible = false   -- bawaan mati, permintaan 29 Desember. Tombol H menyalakan.
-hud.Parent = sg
-Instance.new("UICorner", hud).CornerRadius = UDim.new(0, 8)
-local hstroke = Instance.new("UIStroke", hud)
-hstroke.Color = Color3.fromRGB(58, 65, 76)
-hstroke.Thickness = 1
-hstroke.Transparency = 0.4
-local hudTxt = Instance.new("TextLabel")
-hudTxt.Size = UDim2.new(1, -16, 1, -10)
-hudTxt.Position = UDim2.fromOffset(9, 6)
-hudTxt.BackgroundTransparency = 1
-hudTxt.Font = Enum.Font.GothamBold
-hudTxt.TextSize = 11
-hudTxt.TextColor3 = T.text
-hudTxt.TextXAlignment = Enum.TextXAlignment.Left
-hudTxt.TextYAlignment = Enum.TextYAlignment.Top
-hudTxt.RichText = true
-hudTxt.Text = ""
-hudTxt.Parent = hud
-do
-local geser, awal, mula = false, nil, nil
-hud.InputBegan:Connect(function(i)
-if i.UserInputType == Enum.UserInputType.MouseButton1
-or i.UserInputType == Enum.UserInputType.Touch then
-geser, awal, mula = true, i.Position, hud.Position
-end
-end)
-hud.InputEnded:Connect(function(i)
-if i.UserInputType == Enum.UserInputType.MouseButton1
-or i.UserInputType == Enum.UserInputType.Touch then
-geser = false
-end
-end)
-bind(UIS.InputChanged, function(i)
-if geser and (i.UserInputType == Enum.UserInputType.MouseMovement
-or i.UserInputType == Enum.UserInputType.Touch) then
-local d = i.Position - awal
-hud.Position = UDim2.new(mula.X.Scale, mula.X.Offset + d.X,
-mula.Y.Scale, mula.Y.Offset + d.Y)
-end
-end)
-end
 local nextHud = 0
 bind(RunS.Heartbeat, function()
 if not alive or os.clock() < nextHud then return end
 nextHud = os.clock() + 0.25
-if not hud.Visible then return end
+if not AUX.lblTempur or not m.Visible then return end
 local list = enemyList()
 local pam = finishGun()
 local dmgAttr = pam and tonumber(pam:GetAttribute("Damage")) or nil
 if dmgAttr and not dmgAwal then dmgAwal = dmgAttr end
 local streak = tonumber(LP:GetAttribute("Streak")) or 0
-hudTxt.Text = string.format(
+AUX.lblTempur.Text = string.format(
 '<font color="#8A96A3">MUSUH</font>  %d  <font color="#8A96A3">dalam %d st, terdekat</font> %s\n'
 .. '<font color="#8A96A3">%s</font>  tumpukan %s  <font color="#8A96A3">naik</font> %s\n'
 .. '<font color="#8A96A3">STREAK</font>  %d  <font color="#8A96A3">kill</font> %d  <font color="#8A96A3">dmg nyata</font> %.0f\n'
@@ -6442,69 +6410,6 @@ if (os.clock() - (stats.logT or 0)) > 5 then return "" end
 return logLine
 end
 do
-hud.Size = UDim2.fromOffset(212, 112)
-local bar = Instance.new("Frame")
-bar.Size = UDim2.new(1, -16, 0, 42)
-bar.Position = UDim2.fromOffset(8, 66)
-bar.BackgroundTransparency = 1
-bar.Parent = hud
-local gr = Instance.new("UIGridLayout", bar)
-gr.CellSize = UDim2.new(0.5, -3, 0, 18)
-gr.CellPadding = UDim2.fromOffset(6, 4)
-gr.SortOrder = Enum.SortOrder.LayoutOrder
-local kolam = {}
-UIX.segarChip = function()
-local hidupKey = {}
-for k, v in pairs(S) do
-if v == true and UIX.nama[k] then hidupKey[#hidupKey+1] = k end
-end
-table.sort(hidupKey)
-for i = 1, math.max(#hidupKey, #kolam) do
-local c = kolam[i]
-if not c and hidupKey[i] then
-c = Instance.new("TextButton")
-c.BackgroundColor3 = T.card2
-c.BorderSizePixel = 0
-c.AutoButtonColor = false
-c.Font = Enum.Font.GothamBold
-c.TextSize = 10
-c.TextColor3 = T.acc
-c.TextTruncate = Enum.TextTruncate.AtEnd
-c.LayoutOrder = i
-c.Parent = bar
-Instance.new("UICorner", c).CornerRadius = UDim.new(1, 0)
-c.MouseButton1Click:Connect(function()
-local key = c:GetAttribute("Kunci")
-if key and S[key] ~= nil then
-S[key] = false
-say("%s dimatikan lewat chip", AUX.tr(UIX.nama[key] or key))
-if UIX.repaintAll then UIX.repaintAll() end
-if UIX.lepasMode then UIX.lepasMode() end
-UIX.segarChip()
-end
-end)
-kolam[i] = c
-end
-if c then
-local key = hidupKey[i]
-if key then
-c:SetAttribute("Kunci", key)
-c.Text = AUX.tr(UIX.nama[key])
-c.Visible = true
-else
-c.Visible = false
-end
-end
-end
-end
-task.spawn(function()
-while alive do
-pcall(UIX.segarChip)
-task.wait(0.4)
-end
-end)
-end
-do
 local box = Instance.new("TextBox")
 box.Size = UDim2.fromOffset(206, 34)
 box.Position = UDim2.fromOffset(222, 12)
@@ -6695,19 +6600,6 @@ else
 m.Visible = true
 end
 elseif i.KeyCode == Enum.KeyCode.H then
-hud.Visible = not hud.Visible
-end
-end)
-hit.MouseButton1Click:Connect(function()
-if orb:GetAttribute("Pindah") == true then return end
-if (os.clock() - (orb:GetAttribute("GeserT") or 0)) < 0.2 then return end
-TS:Create(inti, TweenInfo.new(0.1), { TextSize = 26 }):Play()
-task.delay(0.1, function()
-TS:Create(inti, TweenInfo.new(0.12), { TextSize = 20 }):Play()
-end)
-if not m.Visible then
-UIX.kecil = true
-UIX.dariOrb()
 elseif UIX.kecil then
 UIX.dariOrb()
 else
@@ -7112,7 +7004,6 @@ AUX.IKONKATA = {
 { "ikan", "tambah" },
 { "terumbu", "tambah" },
 { "esp", "mata" },
-{ "hud", "mata" },
 { "lighting", "mata" },
 { "fps", "mata" },
 { "corrupt", "berlian" },
@@ -7167,7 +7058,6 @@ AUX.EN = {
 ["ESP Arena Natal"] = "Christmas Arena ESP",
 ["ESP Terumbu Pusaran"] = "Whirlpool Reef ESP",
 ["Rotasi Senjata"] = "Weapon Rotation",
-["Auto Equip Senjata"] = "Auto Equip Weapon",
 ["Antar Jarak Jauh"] = "Long Range Delivery",
 ["Paket per Siklus"] = "Packets per Cycle",
 ["Jarak Tembak (Studs)"] = "Shot Range (Studs)",
@@ -7183,15 +7073,11 @@ AUX.EN = {
 ["Jangkauan Finder"] = "Finder Range",
 ["Transparansi Panel"] = "Panel Transparency",
 ["Skala Panel"] = "Panel Scale",
-["TES 1 TEMBAK"] = "TEST 1 SHOT",
-["Pindai Senjata"] = "Scan Weapons",
 ["Lanjut Tahap"] = "Next Stage",
 ["Ulangi dari Tahap Satu"] = "Restart from Stage One",
 ["    Rekam Petak Pemicu Boss"] = "    Record Boss Trigger Tile",
 ["Reset Daftar Peti"] = "Reset Chest List",
 ["Teleport ke Ikan Terdekat"] = "Teleport to Nearest Fish",
-["Periksa Ikan Dekat"] = "Inspect Nearby Fish",
-["Hapus Penanda Berbayar"] = "Remove Paid Marker",
 ["Teleport ke Terumbu Terdekat"] = "Teleport to Nearest Reef",
 ["Simpan Preset"] = "Save Preset",
 ["Muat Preset"] = "Load Preset",
@@ -7259,8 +7145,6 @@ AUX.EN = {
 "dims the scene only, the panel stays as bright",
 ["WASD atau analog, Space naik, arahkan kamera untuk naik turun"] =
 "WASD or thumbstick, Space to rise, aim the camera to climb or dive",
-["tas tidak ada di tangan maupun di ransel"] =
-"no sack in hand or backpack",
 ["sapu peti dan barang, tanpa berkelahi"] =
 "sweep chests and items, no fighting",
 ["satu sesi penuh, tempur dan mancing sekaligus"] =
@@ -7460,7 +7344,6 @@ AUX.EN = {
 ["heal"] = "heal",
 [" . ulang %d, dobel %d"] = " . repeat %d, double %d",
 ["    Daftar Peti Direset"] = "    Chest List Reset",
-["    Periksa Ikan Dekat"] = "    Check Nearby Fish",
 ["    Reset Daftar Peti"] = "    Reset Chest List",
 ["  .  wadah %s"] = "  .  container %s",
 [" belum ada"] = " not there yet",
@@ -7490,7 +7373,6 @@ AUX.EN = {
 ["Boss, oranye"] = "Boss, orange",
 ["DITOLAK server, magasin %s"] = "REJECTED by server, magazine %s",
 ["Harpoon tidak ada di tangan maupun di ransel"] = "Harpoon is neither in hand nor in the backpack",
-["Hasil Uji Jarak Jauh"] = "Ranged Test Result",
 ["KENA %s, HP %.1f -> %.1f (jarak %.0f)"] = "HIT %s, HP %.1f -> %.1f (range %.0f)",
 ["Keadaan Anti AFK"] = "Anti AFK State",
 ["Keadaan Bahan"] = "Material State",
@@ -7515,7 +7397,7 @@ AUX.EN = {
 ["Urutan Warna"] = "Colour Order",
 ["Warna : "] = "Colour : ",
 ["Warna : -"] = "Colour : -",
-["[ArchHub] siap. C terbang, B sembunyikan panel, H sembunyikan HUD, X atau End unload."] = "[ArchHub] ready. C fly, B hide panel, H hide HUD, X or End unload.",
+["[ArchHub] siap. C terbang, B sembunyikan panel, X atau End unload."] = "[ArchHub] ready. C fly, B hide panel, H hide HUD, X or End unload.",
 ["baterai belum ada, buka petinya dulu"] = "no battery yet, open the chest first",
 ["baterai beres"] = "battery done",
 ["baterai terpasang %d dari %d, putaran %d"] = "battery fitted %d of %d, round %d",
@@ -7599,7 +7481,6 @@ AUX.EN = {
 ["portal siap lagi, larian diulang"] = "portal ready again, running once more",
 ["pulau tuas tidak ketemu, dekati dulu pulaunya"] = "the lever island was not found, get closer to it first",
 ["salah, teka-tekinya mulai dari awal"] = "wrong, the puzzle starts over",
-["sembunyikan atau buka HUD tempur"] = "hide or show the combat HUD",
 ["sembunyikan atau buka panel"] = "hide or show the panel",
 ["semi menunggu pintu peragaan 1 terbuka"] = "semi waiting for display 1's door to open",
 ["semua peti dibuka"] = "every chest opened",
@@ -7613,6 +7494,12 @@ AUX.EN = {
 ["tas jarak jauh ditolak server, mendatangi satu per satu"] = "the server rejected the ranged sack, going one by one",
 ["tas kosong di pintu ke-%d, mengambil drum lagi"] = "sack empty at door %d, fetching another drum",
 ["tas tidak ada di tangan maupun di ransel"] = "the sack is neither in hand nor in the backpack",
+["HUD tempur melayang dibubarkan, isinya pindah ke kartu Tempur di tab Main"] =
+"the floating combat HUD is gone, its readout moved to the Combat card in Main",
+["Panel Status, Hasil Uji Jarak Jauh, dan lima tombol uji coba dihapus"] =
+"the Status panel, Ranged Test Result, and five test buttons removed",
+["Auto Equip Senjata dihapus beserta isiannya di preset"] =
+"Auto Equip Weapon removed, along with its preset field",
 ["teleport ke petak pemicu boss"] = "teleporting to the boss trigger tile",
 ["tempel teks preset di kotak, lalu tekan Pakai di sebelahnya"] = "paste the preset text in the box, then press Apply beside it",
 ["tenggelam tidak datang, mencoba ulang"] = "the sinking did not come, retrying",
@@ -8674,25 +8561,28 @@ end
 end
 UIX.segarPin()
 end
-judul(pMain, "Status")
-local statCard = kartu(pMain, 104)
-local stat = Instance.new("TextLabel")
-stat.Size = UDim2.new(1, -28, 1, -20)
-stat.Position = UDim2.fromOffset(14, 10)
-stat.BackgroundTransparency = 1
-stat.Font = Enum.Font.Gotham
-stat.TextSize = 12
-stat.TextColor3 = T.text
-stat.TextXAlignment = Enum.TextXAlignment.Left
-stat.TextYAlignment = Enum.TextYAlignment.Top
-stat.RichText = true
-stat.Text = "  " .. AUX.tr("siap")
-stat.Parent = statCard
+judul(pMain, "Tempur")
+do
+local sz = skalaHuruf(11)
+local f = kartu(pMain, 4 * (sz + 6) + 16)
+local l = Instance.new("TextLabel")
+l.Size = UDim2.new(1, -28, 1, -16)
+l.Position = UDim2.fromOffset(14, 8)
+l.BackgroundTransparency = 1
+l.Font = Enum.Font.GothamBold
+l.TextSize = sz
+l.TextColor3 = T.text
+l.TextXAlignment = Enum.TextXAlignment.Left
+l.TextYAlignment = Enum.TextYAlignment.Top
+l.RichText = true
+l.Text = ""
+l.Parent = f
+AUX.lblTempur = l
+end
 judul(pMain, "Pintasan")
 do
 local daftar = {
 { "B",      "sembunyikan atau buka panel" },
-{ "H",      "sembunyikan atau buka HUD tempur" },
 { "C",      "terbang hidup atau mati" },
 { "V",      "no clip hidup atau mati" },
 { "Delete", "matikan semua fitur, tekan lagi untuk kembali" },
@@ -8710,34 +8600,6 @@ end
 end
 judul(pCombat, "Auto Shot")
 saklar(pCombat, "AutoShot", "Auto Shot", "tembak musuh terdekat, senjata dipegang")
-tombol(pCombat, "TES 1 TEMBAK", "uji satu paket, lapor HP sebelum dan sesudah", function(b)
-b.Text = "    menguji..."
-local hasil = testShot()
-say("tes tembak: %s", hasil)
-b.Text = "    " .. hasil
-task.delay(5, function()
-if b and b.Parent then b.Text = "    TES 1 TEMBAK" end
-end)
-end)
-geser(pCombat, "Paket per Siklus", "berapa kali menembak tiap putaran",
-1, 5, 1, function() return SHOTS_PER end, function(v) SHOTS_PER = v end, "%d")
-geser(pCombat, "Jarak Tembak (Studs)", "musuh di luar jarak ini tidak dibidik",
-50, 5000, 50, function() return SHOOT_RANGE end, function(v) SHOOT_RANGE = v end, "%d")
-geser(pCombat, "Jeda Siklus", "detik antar siklus, 0,1 ikut tick server",
-0.05, 1, 0.05, function() return SHOOT_GAP end, function(v) SHOOT_GAP = v end, "%.2f s")
-geser(pCombat, "Max Targets", "batas musuh atau titik tiap putaran",
-1, 20, 1, function() return MAX_TARGETS end, function(v) MAX_TARGETS = v end, "%d")
-dropdown(pCombat, "Mode Tembak",
-"serbu tercepat, sapu serentak, pintar berhitung",
-{ { "serbu", "Serbu" }, { "pintar", "Pintar" }, { "sapu", "Sapu" } },
-function() return SHOT_MODE end, function(v) SHOT_MODE = v end)
-dropdown(pCombat, "Mode Bidik",
-"titik kena dari jauh, moncong hanya dekat",
-{ { "target", "Titik Kena" }, { "moncong", "Moncong" } },
-function() return AIM_MODE end, function(v) AIM_MODE = v end)
-saklarVar(pCombat, "Rotasi Senjata",
-"senjata baru langsung dapat jatah penuh",
-function() return ROTASI_GUN end, function(v) ROTASI_GUN = v end)
 judul(pCombat, "Lanjutan")
 saklar(pCombat, "ExploitWeapon", "Exploit Weapon",
 "client tidak pernah menghalangi tembakan")
@@ -8786,7 +8648,6 @@ b.Size = UDim2.new(1, -20, 0, 20)
 end
 gunFrame.Size = UDim2.new(1, 0, 0, #guns * 22 + 12)
 end
-tombol(pCombat, "Pindai Senjata", "baca ulang senjata di tangan dan tas", pindaiGun)
 pindaiGun()
 geser(pCombat, "Serahkan di HP", "persen darah, 0 berarti sekali tembak mati",
 0, 90, 5, function() return SNIPE_HP end, function(v) SNIPE_HP = v end, "%d%%")
@@ -8795,9 +8656,6 @@ geser(pCombat, "Ambang Rotasi", "penolakan beruntun sebelum ganti senjata",
 saklarVar(pCombat, "Last Hit Sniper",
 "musuh sekarat ditutup sniper",
 function() return LAST_HIT end, function(v) LAST_HIT = v end)
-saklarVar(pCombat, "Auto Equip Senjata",
-"ambil senjata dari tas kalau tangan kosong",
-function() return AUTO_EQUIP end, function(v) AUTO_EQUIP = v end)
 judul(pHidup, "Auto Heal")
 saklar(pHidup, "AutoHeal", "Auto Heal",
 "pakai Bandage sampai HP di atas ambang")
@@ -8951,19 +8809,6 @@ MAT.masuk or 0, MAT.olah or 0, MAT.bakar or 0, MAT.peti or 0,
 MAT.antar or 0)
 end
 end
-do
-local f = kartu(pMaterial, 46)
-teks(f, "Hasil Uji Jarak Jauh", 12, T.dim, 14, 8, -20)
-local lbl = teks(f, "belum diuji", 12, T.acc, 14, 24, -20, true)
-bungkus(f, lbl)
-repaints[#repaints+1] = function()
-local v = HID.tasJauhOk
-local t = (v == nil) and AUX.tr("belum diuji")
-or (v and "diterima server" or "ditolak server, mendatangi satu per satu")
-lbl.Text = t
-lbl.TextColor3 = (v == false) and T.dim or T.acc
-end
-end
 judul(pChest, "Peti")
 saklar(pChest, "Chest", "Auto Chests", "buka peti yang belum dijarah di sekitar")
 tombol(pChest, "Reset Daftar Peti", "peti yang sudah ditandai dicoba lagi", function(b)
@@ -9028,31 +8873,6 @@ lbl.Text = t
 lbl.TextColor3 = (t == "mati") and T.dim or T.ok
 end
 end
-judul(pVisual, "HUD")
-local hudCard = kartu(pVisual, 58)
-teks(hudCard, "HUD Tempur", 13, T.text, 14, 10, -140, true)
-teks(hudCard, "musuh terdekat, damage pamungkas, laju paket",
-11, T.dim, 14, 30, -140)
-local hudBtn = Instance.new("TextButton")
-hudBtn.Size = UDim2.fromOffset(120, 26)
-hudBtn.AnchorPoint = Vector2.new(1, 0.5)
-hudBtn.Position = UDim2.new(1, -14, 0.5, 0)
-hudBtn.BackgroundColor3 = T.card2
-hudBtn.BorderSizePixel = 0
-hudBtn.AutoButtonColor = false
-hudBtn.Font = Enum.Font.GothamBold
-hudBtn.TextSize = 11
-hudBtn.Parent = hudCard
-Instance.new("UICorner", hudBtn).CornerRadius = UDim.new(0, 8)
-local function catHud()
-hudBtn.Text = hud.Visible and "ON" or "OFF"
-hudBtn.TextColor3 = hud.Visible and T.ok or T.dim
-end
-catHud()
-hudBtn.MouseButton1Click:Connect(function()
-hud.Visible = not hud.Visible
-catHud()
-end)
 judul(pVisual, "ESP")
 saklar(pVisual, "ESP", "Item ESP", "penanda untuk benda dan makhluk di dunia")
 dropdown(pVisual, "Gaya Penanda Badan",
@@ -9112,55 +8932,6 @@ task.delay(2.5, function()
 if b and b.Parent then b.Text = AUX.rakit("Teleport ke Ikan Terdekat", "tombol") end
 end)
 end)
-tombol(pHidup, "Periksa Ikan Dekat", "lapor jalur ikan langka di sekitar",
-function(b)
-local hp = hrp()
-if not hp then
-b.Text = AUX.rakit("karakter belum siap", "tombol")
-return
-end
-local temu, n = {}, 0
-for _, d in ipairs(Workspace:GetDescendants()) do
-local kena = false
-if d.Name == "CrownUI" then
-kena = true
-elseif d:IsA("TextLabel") and string.find(d.Text, "Rare", 1, true) then
-kena = true
-end
-if kena then
-local m = d:FindFirstAncestorWhichIsA("Model") or d.Parent
-local p = m and AUX.pivotOf(m)
-if p and (p - hp.Position).Magnitude <= 2000 then
-n = n + 1
-if n <= 6 then
-temu[#temu+1] = string.format("%s di %s, %dm",
-m.Name,
-m.Parent and m.Parent.Name or "-",
-math.floor((p - hp.Position).Magnitude))
-end
-end
-end
-end
-if n == 0 then
-say("tidak ada mahkota atau label Rare dalam 2000 studs")
-b.Text = AUX.rakit("tidak ada yang ketemu", "tombol")
-else
-say("ikan langka terdekat: %s", table.concat(temu, " | "))
-b.Text = string.format(AUX.rakit("%d ketemu, lihat baris status", "tombol"), n)
-end
-task.delay(6, function()
-if b and b.Parent then b.Text = AUX.rakit("Periksa Ikan Dekat", "tombol") end
-end)
-end)
-tombol(pHidup, "Hapus Penanda Berbayar", "buang penanda berbayar yang tersimpan",
-function(b)
-local n = #IKAN.ping
-IKAN.ping = {}
-b.Text = string.format(AUX.rakit("%d penanda dibuang", "tombol"), n)
-task.delay(2.5, function()
-if b and b.Parent then b.Text = "    Hapus Penanda Berbayar" end
-end)
-end)
 judul(pHidup, "Terumbu Bawah Air")
 saklar(pHidup, "ReefESP", "ESP Terumbu Pusaran",
 "tujuh terumbu, terbaca dari jauh")
@@ -9205,7 +8976,7 @@ saklar(pVisual, "BoostFPS", "Boost FPS",
 "pangkas gambar, kembali saat dimatikan")
 geser(pVisual, "Kecerahan",
 "meredupkan pemandangan saja, panel tidak ikut redup",
-50, 120, 5,
+20, 120, 5,
 function() return math.floor((AUX.KECERAHAN or 1) * 100 + 0.5) end,
 function(v)
 AUX.KECERAHAN = v / 100
@@ -9229,7 +9000,7 @@ KON.angka = {
 { "RANGE", 100, 5000, function() return RANGE end, function(v) RANGE = v end },
 { "IKAN_RANGE", 500, 20000, function() return IKAN.range end, function(v) IKAN.range = v end },
 { "fishAcak", 0, 1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end },
-{ "kecerahan", 50, 120,
+{ "kecerahan", 20, 120,
 function() return math.floor((AUX.KECERAHAN or 1) * 100 + 0.5) end,
 function(v)
 AUX.KECERAHAN = v / 100
@@ -9259,7 +9030,6 @@ end },
 KON.boolean = {
 { "ROTASI_GUN", function() return ROTASI_GUN end, function(v) ROTASI_GUN = v end },
 { "LAST_HIT", function() return LAST_HIT end, function(v) LAST_HIT = v end },
-{ "AUTO_EQUIP", function() return AUTO_EQUIP end, function(v) AUTO_EQUIP = v end },
 }
 KON.pilihan = {
 { "SHOT_MODE", { serbu = true, pintar = true, sapu = true },
@@ -9873,7 +9643,6 @@ n = n + 1
 end
 UIX.matiLalu = nil
 if UIX.repaintAll then UIX.repaintAll() end
-if UIX.segarChip then pcall(UIX.segarChip) end
 if UIX.lepasMode then UIX.lepasMode() end
 return -n
 end
@@ -9887,7 +9656,6 @@ end
 UIX.matiLalu = (#daftar > 0) and daftar or nil
 UIX.matiT = os.clock()
 if UIX.repaintAll then UIX.repaintAll() end
-if UIX.segarChip then pcall(UIX.segarChip) end
 if UIX.lepasMode then UIX.lepasMode() end
 return #daftar
 end
@@ -9974,8 +9742,10 @@ b = Lighting.Brightness
 e = Lighting.ExposureCompensation
 a = Lighting.Ambient.R * 255
 end)
-lbl2.Text = string.format("game: brightness %.1f, pajanan %.2f, ambient %d",
-b, e, a)
+local mau = select(1, AUX.ambLift())
+lbl2.Text = string.format(
+"brightness %.1f . pajanan %.2f . ambient %d, target %d",
+b, e, a, math.floor(mau.R * 255 + 0.5))
 end
 end
 tombol(pConfig, "Discord - Salin Undangan", "discord.gg/SgBZtPnTkd", function(b)
@@ -10235,28 +10005,6 @@ bind(RunS.Heartbeat, function()
 if not alive or os.clock() < nextStat then return end
 nextStat = os.clock() + 0.2
 local h = hum()
-stat.Text = string.format(
-'<font color="#F5A63C">%s</font>\n'
-.. '<font color="#828E9C">FOOD</font> %d   <font color="#828E9C">O2</font> %d'
-.. '   <font color="#828E9C">HP</font> %s\n'
-.. '<font color="#828E9C">PETI</font> %d   <font color="#828E9C">TEMBAK</font> %d'
-.. '   <font color="#828E9C">MATI</font> %d   <font color="#828E9C">PELURU</font> %s\n'
-.. '<font color="#828E9C">HEAL</font> %d   <font color="#828E9C">POOF</font> %d'
-.. '   <font color="#828E9C">BARANG</font> %d   <font color="#828E9C">MAKAN</font> %d\n'
-.. '<font color="#828E9C">%s</font>',
-UIX.modeTampil(),
-math.floor(tonumber(att("Food")) or 0),
-math.floor(tonumber(att("O2")) or 0),
-h and tostring(math.floor(h.Health)) or "-",
-stats.chests,
-stats.shots,
-stats.kills,
-(select(1, ammoInfo())),
-stats.heals,
-stats.casts,
-stats.loot,
-stats.eats,
-UIX.pesanTampil())
 if UIX.kakiTxt then
 local nyala = 0
 for _, v in pairs(S) do if v then nyala = nyala + 1 end end
@@ -10392,4 +10140,4 @@ do
 local hp = hrp()
 baseCF = hp and hp.CFrame or nil
 end
-warn(AUX.tr("[ArchHub] siap. C terbang, B sembunyikan panel, H sembunyikan HUD, X atau End unload."))
+warn(AUX.tr("[ArchHub] siap. C terbang, B sembunyikan panel, X atau End unload."))
