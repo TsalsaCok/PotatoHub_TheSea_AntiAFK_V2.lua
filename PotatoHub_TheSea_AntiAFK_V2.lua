@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.12.0"
+local VERSI = "2.13.0"
 local UBAHAN = {
-"Mode baru Borong Loot, menyapu peti dan barang tanpa berkelahi",
-"Mode Cepat jadi satu: Tak Terkalahkan, preset utuh sekali ketuk",
-"Gambar orb menyegarkan dirinya sendiri sekali sehari",
+"Auto Scrap dan Auto Bakar tidak bisa hidup bersama lagi",
+"Auto Scrap memegang tas sendiri, dan mengembalikan alat lama saat mati",
+"Titik jatuh campfire dinaikkan dari 6 ke 8 stud",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -4620,7 +4620,8 @@ if not b then return nil, nil end
 local p = nil
 pcall(function() p = b:GetPivot().Position end)
 if not p then return b, nil end
-local naik = (nama == "Grinder") and MAT.NAIK or 6
+local naik = MAT.NAIK_BAKAR
+if nama == "Grinder" then naik = MAT.NAIK end
 return b, p + Vector3.new(0, naik, 0)
 end
 function MAT.bukaPeti(jangkauan)
@@ -5090,6 +5091,8 @@ task.wait(0.5)
 end
 end
 end)
+MAT.NAIK = 6
+MAT.NAIK_BAKAR = 8
 function MAT.pegangTas()
 local c = char()
 for _, t in ipairs(c and c:GetChildren() or {}) do
@@ -6285,7 +6288,7 @@ data = {
 versi = 2,
 S = {
 AntiAFK = true, AntiLag = true, ArenaESP = false,
-AutoBakar = true, AutoCollect = true, AutoCorrupt = false,
+AutoBakar = false, AutoCollect = true, AutoCorrupt = false,
 AutoEat = true, AutoFish = false, AutoHeal = true,
 AutoSack = true, AutoScrap = true, AutoShot = false,
 Chest = true, ColAmmo = true, ColArmor = true,
@@ -7145,6 +7148,10 @@ AUX.EN = {
 ["12 Boss"] = "12 Boss",
 ["Tak Terkalahkan"] = "Untouchable",
 ["Borong Loot"] = "Loot Sweep",
+["%s dimatikan, tidak boleh jalan bersama %s"] =
+"%s turned off, it cannot run together with %s",
+["Auto Scrap tidak menemukan tas di tangan maupun di ransel"] =
+"Auto Scrap found no sack in hand or backpack",
 ["sapu peti dan barang, tanpa berkelahi"] =
 "sweep chests and items, no fighting",
 ["satu sesi penuh, tempur dan mancing sekaligus"] =
@@ -7169,6 +7176,10 @@ AUX.EN = {
 ["sapu bahan ke tas tanpa perlu mendekat"] = "sweeps materials in without walking over",
 ["sapu bahan dan peti sepeta ke grinder"] = "sweeps map-wide loot into the grinder",
 ["sama, tapi ke campfire dan bukan logam"] = "same, but campfire and non-metal",
+["ke grinder, tas dipegang sendiri, tidak bisa bareng Auto Bakar"] =
+"to the grinder, holds the sack for you, cannot run with Auto Bakar",
+["ke campfire dan bukan logam, tidak bisa bareng Auto Scrap"] =
+"to the campfire, skips metal, cannot run with Auto Scrap",
 ["tarik tuas merah supaya ghost pirate muncul"] = "pulls the red lever to call the ghost pirate",
 ["buka peti yang belum dijarah di sekitar"] = "opens unlooted chests nearby",
 ["pungut barang di sekitar tanpa menekan E"] = "picks up nearby items without pressing E",
@@ -7903,6 +7914,8 @@ hit.MouseEnter:Connect(function() f.BackgroundColor3 = T.card2 end)
 hit.MouseLeave:Connect(function() f.BackgroundColor3 = T.card end)
 hit.MouseButton1Click:Connect(function()
 S[key] = not S[key]
+if AUX.jagaPasangan then AUX.jagaPasangan() end
+if AUX.jagaScrap then AUX.jagaScrap() end
 cat()
 if UIX.hitungSeksi then UIX.hitungSeksi() end
 if UIX.lepasMode then UIX.lepasMode() end
@@ -8490,6 +8503,8 @@ b.MouseButton1Click:Connect(function()
 local key = b:GetAttribute("Kunci")
 if key and S[key] ~= nil then
 S[key] = not S[key]
+if AUX.jagaPasangan then AUX.jagaPasangan() end
+if AUX.jagaScrap then AUX.jagaScrap() end
 if UIX.repaintAll then UIX.repaintAll() end
 if UIX.lepasMode then UIX.lepasMode() end
 end
@@ -8805,9 +8820,9 @@ saklarVar(pMaterial, "Antar Jarak Jauh",
 "Scrap dan Bakar bekerja dari seluruh peta",
 function() return HID.antarJauh end, function(v) HID.antarJauh = v end)
 saklar(pMaterial, "AutoScrap", "Auto Scrap",
-"sapu bahan dan peti sepeta ke grinder")
+"ke grinder, tas dipegang sendiri, tidak bisa bareng Auto Bakar")
 saklar(pMaterial, "AutoBakar", "Auto Bakar",
-"sama, tapi ke campfire dan bukan logam")
+"ke campfire dan bukan logam, tidak bisa bareng Auto Scrap")
 judul(pMaterial, "Ladang Goo")
 saklar(pMaterial, "LadangGoo", "Ladang Goo",
 "tarik tuas merah supaya ghost pirate muncul")
@@ -9189,6 +9204,78 @@ FINISH_NAMA = d.finish
 end
 if UIX.lepasMode then UIX.lepasMode() end
 return true
+end
+AUX.PASANGAN = { { "AutoScrap", "AutoBakar" } }
+AUX.pasanganLalu = {}
+AUX.jagaPasangan = function()
+for _, pas in ipairs(AUX.PASANGAN) do
+local a, b = pas[1], pas[2]
+if S[a] == true and S[b] == true then
+local mati, hidup = b, a
+if AUX.pasanganLalu[b] ~= true and AUX.pasanganLalu[a] == true then
+mati, hidup = a, b
+end
+S[mati] = false
+say("%s dimatikan, tidak boleh jalan bersama %s",
+AUX.tr(UIX.nama[mati] or mati),
+AUX.tr(UIX.nama[hidup] or hidup))
+end
+AUX.pasanganLalu[a] = S[a] == true
+AUX.pasanganLalu[b] = S[b] == true
+end
+end
+AUX.scrapLalu = false
+AUX.scrapTool = nil
+AUX.cariTas = function()
+local c = char()
+for _, t in ipairs(c and c:GetChildren() or {}) do
+if t:IsA("Tool")
+and string.find(string.lower(t.Name), "sack", 1, true) then
+return t
+end
+end
+local bp = LP:FindFirstChildOfClass("Backpack")
+for _, t in ipairs(bp and bp:GetChildren() or {}) do
+if t:IsA("Tool")
+and string.find(string.lower(t.Name), "sack", 1, true) then
+return t
+end
+end
+return nil
+end
+AUX.jagaScrap = function()
+local on = S.AutoScrap == true
+if on == AUX.scrapLalu then return end
+local c = char()
+if not c then return end
+AUX.scrapLalu = on
+if on then
+AUX.scrapTool = nil
+for _, t in ipairs(c:GetChildren()) do
+if t:IsA("Tool") then
+if not string.find(string.lower(t.Name), "sack", 1, true) then
+AUX.scrapTool = t
+end
+break
+end
+end
+local tas = AUX.cariTas()
+if tas then
+pakaiTool(tas)
+else
+say("Auto Scrap tidak menemukan tas di tangan maupun di ransel")
+end
+else
+local h = hum()
+if h then pcall(function() h:UnequipTools() end) end
+local t = AUX.scrapTool
+if t and t.Parent ~= nil then pakaiTool(t) end
+AUX.scrapTool = nil
+end
+end
+repaints[#repaints+1] = function()
+pcall(AUX.jagaPasangan)
+pcall(AUX.jagaScrap)
 end
 AUX.pakaiMode = function(def)
 if type(def) ~= "table" or type(def.data) ~= "table" then return end
