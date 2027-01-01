@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.16.1"
+local VERSI = "2.17.0"
 local UBAHAN = {
+"Peragaan konsol kini disimak sejak pintu gate terbuka, tidak perlu dipancing",
+"Di HP, sapuan gulir di atas rel slider tidak lagi menggeser nilainya",
 "Perbaikan: tiap tombol dan gerakan tetikus tidak lagi mengecilkan panel",
-"HUD tempur melayang dibubarkan, isinya pindah ke kartu Tempur di tab Main",
-"Panel Status, Hasil Uji Jarak Jauh, dan lima tombol uji coba dihapus",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -2524,7 +2524,7 @@ if not k then
 k = { umpan = { 0, 0, 0, 0 }, urut = {}, benar = {}, akhir = 0,
 sibuk = false, dengar = false, kirim = nil,
 umum = false, umumAt = 0, hidup = os.clock(),
-tebak = 0 }
+tebak = 0, pernahDekat = false }
 korKonsol[p] = k
 end
 if k.dengar then return k end
@@ -2634,6 +2634,7 @@ end
 local diam = os.clock() - (k.hidup or 0)
 local nganggur = hp and pk and pk:IsDescendantOf(Workspace)
 and not k.sibuk and #k.urut == 0
+and k.pernahDekat == true
 if nganggur and diam > 3 and diam <= KOR_DIAM then
 korPesan = string.format(
 "menunggu pengumuman, diam %d detik", math.floor(diam))
@@ -2759,8 +2760,11 @@ if string.find(string.lower(p.Name), "console", 1, true) then
 local menu = korMenu(p)
 local part = menu
 and p:FindFirstChildWhichIsA("BasePart", true)
+if menu then korDengar(p) end
 if part and (part.Position - hp.Position).Magnitude <= 60 then
 adaDekat = true
+local kk = korKonsol[p]
+if kk then kk.pernahDekat = true end
 korPeriksa(p)
 end
 end
@@ -7506,6 +7510,10 @@ AUX.EN = {
 "Auto Equip Weapon removed, along with its preset field",
 ["Perbaikan: tiap tombol dan gerakan tetikus tidak lagi mengecilkan panel"] =
 "fix: every key and mouse move no longer shrinks the panel",
+["Peragaan konsol kini disimak sejak pintu gate terbuka, tidak perlu dipancing"] =
+"the console sequence is now heard from the moment the gate opens, no poke needed",
+["Di HP, sapuan gulir di atas rel slider tidak lagi menggeser nilainya"] =
+"on phones, a scroll swipe over a slider track no longer moves its value",
 ["teleport ke petak pemicu boss"] = "teleporting to the boss trigger tile",
 ["tempel teks preset di kotak, lalu tekan Pakai di sebelahnya"] = "paste the preset text in the box, then press Apply beside it",
 ["tenggelam tidak datang, mencoba ulang"] = "the sinking did not come, retrying",
@@ -8197,6 +8205,7 @@ end
 kecilBtn("-", -122, -1)
 kecilBtn("+", -14, 1)
 local seret = false
+local mulaiP = nil
 local hit = Instance.new("TextButton")
 hit.Size = UDim2.new(1, 0, 0, 22)
 hit.Position = UDim2.fromOffset(0, -8)
@@ -8204,20 +8213,45 @@ hit.BackgroundTransparency = 1
 hit.Text = ""
 hit.Parent = track
 hit.InputBegan:Connect(function(i)
-if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+if i.UserInputType == Enum.UserInputType.MouseButton1 then
 seret = true
 dariX(i.Position.X)
+elseif i.UserInputType == Enum.UserInputType.Touch then
+seret = "tunggu"
+mulaiP = i.Position
 end
 end)
 bind(UIS.InputEnded, function(i)
-if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+if i.UserInputType == Enum.UserInputType.MouseButton1 then
 seret = false
+elseif i.UserInputType == Enum.UserInputType.Touch then
+if seret == "tunggu" and mulaiP then
+local d = i.Position - mulaiP
+if math.abs(d.X) + math.abs(d.Y) <= 4 then
+dariX(i.Position.X)
+end
+end
+seret = false
+mulaiP = nil
 end
 end)
 bind(UIS.InputChanged, function(i)
-if seret and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+if i.UserInputType ~= Enum.UserInputType.MouseMovement
+and i.UserInputType ~= Enum.UserInputType.Touch then return end
+if seret == "tunggu" then
+local d = mulaiP and (i.Position - mulaiP) or nil
+if not d then return end
+local mx, my = math.abs(d.X), math.abs(d.Y)
+if my > mx and my > 6 then
+seret = false
+mulaiP = nil
+elseif mx > my and mx > 4 then
+seret = true
 dariX(i.Position.X)
 end
+return
+end
+if seret == true then dariX(i.Position.X) end
 end)
 repaints[#repaints+1] = segar
 return segar
