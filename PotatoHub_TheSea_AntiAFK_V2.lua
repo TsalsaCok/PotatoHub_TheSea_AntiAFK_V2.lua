@@ -11,11 +11,11 @@ local LP        = Players.LocalPlayer
 -- berkas terbaru tanpa menyadarinya. Tanpa nomor yang terlihat, laporan bug
 -- tidak bisa dilacak ke berkas mana, dan pemain tidak punya tanda bahwa
 -- script ini masih dirawat. Ditambahkan 1 Januari 08:55.
-local VERSI = "2.2.1"
+local VERSI = "2.2.2"
 local UBAHAN = {
+    "Tiga kartu baru tidak lagi menimpa kartu di bawahnya",
     "Sela ikon ke tulisan dilebarkan, di tab dan di judul seksi",
     "Ikon tiap tab dan tiap judul seksi, digambar dari Frame",
-    "Lambang orb jatuh ke rbxthumb kalau rbxassetid ditolak",
 }
 
 local W  = Color3.fromRGB(255,255,255)
@@ -9546,6 +9546,19 @@ local function kartu(page, tinggi)
     return f
 end
 
+-- Kartu yang tingginya dihitung dari isinya, bukan ditaksir. kartu() mengalikan
+-- tinggi yang diminta dengan atribut Kartu, jadi pemanggil yang sudah tahu
+-- berapa piksel jadi yang ia butuhkan harus membagi balik dulu. Dibuat
+-- 1 Januari 13:20, sesudah tiga kartu baru ternyata kekecilan: pembaginya
+-- ditulis 1,24 mengikuti nilai cadangan di kepala kartu(), padahal ukurPanel
+-- memasang 1,05. Selisihnya sekitar 10 piksel per kartu, dan karena kartu
+-- berdiri dalam UIListLayout, yang 10 piksel itu menimpa kartu di bawahnya.
+local function kartuPas(page, tinggiJadi)
+    local k = sg:GetAttribute("Kartu") or 1
+    if k <= 0 then k = 1 end
+    return kartu(page, math.ceil(tinggiJadi / k))
+end
+
 -- Semua ukuran huruf dinaikkan di satu tempat ini, bukan diubah satu per satu
 -- di puluhan pemanggilan. Pengguna melaporkan 30 Desember 10:18 harus mendekat
 -- ke layar untuk membaca. Faktornya 1,25, jadi judul kartu 13 jadi 16 dan
@@ -10227,6 +10240,14 @@ end
 judul(pMain, "Mode")
 do
     local f = kartu(pMain, 112)
+    -- Tingginya dipasang sendiri, bukan hasil kartu(), persis seperti kisi
+    -- Akses Cepat di bawah. Yang menentukan tinggi di sini UIGridLayout, dan
+    -- petaknya berukuran piksel tetap, jadi tinggi kartunya harus dihitung dari
+    -- petaknya: dua baris kali 62, yaitu petak 52 ditambah sela 10, ditambah 16
+    -- untuk padding atas dan napas di bawah. Tanpa ini kartunya 117 piksel
+    -- sedangkan kisinya butuh 126, dan sembilan piksel kelebihannya menimpa
+    -- kartu Mode aktif di bawahnya. Diperbaiki 1 Januari 13:20.
+    f.Size = UDim2.new(1, 0, 0, 2 * 62 + 16)
     -- Sama seperti kartu Akses Cepat: UIGridLayout menata SEMUA anak kartu,
     -- termasuk garis aksen tepi kiri bawaan kartu, jadi garis itu menjadi
     -- kepingan kuning sebesar satu petak di sudut kiri atas. Disembunyikan.
@@ -10266,7 +10287,9 @@ do
         -- Baris kedua dihitung dari tinggi baris pertama, bukan angka mati,
         -- supaya di hp yang hurufnya lebih besar keduanya tidak bertindihan.
         local nm = teks(b, def.nama, 12, T.dim, 28, 6, -34, true)
-        teks(b, def.ket, 10, T.off, 28, 6 + skalaHuruf(12) + 2, -34)
+        -- Lima piksel, bukan dua. Kotak label lebih tinggi daripada hurufnya,
+        -- jadi dua piksel menyisakan sela huruf yang cuma dua piksel juga.
+        teks(b, def.ket, 10, T.off, 28, 6 + skalaHuruf(12) + 5, -34)
 
         b.MouseEnter:Connect(function() b.BackgroundColor3 = T.card end)
         b.MouseLeave:Connect(function() b.BackgroundColor3 = T.card2 end)
@@ -10493,8 +10516,12 @@ do
     }
     -- Tinggi baris ikut besar huruf, jadi daftar ini tetap muat di hp yang
     -- hurufnya diperbesar, dan tidak menyisakan ruang kosong di laptop.
+    -- Tinggi kartunya dihitung dari baris terakhir, bukan ditaksir: baris
+    -- pertama mulai di y 8, tiap baris berikutnya turun tinggiBaris, dan baris
+    -- terakhir setinggi satu label penuh. Delapan piksel terakhir napas bawah.
     local tinggiBaris = skalaHuruf(11) + 7
-    local f = kartu(pMain, math.floor((#daftar * tinggiBaris + 18) / 1.24 + 0.5))
+    local f = kartuPas(pMain,
+        8 + (#daftar - 1) * tinggiBaris + (skalaHuruf(11) + 6) + 8)
     for i, d in ipairs(daftar) do
         local y = 8 + (i - 1) * tinggiBaris
         local k = teks(f, d[1], 11, T.cool, 14, y, -120, true)
@@ -11625,13 +11652,14 @@ end)
 -- Ditukar 1 Januari 08:55.
 judul(pConfig, "Info")
 do
+    -- Sama seperti kartu Pintasan: tinggi dihitung dari baris terakhir. Judul
+    -- di y 10, lalu "Ubahan terakhir" di y, lalu satu baris per ubahan.
     local tinggiBaris = skalaHuruf(11) + 7
-    local f = kartu(pConfig,
-        math.floor((skalaHuruf(12) + 14 + (#UBAHAN + 1) * tinggiBaris + 14)
-            / 1.24 + 0.5))
+    local y = 10 + skalaHuruf(12) + 10
+    local f = kartuPas(pConfig,
+        y + #UBAHAN * tinggiBaris + (skalaHuruf(11) + 6) + 8)
     teks(f, "ArchHub v" .. VERSI .. " untuk 100 Days at Sea", 12, T.text,
         14, 10, -20, true)
-    local y = 10 + skalaHuruf(12) + 10
     teks(f, "Ubahan terakhir", 11, T.acc, 14, y, -20, true)
     for i, u in ipairs(UBAHAN) do
         teks(f, ".  " .. u, 11, T.dim, 14, y + i * tinggiBaris, -20)
