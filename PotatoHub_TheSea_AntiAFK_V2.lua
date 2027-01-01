@@ -44,10 +44,10 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.7.2"
+local VERSI = "2.8.0"
 local UBAHAN = {
-"Daftar pilihan muncul di barisnya lagi, bukan terlempar ke bawah",
-"Baris kaki dan petunjuk kotak cari ikut bahasa",
+"Akses Cepat: ikon per fitur, keadaan terbaca sekilas, urut per kategori",
+"Daftar pilihan muncul di barisnya lagi",
 "Lebar Panel terpisah dari Skala Panel",
 }
 local W  = Color3.fromRGB(255,255,255)
@@ -6783,6 +6783,18 @@ kotak = {
 { x = 0.5, y = 0.5, w = 0.88, h = 0.70, r = 0.18, cincin = true },
 { x = 0.5, y = 0.5, w = 0.88, h = 0.14 },
 },
+tetes = {
+{ x = 0.5, y = 0.62, w = 0.62, h = 0.62, r = 1 },
+{ x = 0.5, y = 0.26, w = 0.44, h = 0.44, r = 0.12, rot = 45 },
+},
+kilat = {
+{ x = 0.40, y = 0.33, w = 0.20, h = 0.46, r = 0.1, rot = 22 },
+{ x = 0.60, y = 0.67, w = 0.20, h = 0.46, r = 0.1, rot = 22 },
+},
+perisai = {
+{ x = 0.5, y = 0.46, w = 0.72, h = 0.82, r = 0.3, cincin = true },
+{ x = 0.5, y = 0.46, w = 0.22, h = 0.22, r = 1 },
+},
 gerigi = {
 { x = 0.5,  y = 0.5,  w = 0.48, h = 0.48, r = 1, cincin = true },
 { x = 0.5,  y = 0.09, w = 0.20, h = 0.20, r = 0.4 },
@@ -6823,6 +6835,16 @@ end
 end
 return f
 end
+function AUX.warnaiIkon(f, warna)
+if typeof(f) ~= "Instance" then return end
+for _, g in ipairs(f:GetChildren()) do
+if g:IsA("Frame") then
+g.BackgroundColor3 = warna
+local st = g:FindFirstChildOfClass("UIStroke")
+if st then st.Color = warna end
+end
+end
+end
 local IKONWARNA = {
 main     = Color3.fromRGB(226, 170, 84),
 combat   = Color3.fromRGB(226, 110, 96),
@@ -6832,6 +6854,35 @@ dunia    = Color3.fromRGB(122, 196, 220),
 corrupt  = Color3.fromRGB(182, 126, 226),
 material = Color3.fromRGB(214, 190, 110),
 config   = Color3.fromRGB(170, 184, 196),
+}
+AUX.PINKAT = {
+AutoShot      = { "combat",   "silang",  1 },
+ExploitWeapon = { "combat",   "silang",  1 },
+AutoHeal      = { "hidup",    "tambah",  2 },
+AutoEat       = { "hidup",    "tambah",  2 },
+AutoFish      = { "hidup",    "tetes",   3 },
+FishESP       = { "hidup",    "tetes",   3 },
+ReefESP       = { "hidup",    "tetes",   3 },
+Fly           = { "player",   "panah",   4 },
+NoClip        = { "player",   "panah",   4 },
+Speed         = { "player",   "kilat",   4 },
+ESP           = { "dunia",    "mata",    5 },
+PlayerESP     = { "dunia",    "mata",    5 },
+ArenaESP      = { "dunia",    "mata",    5 },
+NoFog         = { "dunia",    "mata",    5 },
+NoShadow      = { "dunia",    "mata",    5 },
+BoostFPS      = { "dunia",    "kilat",   5 },
+AutoCorrupt   = { "corrupt",  "berlian", 6 },
+CorruptESP    = { "corrupt",  "berlian", 6 },
+CorruptRun    = { "corrupt",  "berlian", 6 },
+GalleonRun    = { "corrupt",  "berlian", 6 },
+Chest         = { "material", "kotak",   7 },
+AutoCollect   = { "material", "kotak",   7 },
+AutoSack      = { "material", "kotak",   7 },
+AutoScrap     = { "material", "kotak",   7 },
+AutoBakar     = { "material", "kotak",   7 },
+LadangGoo     = { "material", "kotak",   7 },
+AntiAFK       = { "config",   "perisai", 8 },
 }
 AUX.IKONTAB = {
 main = "rumah", combat = "silang", hidup = "tambah", player = "panah",
@@ -8311,6 +8362,9 @@ for k in pairs(UIX.nama) do
 if UIX.pin[k] then urut[#urut+1] = k end
 end
 table.sort(urut, function(x, y)
+local kx = AUX.PINKAT[x] and AUX.PINKAT[x][3] or 9
+local ky = AUX.PINKAT[y] and AUX.PINKAT[y][3] or 9
+if kx ~= ky then return kx < ky end
 return AUX.tr(UIX.nama[x]) < AUX.tr(UIX.nama[y])
 end)
 for i = 1, math.max(#urut, #kolam) do
@@ -8327,14 +8381,21 @@ b.TextXAlignment = Enum.TextXAlignment.Left
 b.LayoutOrder = i
 b.Parent = f
 Instance.new("UICorner", b).CornerRadius = UDim.new(0, 9)
-local lampu = Instance.new("Frame")
-lampu.Name = "Lampu"
-lampu.Size = UDim2.fromOffset(8, 8)
-lampu.Position = UDim2.new(0, 14, 0.5, -4)
-lampu.BackgroundColor3 = T.off
-lampu.BorderSizePixel = 0
-lampu.Parent = b
-Instance.new("UICorner", lampu).CornerRadius = UDim.new(1, 0)
+local tepi = Instance.new("Frame")
+tepi.Name = "Tepi"
+tepi.Size = UDim2.fromOffset(3, 22)
+tepi.Position = UDim2.new(0, 0, 0.5, -11)
+tepi.BackgroundTransparency = 1
+tepi.BorderSizePixel = 0
+tepi.ZIndex = 2
+tepi.Parent = b
+Instance.new("UICorner", tepi).CornerRadius = UDim.new(1, 0)
+local gar = Instance.new("UIStroke", b)
+gar.Thickness = 1
+gar.Transparency = 1
+gar.Color = T.acc
+b.MouseEnter:Connect(function() b:SetAttribute("Sorot", true) end)
+b.MouseLeave:Connect(function() b:SetAttribute("Sorot", false) end)
 b.MouseButton1Click:Connect(function()
 local key = b:GetAttribute("Kunci")
 if key and S[key] ~= nil then
@@ -8349,6 +8410,15 @@ if b then
 local key = urut[i]
 if key then
 b:SetAttribute("Kunci", key)
+local kat = AUX.PINKAT[key]
+local bentuk = kat and kat[2] or "titik"
+if b:GetAttribute("Bentuk") ~= bentuk then
+local lama = b:FindFirstChild("Ikon")
+if lama then lama:Destroy() end
+gambarIkon(b, bentuk, 14,
+IKONWARNA[kat and kat[1] or "config"] or T.acc, 12)
+b:SetAttribute("Bentuk", bentuk)
+end
 b.Text = LEKUK_TAB .. AUX.tr(UIX.nama[key])
 b.Visible = true
 else
@@ -8364,9 +8434,23 @@ for _, b in ipairs(kolam) do
 if b and b.Parent and b.Visible then
 local key = b:GetAttribute("Kunci")
 local on = key and S[key] == true
-b.TextColor3 = on and T.ok or T.dim
-local lampu = b:FindFirstChild("Lampu")
-if lampu then lampu.BackgroundColor3 = on and T.ok or T.off end
+local kat = key and AUX.PINKAT[key]
+local w = IKONWARNA[kat and kat[1] or "config"] or T.acc
+b.TextColor3 = on and T.text or T.dim
+b.BackgroundColor3 = on and T.card2:Lerp(w, 0.22) or T.card2
+local tepi = b:FindFirstChild("Tepi")
+if tepi then
+tepi.BackgroundColor3 = w
+tepi.BackgroundTransparency = on and 0 or 1
+end
+AUX.warnaiIkon(b:FindFirstChild("Ikon"),
+on and w or w:Lerp(T.off, 0.6))
+local gar = b:FindFirstChildOfClass("UIStroke")
+if gar then
+gar.Color = w
+gar.Transparency = (b:GetAttribute("Sorot") == true)
+and 0.35 or 1
+end
 end
 end
 end
