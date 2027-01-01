@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.17.0"
+local VERSI = "2.17.1"
 local UBAHAN = {
+"Auto Galeon dari base: titik geladak kini terbaca, karakter benar berpindah",
 "Peragaan konsol kini disimak sejak pintu gate terbuka, tidak perlu dipancing",
 "Di HP, sapuan gulir di atas rel slider tidak lagi menggeser nilainya",
-"Perbaikan: tiap tombol dan gerakan tetikus tidak lagi mengecilkan panel",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -1837,7 +1837,11 @@ end
 local function barangDekat(jarak, saring)
 local hp = hrp(); if not hp then return {} end
 local out = {}
-for _, w in ipairs({ Workspace:FindFirstChild("DebrisField"), Workspace }) do
+local wadah = {}
+local df = Workspace:FindFirstChild("DebrisField")
+if df then wadah[#wadah+1] = df end
+wadah[#wadah+1] = Workspace
+for _, w in ipairs(wadah) do
 if w then
 for _, m in ipairs(w:GetChildren()) do
 if string.match(m.Name, "^%d+$") and not hidup.lootDone[m] then
@@ -3951,6 +3955,26 @@ local ok, pv = pcall(function() return AUX.pivotOf(inst) end)
 if ok and pv then return pv end
 return nil
 end
+function GAL.titikKapal(g, prt, detik)
+local batas = os.clock() + (detik or 0)
+local calon = {}
+if prt then calon[#calon+1] = prt end
+if g then calon[#calon+1] = g end
+repeat
+for _, c in ipairs(calon) do
+if c then
+if c:IsA("BasePart") then return c.Position end
+local bp = c:FindFirstChildWhichIsA("BasePart", true)
+if bp then return bp.Position end
+local pv = GAL.titik(c)
+if pv then return pv end
+end
+end
+if os.clock() >= batas then break end
+task.wait(0.3)
+until false
+return nil
+end
 function GAL.ke(pos, tinggi)
 if not (pos and DUNG.keTitik) then return false end
 return DUNG.keTitik(pos, tinggi or 5)
@@ -4125,10 +4149,26 @@ if GAL.diDalam() then return true end
 local g = GAL.luar()
 if not g then return false end
 local prt = g:FindFirstChild("Portal")
-local pos = GAL.titik(prt) or GAL.titik(g)
+local pos = GAL.titikKapal(g, prt, 8)
+if not pos then
+GAL.kata("kapalnya ada tapi titik geladaknya belum terbaca")
+return false
+end
 GAL.kata("menuju geladak galeon")
 GAL.ke(pos, 8)
 task.wait(1.5)
+do
+local hp = hrp()
+if hp and (hp.Position - pos).Magnitude > 120 then
+GAL.ke(pos, 8)
+task.wait(1.5)
+hp = hrp()
+if hp and (hp.Position - pos).Magnitude > 120 then
+GAL.kata("teleport ke geladak tidak mendarat, mengulang")
+return false
+end
+end
+end
 local pr = prt and prt:FindFirstChildWhichIsA("ProximityPrompt", true)
 if not (pr and pr.Enabled) then
 GAL.kata("membereskan musuh di geladak")
@@ -5173,7 +5213,10 @@ end
 function MAT.muat()
 local c = char()
 local bp = LP:FindFirstChildOfClass("Backpack")
-for _, w in ipairs({ c, bp }) do
+local wadah = {}
+if c then wadah[#wadah+1] = c end
+if bp then wadah[#wadah+1] = bp end
+for _, w in ipairs(wadah) do
 for _, t in ipairs(w and w:GetChildren() or {}) do
 if t:IsA("Tool") and string.find(string.lower(t.Name), "sack", 1, true) then
 local m = t:GetAttribute("Max")
@@ -7514,6 +7557,12 @@ AUX.EN = {
 "the console sequence is now heard from the moment the gate opens, no poke needed",
 ["Di HP, sapuan gulir di atas rel slider tidak lagi menggeser nilainya"] =
 "on phones, a scroll swipe over a slider track no longer moves its value",
+["Auto Galeon dari base: titik geladak kini terbaca, karakter benar berpindah"] =
+"Auto Galleon from base: the deck point now resolves, the character really moves",
+["kapalnya ada tapi titik geladaknya belum terbaca"] =
+"the ship is there but its deck point cannot be read yet",
+["teleport ke geladak tidak mendarat, mengulang"] =
+"the teleport to the deck did not land, retrying",
 ["teleport ke petak pemicu boss"] = "teleporting to the boss trigger tile",
 ["tempel teks preset di kotak, lalu tekan Pakai di sebelahnya"] = "paste the preset text in the box, then press Apply beside it",
 ["tenggelam tidak datang, mencoba ulang"] = "the sinking did not come, retrying",
