@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.14.1"
+local VERSI = "2.14.2"
 local UBAHAN = {
+"No Fog tidak lagi mematikan geser Kecerahan",
 "Auto Sack ikut memegang tas sendiri, sama seperti Auto Scrap",
 "Geser Kecerahan di tab Tampilan, meredupkan pemandangan saja",
-"Fly jalan di hp dan gamepad, bukan cuma keyboard",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -1117,6 +1117,10 @@ if o:IsA("ParticleEmitter") or o:IsA("Smoke") then return { "Enabled" }, MATI.Ef
 return nil, nil
 end
 local function tambah(o)
+if o == AUX.ccTerang then return end
+local nama = nil
+pcall(function() nama = o.Name end)
+if nama == "ArchHubKecerahan" then return end
 local medan = medanOf(o)
 if medan then ingat(o, medan) end
 end
