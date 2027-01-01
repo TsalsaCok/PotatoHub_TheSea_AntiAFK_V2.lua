@@ -7965,13 +7965,15 @@ local function ukurPanel()
         local vx, vy = vp.X, vp.Y
         if type(vx) == "number" and type(vy) == "number"
             and vx > 0 and vy > 0 then
-            muat = math.min(vx * 0.96 / KANVAS_W, vy * 0.9 / KANVAS_H)
+            muat = math.min(vx * 0.98 / KANVAS_W, vy * 0.94 / KANVAS_H)
         end
     end)
-    -- Pagar atasnya 1: kanvas itu ukuran terbesarnya, layar lain cuma
-    -- mengecilkan. Tanpa pagar ini laptop acuannya sendiri akan membesar
-    -- jadi 1,25 kali dan tampilannya tidak lagi sama dengan yang dipatok.
-    muat = math.clamp(muat, 0.35, 1)
+    -- Pagar atasnya 1,12. Kanvasnya memang dipatok dari tampilan laptop,
+    -- tapi pengguna minta didekatkan sedikit, 1 Januari 07:49, jadi semua
+    -- perangkat boleh membesar sampai 12 persen di atas kanvas selama
+    -- layarnya masih muat. Tanpa pagar sama sekali, laptop acuannya akan
+    -- melar jadi 1,31 kali dan panelnya hampir memenuhi layar.
+    muat = math.clamp(muat, 0.35, 1.12)
     sg:SetAttribute("Alat", alat)
     sg:SetAttribute("Muat", math.floor(muat * 100 + 0.5) / 100)
     -- Huruf dan tinggi kartu sekarang angka tetap, diambil dari tampilan
