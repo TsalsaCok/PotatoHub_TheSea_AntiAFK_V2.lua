@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.7.1"
+local VERSI = "2.7.2"
 local UBAHAN = {
-"Baris kaki, petunjuk kotak cari, dan warna ESP ikut bahasa",
+"Daftar pilihan muncul di barisnya lagi, bukan terlempar ke bawah",
+"Baris kaki dan petunjuk kotak cari ikut bahasa",
 "Lebar Panel terpisah dari Skala Panel",
-"Pilihan bahasa tersimpan sendiri, tidak perlu lewat preset",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -7663,7 +7663,9 @@ local satu = l.Size.Y.Offset
 local lalu = 0
 local batas = (y or l.Position.Y.Offset) + satu
 local function atur()
-local tambah = math.max(0, l.AbsoluteSize.Y - satu)
+local sk = mSkala.Scale
+if type(sk) ~= "number" or sk ~= sk or sk <= 0 then sk = 1 end
+local tambah = math.max(0, l.AbsoluteSize.Y / sk - satu)
 local beda = tambah - lalu
 if math.abs(beda) < 1 then return end
 lalu = tambah
@@ -7845,14 +7847,25 @@ kotakPad.PaddingRight = UDim.new(0, 4)
 local kotakList = Instance.new("UIListLayout", kotak)
 kotakList.Padding = UDim.new(0, 2)
 local function tempel()
+local sk = mSkala.Scale
+if type(sk) ~= "number" or sk ~= sk or sk <= 0 then sk = 1 end
 local ap = tombolPilih.AbsolutePosition
 local mp = m.AbsolutePosition
-local x = ap.X - mp.X + tombolPilih.AbsoluteSize.X - kotak.AbsoluteSize.X
-local y = ap.Y - mp.Y + tombolPilih.AbsoluteSize.Y + 4
-if y + kotakT > m.AbsoluteSize.Y - 8 then
-y = ap.Y - mp.Y - kotakT - 4
+local bx = (ap.X - mp.X) / sk
+local by = (ap.Y - mp.Y) / sk
+local bw = tombolPilih.AbsoluteSize.X / sk
+local bh = tombolPilih.AbsoluteSize.Y / sk
+local panelW = m.AbsoluteSize.X / sk
+local panelH = m.AbsoluteSize.Y / sk
+local kotakW = kotak.Size.X.Offset
+local x = bx + bw - kotakW
+local y = by + bh + 4
+if y + kotakT > panelH - 8 then
+y = by - kotakT - 4
 end
 if y < 4 then y = 4 end
+if x + kotakW > panelW - 8 then x = panelW - 8 - kotakW end
+if x < 8 then x = 8 end
 kotak.Position = UDim2.fromOffset(math.floor(x), math.floor(y))
 end
 local baris = {}
