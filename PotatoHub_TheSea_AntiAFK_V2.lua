@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.9.0"
+local VERSI = "2.9.1"
 local UBAHAN = {
+"Tombol melayang mengecil di HP dan tablet, ukuran PC tetap",
+"Geseran tidak lagi bisa menyalakan fitur, diam berapa lama pun",
 "Tombol melayang bisa digeser sendiri, dan Fly kembali di sampingnya",
-"Jarak ikon ke nama di Akses Cepat jadi angka pasti, bukan spasi",
-"Akses Cepat: ikon per fitur, keadaan terbaca sekilas, urut per kategori",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -6495,6 +6495,7 @@ hud.Visible = not hud.Visible
 end
 end)
 hit.MouseButton1Click:Connect(function()
+if orb:GetAttribute("Pindah") == true then return end
 if (os.clock() - (orb:GetAttribute("GeserT") or 0)) < 0.2 then return end
 TS:Create(inti, TweenInfo.new(0.1), { TextSize = 26 }):Play()
 task.delay(0.1, function()
@@ -6551,6 +6552,7 @@ hit.InputBegan:Connect(function(i)
 if i.UserInputType == Enum.UserInputType.MouseButton1
 or i.UserInputType == Enum.UserInputType.Touch then
 geser, awal, mula = true, i.Position, orb.Position
+orb:SetAttribute("Pindah", false)
 end
 end)
 hit.InputEnded:Connect(function(i)
@@ -6568,6 +6570,7 @@ local d = i.Position - awal
 if math.abs(d.X) + math.abs(d.Y) > 4 then
 orb:SetAttribute("GeserT", os.clock())
 orb:SetAttribute("Digeser", true)
+orb:SetAttribute("Pindah", true)
 end
 orb.Position = UDim2.fromOffset(mula.X.Offset + d.X,
 mula.Y.Offset + d.Y)
@@ -9709,6 +9712,7 @@ f.InputBegan:Connect(function(i)
 if i.UserInputType == Enum.UserInputType.MouseButton1
 or i.UserInputType == Enum.UserInputType.Touch then
 geser, awal, mula = true, i.Position, f.Position
+f:SetAttribute("Pindah", false)
 end
 end)
 f.InputEnded:Connect(function(i)
@@ -9726,6 +9730,7 @@ local d = i.Position - awal
 if math.abs(d.X) + math.abs(d.Y) > 4 then
 f:SetAttribute("GeserT", os.clock())
 f:SetAttribute("Digeser", true)
+f:SetAttribute("Pindah", true)
 end
 f.Position = UDim2.fromOffset(mula.X.Offset + d.X,
 mula.Y.Offset + d.Y)
@@ -9734,6 +9739,7 @@ end)
 return jepit
 end
 AUX.habisGeser = function(f)
+if f:GetAttribute("Pindah") == true then return true end
 return (os.clock() - (f:GetAttribute("GeserT") or 0)) < 0.2
 end
 local function bulat(ukuran, warna)
@@ -9754,10 +9760,14 @@ st.Color = warna
 st.Thickness = 2
 return b, st
 end
-local baseBtn = bulat(88, T.acc)
+AUX.LAYANG = { hp = 58, tablet = 72, meja = 88, tv = 96 }
+AUX.ukuranLayang = function()
+return AUX.LAYANG[sg:GetAttribute("Alat")] or 88
+end
+local baseBtn = bulat(AUX.ukuranLayang(), T.acc)
 baseBtn.Name = "LayangBase"
 baseBtn.Text = "TP\nBASE"
-local flyBtn, flySt = bulat(88, T.off)
+local flyBtn, flySt = bulat(AUX.ukuranLayang(), T.off)
 flyBtn.Name = "LayangFly"
 flyBtn.Text = "FLY"
 local jepitBase = AUX.layangkan(baseBtn)
@@ -9765,13 +9775,21 @@ local jepitFly = AUX.layangkan(flyBtn)
 local function tataAwal()
 local cam = Workspace.CurrentCamera
 local vp = cam and cam.ViewportSize or Vector2.new(1366, 768)
-local x = math.floor(vp.X) - 110
+local u = AUX.ukuranLayang()
+for _, b in ipairs({ baseBtn, flyBtn }) do
+b.Size = UDim2.fromOffset(u, u)
+b.TextSize = math.max(10, math.floor(u * 0.17 + 0.5))
+end
+local sela = math.floor(u * 0.2 + 0.5)
+local x = math.floor(vp.X) - u - 22
 if baseBtn:GetAttribute("Digeser") ~= true then
-baseBtn.Position = UDim2.fromOffset(x, math.floor(vp.Y) - 180)
+baseBtn.Position = UDim2.fromOffset(x,
+math.floor(vp.Y) - u - 92)
 jepitBase()
 end
 if flyBtn:GetAttribute("Digeser") ~= true then
-flyBtn.Position = UDim2.fromOffset(x, math.floor(vp.Y) - 286)
+flyBtn.Position = UDim2.fromOffset(x,
+math.floor(vp.Y) - u - 92 - u - sela)
 jepitFly()
 end
 end
@@ -9781,6 +9799,7 @@ local cam = Workspace.CurrentCamera
 if cam then
 bind(cam:GetPropertyChangedSignal("ViewportSize"), tataAwal)
 end
+bind(sg:GetAttributeChangedSignal("Alat"), tataAwal)
 end
 baseBtn.MouseButton1Click:Connect(function()
 if AUX.habisGeser(baseBtn) then return end
