@@ -7878,6 +7878,8 @@ m.Position = UDim2.fromOffset(60, 60)
 m.BackgroundColor3 = T.bg
 m.BorderSizePixel = 0
 m.Active = true
+-- Mulai di tengah dihitung ukurPanel di bawah. Nilai di sini cuma sementara
+-- supaya panel tidak sempat terlihat di pojok pada satu bingkai pertama.
 m.Parent = sg
 -- Satu-satunya pengatur besar kecil panel, dan ia lahir bersama panelnya
 -- supaya ukurPanel di bawah bisa langsung memakainya. Seluruh isi panel
@@ -10684,13 +10686,14 @@ KON.angka = {
             UIX.skala = v
             sg:SetAttribute("SkalaUser", v)
         end },
-    { "posX", -4000, 4000, function() return m.Position.X.Offset end,
-        function(v)
-            m:SetAttribute("Digeser", true)
-            m.Position = UDim2.fromOffset(v, m.Position.Y.Offset)
-        end },
-    { "posY", -4000, 4000, function() return m.Position.Y.Offset end,
-        function(v) m.Position = UDim2.fromOffset(m.Position.X.Offset, v) end },
+    -- Letak panel sengaja tidak ikut disimpan, permintaan 1 Januari 08:18:
+    -- tiap kali script dijalankan panelnya harus muncul di tengah layar.
+    -- Dulu posX dan posY ikut tersimpan, dan begitu keduanya dipasang
+    -- kembali saat muat otomatis, atribut Digeser ikut menyala, sehingga
+    -- ukurPanel tidak lagi boleh menengahkan panelnya. Akibatnya panel
+    -- muncul di tempat terakhir ia diseret, bukan di tengah. Menggeser
+    -- panel tetap bisa seperti biasa, cuma tidak diingat sampai
+    -- dijalankan berikutnya.
 }
 
 KON.boolean = {
