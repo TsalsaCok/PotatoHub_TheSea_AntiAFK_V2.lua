@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.13.1"
+local VERSI = "2.14.0"
 local UBAHAN = {
+"Geser Kecerahan di tab Tampilan, meredupkan pemandangan saja",
 "Fly jalan di hp dan gamepad, bukan cuma keyboard",
 "Auto Scrap dan Auto Bakar tidak bisa hidup bersama lagi",
-"Auto Scrap memegang tas sendiri, dan mengembalikan alat lama saat mati",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -1240,6 +1240,49 @@ wasOn = false
 pcall(AUX.fogRestore)
 end
 end)
+end
+AUX.KECERAHAN = 1
+AUX.ccTerang = nil
+function AUX.terapKecerahan()
+local v = tonumber(AUX.KECERAHAN) or 1
+if v ~= v then v = 1 end
+v = math.clamp(v, 0.5, 1.2)
+AUX.KECERAHAN = v
+if math.abs(v - 1) < 0.001 then
+if AUX.ccTerang then
+pcall(function() AUX.ccTerang:Destroy() end)
+AUX.ccTerang = nil
+end
+return
+end
+if not AUX.ccTerang or AUX.ccTerang.Parent ~= Lighting then
+local ok, cc = pcall(function()
+local c = Instance.new("ColorCorrectionEffect")
+c.Name = "ArchHubKecerahan"
+c.Parent = Lighting
+return c
+end)
+if not ok or not cc then return end
+AUX.ccTerang = cc
+end
+local cc = AUX.ccTerang
+pcall(function()
+cc.Enabled = true
+cc.Saturation = 0
+if v < 1 then
+cc.TintColor = Color3.new(v, v, v)
+cc.Brightness = 0
+else
+cc.TintColor = Color3.new(1, 1, 1)
+cc.Brightness = (v - 1) * 0.5
+end
+end)
+end
+function AUX.lepasKecerahan()
+if AUX.ccTerang then
+pcall(function() AUX.ccTerang:Destroy() end)
+AUX.ccTerang = nil
+end
 end
 AUX.AMB_LIFT = Color3.fromRGB(150, 150, 150)
 AUX.shadowSaved = nil
@@ -7164,6 +7207,9 @@ AUX.EN = {
 ["Borong Loot"] = "Loot Sweep",
 ["%s dimatikan, tidak boleh jalan bersama %s"] =
 "%s turned off, it cannot run together with %s",
+["Kecerahan"] = "Brightness",
+["meredupkan pemandangan saja, panel tidak ikut redup"] =
+"dims the scene only, the panel stays as bright",
 ["WASD atau analog, Space naik, arahkan kamera untuk naik turun"] =
 "WASD or thumbstick, Space to rise, aim the camera to climb or dive",
 ["Auto Scrap tidak menemukan tas di tangan maupun di ransel"] =
@@ -9108,6 +9154,14 @@ saklar(pVisual, "NoShadow", "No Shadow", "bayangan mati, area gelap jadi terliha
 judul(pVisual, "Boost FPS")
 saklar(pVisual, "BoostFPS", "Boost FPS",
 "pangkas gambar, kembali saat dimatikan")
+geser(pVisual, "Kecerahan",
+"meredupkan pemandangan saja, panel tidak ikut redup",
+50, 120, 5,
+function() return math.floor((AUX.KECERAHAN or 1) * 100 + 0.5) end,
+function(v)
+AUX.KECERAHAN = v / 100
+if AUX.terapKecerahan then pcall(AUX.terapKecerahan) end
+end, "%d%%")
 dropdown(pVisual, "Level Boost",
 "ringan hanya render, sedang plus partikel",
 { { "ringan", "Ringan" }, { "sedang", "Sedang" } },
@@ -9126,6 +9180,12 @@ KON.angka = {
 { "RANGE", 100, 5000, function() return RANGE end, function(v) RANGE = v end },
 { "IKAN_RANGE", 500, 20000, function() return IKAN.range end, function(v) IKAN.range = v end },
 { "fishAcak", 0, 1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end },
+{ "kecerahan", 50, 120,
+function() return math.floor((AUX.KECERAHAN or 1) * 100 + 0.5) end,
+function(v)
+AUX.KECERAHAN = v / 100
+if AUX.terapKecerahan then pcall(AUX.terapKecerahan) end
+end },
 { "colRange", 5, 200, function() return HID.colRange end, function(v) HID.colRange = v end },
 { "healAt", 30, 100, function() return HID.healAt end, function(v) HID.healAt = v end },
 { "tembus", 0, 0.9, function() return UIX.tembus end,
@@ -10152,6 +10212,7 @@ pcall(function() BOOST.on = false end)
 pcall(BOOST.pulih)
 pcall(AUX.fogRestore)
 pcall(AUX.shadowRestore)
+pcall(AUX.lepasKecerahan)
 pcall(AUX.espClear)
 pcall(function() if espBoard then espBoard:Destroy() end end)
 pcall(IKAN.bersih)
