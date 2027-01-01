@@ -8570,13 +8570,14 @@ end)
 end)
 AUX.kotakPreset = nil
 do
-local f = kartu(pConfig, 92)
+local f = kartu(pConfig, 96)
 teks(f, "Kotak Preset", 13, T.text, 14, 10, -28, true)
-teks(f, "tempel teks preset ke sini, lalu tekan tombol di bawahnya",
+teks(f, "tempel teks preset di kotak, lalu tekan Pakai di sebelahnya",
 11, T.dim, 14, 30, -28)
+local LEBAR_TOMBOL = 84
 local box = Instance.new("TextBox")
-box.Size = UDim2.new(1, -28, 0, 36)
-box.Position = UDim2.fromOffset(14, 50)
+box.Size = UDim2.new(1, -(28 + LEBAR_TOMBOL + 8), 0, 36)
+box.Position = UDim2.fromOffset(14, 52)
 box.BackgroundColor3 = T.bg
 box.BorderSizePixel = 0
 box.Font = Enum.Font.Gotham
@@ -8598,6 +8599,61 @@ garis.Color = T.line
 garis.Thickness = 1
 garis.Transparency = 0.4
 AUX.kotakPreset = box
+local pakai = Instance.new("TextButton")
+pakai.Size = UDim2.fromOffset(LEBAR_TOMBOL, 36)
+pakai.AnchorPoint = Vector2.new(1, 0)
+pakai.Position = UDim2.new(1, -14, 0, 52)
+pakai.BackgroundColor3 = T.acc
+pakai.BorderSizePixel = 0
+pakai.AutoButtonColor = false
+pakai.Font = Enum.Font.GothamBold
+pakai.TextSize = skalaHuruf(12)
+pakai.TextColor3 = T.bg
+pakai.Text = "Pakai"
+pakai.Parent = f
+Instance.new("UICorner", pakai).CornerRadius = UDim.new(0, 8)
+local kabar = teks(f, "", 11, T.dim, 14, 92, -28)
+kabar.Visible = false
+local function lapor(pesan, baik)
+say("%s", pesan)
+kabar.Text = pesan
+kabar.TextColor3 = baik and T.ok or T.acc
+kabar.Visible = true
+task.delay(3, function()
+if kabar and kabar.Parent then kabar.Visible = false end
+end)
+end
+pakai.MouseButton1Click:Connect(function()
+local isi = box.Text or ""
+local dari = "kotak"
+if isi == "" then
+local baca = (getclipboard) or (readclipboard) or (getclipboardtext)
+or (get_clipboard) or (syn and syn.get_clipboard)
+if baca then
+local ok, teksnya = pcall(baca)
+if ok and type(teksnya) == "string" then
+isi = teksnya
+dari = "clipboard"
+end
+end
+end
+if isi == "" then
+lapor("kotaknya kosong, tempel presetnya dulu", false)
+return
+end
+local d = KON.urai(isi)
+if not d then
+lapor("isi " .. dari .. " bukan preset", false)
+return
+end
+local ok2, kenapa = KON.terap(d)
+if ok2 then
+lapor("preset dari " .. dari .. " dipakai", true)
+for _, fn in ipairs(repaints) do pcall(fn) end
+else
+lapor(tostring(kenapa), false)
+end
+end)
 end
 tombol(pConfig, "Salin Preset ke Clipboard", "buat dipindah ke perangkat lain", function(b)
 local teksJson = KON.sandi(KON.kumpul())
@@ -8618,44 +8674,6 @@ end
 b.Text = "    " .. hasil
 task.delay(2.5, function()
 if b and b.Parent then b.Text = "    Salin Preset ke Clipboard" end
-end)
-end)
-tombol(pConfig, "Pakai Preset dari Kotak atau Clipboard",
-"isi Kotak Preset dipakai, kalau kosong baru clipboard dicoba",
-function(b)
-local isi = AUX.kotakPreset and AUX.kotakPreset.Text or ""
-local dari = "kotak"
-if isi == "" then
-local baca = (getclipboard) or (readclipboard) or (getclipboardtext)
-or (getclipboardText) or (get_clipboard)
-or (syn and syn.get_clipboard)
-if baca then
-local ok, teksnya = pcall(baca)
-if ok and type(teksnya) == "string" then
-isi = teksnya
-dari = "clipboard"
-end
-end
-end
-local hasil
-if isi == "" then
-hasil = "kotaknya kosong, tempel presetnya dulu"
-else
-local d = KON.urai(isi)
-if d then
-local ok2, kenapa = KON.terap(d)
-hasil = ok2 and ("preset dari " .. dari .. " dipakai") or kenapa
-for _, f in ipairs(repaints) do pcall(f) end
-else
-hasil = "isi " .. dari .. " bukan preset"
-end
-end
-say("%s", hasil)
-b.Text = "    " .. hasil
-task.delay(2.5, function()
-if b and b.Parent then
-b.Text = "    Pakai Preset dari Kotak atau Clipboard"
-end
 end)
 end)
 tombol(pConfig, "Segarkan Daftar Preset", "baca ulang folder ArchHub", function()
