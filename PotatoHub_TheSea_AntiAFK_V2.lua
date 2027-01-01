@@ -7958,7 +7958,13 @@ local function ukurPanel()
     -- karena huruf yang besar butuh ruang jauh lebih sedikit daripada yang
     -- diberikan pengali lama. Hasilnya sekitar sepertiga lebih banyak isi
     -- dalam satu layar, tanpa hurufnya jadi kecil.
-    local skala = math.clamp(w / 680, 0.85, 1.12)
+    -- Pengalinya memakai sisi yang paling sempit, lebar dibagi 680 atau
+    -- tinggi dibagi 520, mana yang lebih kecil. Sebelumnya cuma lebar, dan
+    -- di hp mendatar itu menyesatkan: layar 900 kali 415 menghasilkan panel
+    -- selebar 864, yang dibaca sebagai lega, padahal tinggi isinya cuma 230
+    -- piksel dan cuma memuat tiga kartu. Dilaporkan pengguna hp 1 Januari
+    -- 07:12: "di hp, sc mu besar sangat". Diperbaiki dengan melihat tinggi.
+    local skala = math.clamp(math.min(w / 680, h / 520), 0.85, 1.12)
     if alat == "hp" then
         skala = skala + 0.08
     elseif alat == "tablet" then
@@ -8288,7 +8294,10 @@ ver.Parent = bar
 
 -- Satu tabel untuk keadaan tampilan, supaya tidak menambah banyak local.
 local UIX = { kecil = false, penuh = m.Size, tembus = 0.25, kaca = {},
-              seksi = {}, denyut = {}, grup = {} }
+              seksi = {}, denyut = {}, grup = {},
+              -- fitur induk tiap kelompok, dan tudung kelabu tiap kartu
+              -- yang bergantung padanya
+              indukKunci = {}, tumpul = {} }
 
 -- Hanya satu daftar pilihan yang boleh mengambang pada satu waktu.
 UIX.tutupDd = function()
@@ -8987,12 +8996,17 @@ local sideOrder = 0
 local function tab(id, label)
     sideOrder = sideOrder + 1
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, 0, 0, 42)
+    -- Tinggi dan hurufnya ikut pengali perangkat. Dulu 42 dan 15 mati, jadi
+    -- di panel hp yang pendek deretan tab memakan ruang paling banyak tanpa
+    -- alasan. Pengguna hp menyebutnya langsung: nama halaman pun bisa
+    -- dipangkas ukurannya.
+    b.Size = UDim2.new(1, 0, 0,
+        math.floor(40 * (sg:GetAttribute("Kartu") or 1.1) + 0.5))
     b.BackgroundColor3 = T.side
     b.BorderSizePixel = 0
     b.AutoButtonColor = false
     b.Font = Enum.Font.GothamBold
-    b.TextSize = 15
+    b.TextSize = skalaHuruf(12)
     b.TextColor3 = T.dim
     b.TextXAlignment = Enum.TextXAlignment.Left
     b.Text = "       " .. label
@@ -9260,6 +9274,29 @@ local function kartu(page, tinggi)
         TSX:Create(st, masuk, { Transparency = 0.35 }):Play()
     end)
 
+    -- Tudung kelabu. Kalau fitur induk kelompok ini mati, kartu di bawahnya
+    -- diredupkan, jadi terlihat bahwa pengaturannya sedang tidak berlaku.
+    -- Nilainya tidak diubah sama sekali, dan kartunya tetap bisa ditekan,
+    -- karena tudungnya Frame biasa yang tidak menerima masukan. Usul pengguna
+    -- hp 1 Januari 07:12: yang mati dibikin abu-abu supaya ada pemisah.
+    do
+        local grp = UIX.grup[page]
+        local kunci = grp and UIX.indukKunci[grp]
+        if kunci then
+            local tudung = Instance.new("Frame")
+            tudung.Name = "Tumpul"
+            tudung.Size = UDim2.fromScale(1, 1)
+            tudung.BackgroundColor3 = T.bg
+            tudung.BackgroundTransparency = 0.55
+            tudung.BorderSizePixel = 0
+            tudung.ZIndex = 20
+            tudung.Visible = false
+            tudung.Parent = f
+            Instance.new("UICorner", tudung).CornerRadius = UDim.new(0, 12)
+            UIX.tumpul[#UIX.tumpul+1] = { t = tudung, k = kunci }
+        end
+    end
+
     UIX.kaca[#UIX.kaca+1] = f
     return f
 end
@@ -9330,20 +9367,38 @@ end
 -- saklar on/off, sama gayanya dengan yang di gambar
 local function saklar(page, key, nama, ket)
     local f = kartu(page, ket and 58 or 44)
+    do
+        -- Tiap saklar jadi induk bagi kartu yang lahir sesudahnya, sampai
+        -- ada saklar berikutnya. Jadi geser, dropdown, dan tombol ikut redup
+        -- bersama saklar di atasnya, sementara saklar lain di kelompok yang
+        -- sama tetap berdiri sendiri.
+        local grp = UIX.grup[page]
+        if grp then UIX.indukKunci[grp] = key end
+    end
     -- Judul ikut turun baris kalau namanya panjang, sama seperti
-    -- keterangannya, karena saklar menyisakan ruang paling sempit: 80 piksel
-    -- kanan kartu dipakai tuas on/off. Keterangannya digeser ke bawah batas
+    -- keterangannya, karena tulisan saklar cuma dapat 58 persen lebar kartu:
+    -- sisanya tuas on/off dan ruang kosong. Keterangannya digeser ke bawah batas
     -- pembungkus judul, supaya ia ikut turun waktu judulnya jadi dua baris.
     -- Batas itu ikut besar huruf, jadi jaraknya dihitung, bukan angka mati.
     local dy = math.max(34, skalaHuruf(13) + 18)
-    local judulTxt = bungkus(f, teks(f, nama, 13, T.text, 14,
-        ket and 10 or 14, -80, true), ket and 10 or 14)
-    if ket then ketTeks(f, ket, 14, dy, -80) end
+    -- Tulisan memakai 58 persen lebar kartu, dan tuasnya berdiri tepat
+    -- sesudahnya, bukan dipaku di tepi kanan. Usul pengguna hp 1 Januari
+    -- 07:12: "harusnya nama fitur terus langsung on off, bukan sampai ujung,
+    -- jadi ada ruang untuk lanjutannya". Sisi kanan kartu sekarang memang
+    -- sengaja kosong, siap dipakai.
+    local jl = teks(f, nama, 13, T.text, 14, ket and 10 or 14, -80, true)
+    jl.Size = UDim2.new(0.58, -14, 0, jl.Size.Y.Offset)
+    local judulTxt = bungkus(f, jl, ket and 10 or 14)
+    if ket then
+        local kl = teks(f, ket, 11, T.dim, 14, dy, -80)
+        kl.Size = UDim2.new(0.58, -14, 0, kl.Size.Y.Offset)
+        bungkus(f, kl, dy)
+    end
 
     local track = Instance.new("Frame")
     track.Size = UDim2.fromOffset(42, 22)
-    track.AnchorPoint = Vector2.new(1, 0.5)
-    track.Position = UDim2.new(1, -14, 0.5, 0)
+    track.AnchorPoint = Vector2.new(0, 0.5)
+    track.Position = UDim2.new(0.58, 8, 0.5, 0)
     track.BackgroundColor3 = T.off
     track.BorderSizePixel = 0
     track.Parent = f
@@ -9420,19 +9475,29 @@ end
 local function saklarVar(page, nama, ket, ambil, pasang)
     local f = kartu(page, ket and 58 or 44)
     -- Judul ikut turun baris kalau namanya panjang, sama seperti
-    -- keterangannya, karena saklar menyisakan ruang paling sempit: 80 piksel
-    -- kanan kartu dipakai tuas on/off. Keterangannya digeser ke bawah batas
+    -- keterangannya, karena tulisan saklar cuma dapat 58 persen lebar kartu:
+    -- sisanya tuas on/off dan ruang kosong. Keterangannya digeser ke bawah batas
     -- pembungkus judul, supaya ia ikut turun waktu judulnya jadi dua baris.
     -- Batas itu ikut besar huruf, jadi jaraknya dihitung, bukan angka mati.
     local dy = math.max(34, skalaHuruf(13) + 18)
-    local judulTxt = bungkus(f, teks(f, nama, 13, T.text, 14,
-        ket and 10 or 14, -80, true), ket and 10 or 14)
-    if ket then ketTeks(f, ket, 14, dy, -80) end
+    -- Tulisan memakai 58 persen lebar kartu, dan tuasnya berdiri tepat
+    -- sesudahnya, bukan dipaku di tepi kanan. Usul pengguna hp 1 Januari
+    -- 07:12: "harusnya nama fitur terus langsung on off, bukan sampai ujung,
+    -- jadi ada ruang untuk lanjutannya". Sisi kanan kartu sekarang memang
+    -- sengaja kosong, siap dipakai.
+    local jl = teks(f, nama, 13, T.text, 14, ket and 10 or 14, -80, true)
+    jl.Size = UDim2.new(0.58, -14, 0, jl.Size.Y.Offset)
+    local judulTxt = bungkus(f, jl, ket and 10 or 14)
+    if ket then
+        local kl = teks(f, ket, 11, T.dim, 14, dy, -80)
+        kl.Size = UDim2.new(0.58, -14, 0, kl.Size.Y.Offset)
+        bungkus(f, kl, dy)
+    end
 
     local track = Instance.new("Frame")
     track.Size = UDim2.fromOffset(42, 22)
-    track.AnchorPoint = Vector2.new(1, 0.5)
-    track.Position = UDim2.new(1, -14, 0.5, 0)
+    track.AnchorPoint = Vector2.new(0, 0.5)
+    track.Position = UDim2.new(0.58, 8, 0.5, 0)
     track.BackgroundColor3 = T.off
     track.BorderSizePixel = 0
     track.Parent = f
@@ -10413,6 +10478,9 @@ dropdown(pChest, "Isi Collect", "jenis barang yang dipungut",
       { "ColPrompt", "Tombol E di sekitar" } },
     function(k) return S[k] == true end,
     function(k, v) S[k] = v end, true)
+geser(pChest, "Jangkauan Collect", "server cuma menyambut sekitar 10 studs",
+    5, 200, 5, function() return HID.colRange end,
+    function(v) HID.colRange = v end, "%d st")
 saklar(pChest, "ColArmorUp", "Armor Lebih Baik Saja",
     "armor langsung dipakai saat dipungut")
 dropdown(pChest, "Armor Minimum",
@@ -10422,9 +10490,6 @@ dropdown(pChest, "Armor Minimum",
       { "wooden", "Wooden ke atas" }, { "auto", "Auto, baca dari badan" } },
     function() return HID.colArmorMin end,
     function(v) HID.colArmorMin = v end)
-geser(pChest, "Jangkauan Collect", "server cuma menyambut sekitar 10 studs",
-    5, 200, 5, function() return HID.colRange end,
-    function(v) HID.colRange = v end, "%d st")
 
 
 -- Movement
@@ -11209,6 +11274,18 @@ do
             tostring(sg:GetAttribute("Layar")),
             tostring(sg:GetAttribute("Nisbah")),
             tostring(sg:GetAttribute("Skala")))
+    end
+end
+
+-- Tudung kelabu disegarkan bersama repaint lain, 4 kali sedetik. Kartu yang
+-- fitur induk kelompoknya mati jadi redup, supaya sekali lihat terbaca mana
+-- pengaturan yang sedang berlaku dan mana yang sedang menganggur. Nilainya
+-- tidak disentuh, jadi mematikan induknya tidak menghapus setelan di
+-- bawahnya.
+repaints[#repaints+1] = function()
+    for _, d in ipairs(UIX.tumpul) do
+        local mati = (S[d.k] ~= true)
+        if d.t.Visible ~= mati then d.t.Visible = mati end
     end
 end
 
