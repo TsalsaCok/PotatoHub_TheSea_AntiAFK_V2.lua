@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.11.0"
+local VERSI = "2.12.0"
 local UBAHAN = {
+"Mode baru Borong Loot, menyapu peti dan barang tanpa berkelahi",
 "Mode Cepat jadi satu: Tak Terkalahkan, preset utuh sekali ketuk",
 "Gambar orb menyegarkan dirinya sendiri sekali sehari",
-"Tombol melayang mengecil di HP, dan geseran tidak menyalakan fitur",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -6273,6 +6273,42 @@ pin = {
 finish = "Sniper",
 },
 },
+{
+id = "borongloot",
+nama = "Borong Loot",
+ket = "sapu peti dan barang, tanpa berkelahi",
+lewat = {
+BoostFPS = true, NoFog = true, NoShadow = true, skala = true,
+lebar = true
+},
+data = {
+versi = 2,
+S = {
+AntiAFK = true, AntiLag = true, ArenaESP = false,
+AutoBakar = true, AutoCollect = true, AutoCorrupt = false,
+AutoEat = true, AutoFish = false, AutoHeal = true,
+AutoSack = true, AutoScrap = true, AutoShot = false,
+Chest = true, ColAmmo = true, ColArmor = true,
+ColArmorUp = true, ColBahan = true, ColLain = true,
+ColPrompt = true, ColSenjata = true, CorruptESP = false,
+CorruptRun = false, ESP = true, EspBoss = false,
+EspLoot = true, EspMakhluk = false, EspPeti = true,
+ExploitWeapon = false, FishESP = false, Fly = false,
+GalleonRun = false, LadangGoo = false, NoClip = false,
+PlayerESP = false, ReefESP = false, Speed = true
+},
+N = {
+RANGE = 1500, WALK_SPEED = 120, colRange = 15, healAt = 85
+},
+P = {
+colArmorMin = "auto", eatMode = "ambang"
+},
+pin = {
+"Chest", "AutoCollect", "AutoSack", "AutoScrap", "AutoBakar",
+"ESP", "Speed", "AntiAFK"
+},
+},
+},
 }
 UIX.modeAktif = nil
 UIX.lepasMode = function()
@@ -7108,6 +7144,9 @@ AUX.EN = {
 ["11 Peragaan 3"] = "11 Display 3",
 ["12 Boss"] = "12 Boss",
 ["Tak Terkalahkan"] = "Untouchable",
+["Borong Loot"] = "Loot Sweep",
+["sapu peti dan barang, tanpa berkelahi"] =
+"sweep chests and items, no fighting",
 ["satu sesi penuh, tempur dan mancing sekaligus"] =
 "one full session, combat and fishing at once",
 ["AFK Aman"] = "Safe AFK",
