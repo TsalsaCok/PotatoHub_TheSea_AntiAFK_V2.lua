@@ -7879,6 +7879,14 @@ m.BackgroundColor3 = T.bg
 m.BorderSizePixel = 0
 m.Active = true
 m.Parent = sg
+-- Satu-satunya pengatur besar kecil panel, dan ia lahir bersama panelnya
+-- supaya ukurPanel di bawah bisa langsung memakainya. Seluruh isi panel
+-- dirancang pada satu kanvas tetap, lalu di perangkat lain kanvas itu
+-- diperkecil utuh lewat UIScale ini, seperti menyeret sudut kotak grup di
+-- Canva. Dulu UIScale-nya dibuat mendadak oleh geser Skala Panel, jadi cuma
+-- pengguna yang bisa menggerakkannya.
+local mSkala = Instance.new("UIScale", m)
+mSkala.Scale = 1
 Instance.new("UICorner", m).CornerRadius = UDim.new(0, 16)
 local mstroke = Instance.new("UIStroke", m)
 mstroke.Color = T.line
@@ -7936,50 +7944,54 @@ local function ukurPanel()
             math.floor(vp.X) .. " x " .. math.floor(vp.Y))
     end)
 
-    -- Bagian layar yang dipakai, per kelas. Di hp panel hampir selebar layar
-    -- karena layarnya memang sempit, di meja cukup separuh supaya
-    -- permainannya masih kelihatan. Pagar atasnya dinaikkan dari 700 jadi
-    -- 1040, karena di monitor lebar panel dulu mentok dan ruangnya terbuang.
-    local bagi = { hp = 0.96, tablet = 0.82, meja = 0.46, tv = 0.66 }
-    local bagiY = { hp = 0.82, tablet = 0.78, meja = 0.72, tv = 0.70 }
-    local w = math.clamp(math.floor(vp.X * bagi[alat]), 280, 1040)
-    local h = math.clamp(math.floor(vp.Y * bagiY[alat]), 260, 760)
-
-    -- Huruf ikut lebar panel, bukan pengali mati. Dulu pengalinya 1,25 apa
-    -- pun layarnya, jadi di panel sempit kalimatnya kehabisan tempat lalu
-    -- terpotong. Layar sentuh ditambah sedikit karena jari butuh sasaran
-    -- yang lebih besar, konsol ditambah banyak karena jarak pandangnya jauh.
-    -- Diturunkan 1 Januari 04:38. Dengan pembagi 560 dan pagar atas 1,3,
-    -- panel selebar 1040 piksel di layar sentuh menghasilkan pengali 1,36,
-    -- dan pada pengali itu satu layar cuma memuat dua kartu. Terlihat di
-    -- tangkapan layar pengguna: judul "Movement Speed" memenuhi sepertiga
-    -- lebar panel. Dengan pembagi 680 dan pagar 1,12 pengalinya jadi 1,16,
-    -- dan tinggi kartunya ditekan lagi 6 persen di bawah pengali huruf,
-    -- karena huruf yang besar butuh ruang jauh lebih sedikit daripada yang
-    -- diberikan pengali lama. Hasilnya sekitar sepertiga lebih banyak isi
-    -- dalam satu layar, tanpa hurufnya jadi kecil.
-    -- Pengalinya memakai sisi yang paling sempit, lebar dibagi 680 atau
-    -- tinggi dibagi 520, mana yang lebih kecil. Sebelumnya cuma lebar, dan
-    -- di hp mendatar itu menyesatkan: layar 900 kali 415 menghasilkan panel
-    -- selebar 864, yang dibaca sebagai lega, padahal tinggi isinya cuma 230
-    -- piksel dan cuma memuat tiga kartu. Dilaporkan pengguna hp 1 Januari
-    -- 07:12: "di hp, sc mu besar sangat". Diperbaiki dengan melihat tinggi.
-    local skala = math.clamp(math.min(w / 680, h / 520), 0.85, 1.12)
-    if alat == "hp" then
-        skala = skala + 0.08
-    elseif alat == "tablet" then
-        skala = skala + 0.04
-    elseif alat == "tv" then
-        skala = skala + 0.22
-    end
+    -- ---------- satu kanvas, satu pengali ----------
+    -- Panel dirancang pada satu kanvas tetap 883 kali 760, yaitu ukuran
+    -- persis yang dipakai pengguna di laptop 1920 kali 1057 waktu rancangan
+    -- ini dipatok, 1 Januari 07:36. Tidak ada lagi lebar, tinggi, huruf,
+    -- atau tinggi kartu yang dihitung ulang per perangkat. Di layar lain
+    -- seluruh panel diperlakukan sebagai satu benda dan diperkecil utuh
+    -- lewat UIScale, seperti menyeret sudut kotak grup di Canva.
+    --
+    -- Cara lama menghitung ulang tiap bagian sendiri-sendiri, dan hasilnya
+    -- bukan panel yang sama dalam ukuran lain, melainkan panel yang berbeda.
+    -- Terlihat di tangkapan layar hp 1 Januari 07:26: baris judul memakan
+    -- hampir sepertiga tinggi panel, sidebar cuma memuat empat tab dari
+    -- delapan, judul geser terpotong jadi "Mov..." dan "Fly...", dan baris
+    -- keadaan di kaki pecah jadi dua baris. Sekarang bentuknya sama persis
+    -- di mana saja, cuma besarnya yang berbeda.
+    local KANVAS_W, KANVAS_H = 883, 760
+    local muat = 1
+    pcall(function()
+        local vx, vy = vp.X, vp.Y
+        if type(vx) == "number" and type(vy) == "number"
+            and vx > 0 and vy > 0 then
+            muat = math.min(vx * 0.96 / KANVAS_W, vy * 0.9 / KANVAS_H)
+        end
+    end)
+    -- Pagar atasnya 1: kanvas itu ukuran terbesarnya, layar lain cuma
+    -- mengecilkan. Tanpa pagar ini laptop acuannya sendiri akan membesar
+    -- jadi 1,25 kali dan tampilannya tidak lagi sama dengan yang dipatok.
+    muat = math.clamp(muat, 0.35, 1)
     sg:SetAttribute("Alat", alat)
-    sg:SetAttribute("Skala", math.clamp(skala, 0.85, 1.4))
-    sg:SetAttribute("Kartu", math.clamp(skala * 0.94, 0.88, 1.25))
+    sg:SetAttribute("Muat", math.floor(muat * 100 + 0.5) / 100)
+    -- Huruf dan tinggi kartu sekarang angka tetap, diambil dari tampilan
+    -- laptop yang dipatok itu. Keduanya tetap tinggal di atribut supaya
+    -- puluhan pemanggil di bawah tidak perlu diubah satu per satu.
+    sg:SetAttribute("Skala", 1.12)
+    sg:SetAttribute("Kartu", 1.05)
 
+    local total = muat * (sg:GetAttribute("SkalaUser") or 1)
+    mSkala.Scale = total
     if m:GetAttribute("Lipat") == true then return end
-    m.Size = UDim2.fromOffset(w, h)
-    local px = math.floor((vp.X - w) / 2)
-    local py = math.floor((vp.Y - h) / 2)
+    m.Size = UDim2.fromOffset(KANVAS_W, KANVAS_H)
+    -- Yang dipakai menengahkan adalah ukuran setelah diperkecil, bukan
+    -- ukuran kanvasnya, karena UIScale mengecilkan panel dari sudut kiri
+    -- atasnya dan tidak mengubah Size yang tertulis.
+    local px, py = 8, 8
+    pcall(function()
+        px = math.floor((vp.X - KANVAS_W * total) / 2)
+        py = math.floor((vp.Y - KANVAS_H * total) / 2)
+    end)
     if m:GetAttribute("Digeser") ~= true then
         m.Position = UDim2.fromOffset(math.max(8, px), math.max(8, py))
     end
@@ -7991,6 +8003,10 @@ do
         bind(cam:GetPropertyChangedSignal("ViewportSize"), ukurPanel)
     end
     bind(sg:GetAttributeChangedSignal("PaksaAlat"), ukurPanel)
+    -- Geser Skala Panel cuma menulis atribut ini; ukurPanel yang memasang
+    -- angkanya ke UIScale, supaya pengali perangkat dan pengali pengguna
+    -- selalu dikalikan di satu tempat saja.
+    bind(sg:GetAttributeChangedSignal("SkalaUser"), ukurPanel)
     bind(Workspace:GetPropertyChangedSignal("CurrentCamera"), function()
         local c = Workspace.CurrentCamera
         if c then bind(c:GetPropertyChangedSignal("ViewportSize"), ukurPanel) end
@@ -8411,8 +8427,7 @@ end
 -- daripada mengingat sebuah fitur ada di halaman mana.
 do
     local box = Instance.new("TextBox")
-    box.Size = UDim2.fromOffset(206,
-        (sg:GetAttribute("Sentuh") == true) and 44 or 30)
+    box.Size = UDim2.fromOffset(206, 34)
     box.Position = UDim2.fromOffset(222, 12)
     box.BackgroundColor3 = T.card
     box.BorderSizePixel = 0
@@ -8809,7 +8824,7 @@ end
 -- piksel sementara enam tab butuh sekitar 232. Dengan Frame biasa tab terakhir
 -- menjulur keluar panel.
 local side = Instance.new("ScrollingFrame")
-side.Size = UDim2.new(0, (sg:GetAttribute("Sentuh") == true) and 108 or 150, 1, -110)
+side.Size = UDim2.new(0, 150, 1, -110)
 side.Position = UDim2.fromOffset(10, 60)
 side.BackgroundColor3 = T.side
 side.BorderSizePixel = 0
@@ -8834,8 +8849,8 @@ sidePad.PaddingLeft = UDim.new(0, 8)
 sidePad.PaddingRight = UDim.new(0, 8)
 
 local body = Instance.new("Frame")
-body.Size = UDim2.new(1, (sg:GetAttribute("Sentuh") == true) and -136 or -178, 1, -110)
-body.Position = UDim2.fromOffset((sg:GetAttribute("Sentuh") == true) and 126 or 168, 60)
+body.Size = UDim2.new(1, -178, 1, -110)
+body.Position = UDim2.fromOffset(168, 60)
 body.BackgroundTransparency = 1
 body.Parent = m
 
@@ -8897,55 +8912,23 @@ do
     -- pun layarnya, jadi di panel hp yang cuma 300-an piksel ia memakan
     -- separuh ruang dan nama tabnya terpotong.
     UIX.tataIsi = function()
-        local lw = 0
-        pcall(function()
-            local a = m.AbsoluteSize.X
-            if type(a) == "number" then lw = a end
-        end)
-        if lw <= 0 then
-            pcall(function()
-                local b = m.Size.X.Offset
-                if type(b) == "number" then lw = b end
-            end)
-        end
-        if lw <= 0 then lw = 640 end
+        -- Kanvasnya tetap, jadi tata letak header dan sidebar ikut tetap.
+        -- Dulu fungsi ini membaca lebar panel yang berubah-ubah lalu
+        -- menyembunyikan lencana dan memendekkan sidebar di layar sempit.
+        -- Justru itu yang membuat tampilan hp jadi panel yang lain, bukan
+        -- panel yang sama dalam ukuran lebih kecil.
+        local lw = m.Size.X.Offset
+        if type(lw) ~= "number" or lw <= 0 then lw = 883 end
         local sb = math.clamp(math.floor(lw * 0.24), 86, 180)
         side.Size = UDim2.new(0, sb, 1, -110)
         body.Position = UDim2.fromOffset(sb + 18, 60)
         body.Size = UDim2.new(1, -(sb + 28), 1, -110)
-
-        -- Isi baris judul juga ikut lebar panel. Dulu kotak cari dipaku di
-        -- x 222 dengan lebar 206, jadi di panel hp ia menindih lencana dan
-        -- tombol X. Sekarang ia merenggang mengisi sisa ruang, dan di panel
-        -- yang paling sempit yang kurang penting disembunyikan dulu: lencana
-        -- keadaan, lalu baris versi, lalu nama panelnya, karena lencana A
-        -- sudah cukup sebagai penanda.
-        -- Lencana keadaan duduk di x 176 sampai 256, jadi kotak carinya
-        -- harus mulai sesudah itu. Dilaporkan 1 Januari 02:36: di lebar
-        -- panel biasa keduanya bertindihan, karena kotak cari masih mulai
-        -- di 222 peninggalan tata letak lama.
-        local sisaKanan = (sg:GetAttribute("Sentuh") == true) and 116 or 54
-        local mulai = 272
-        if lw < 430 then
-            mulai = 52
-            tt.Visible = false
-            ver.Visible = false
-            liveBadge.Visible = false
-        elseif lw < 560 then
-            mulai = 180
-            tt.Visible = true
-            ver.Visible = true
-            liveBadge.Visible = false
-        else
-            tt.Visible = true
-            ver.Visible = true
-            liveBadge.Visible = true
-        end
+        tt.Visible = true
+        ver.Visible = true
+        liveBadge.Visible = true
         if UIX.cari then
-            UIX.cari.Position = UDim2.fromOffset(mulai, 12)
-            UIX.cari.Size = UDim2.fromOffset(
-                math.max(90, lw - mulai - sisaKanan),
-                (sg:GetAttribute("Sentuh") == true) and 44 or 30)
+            UIX.cari.Position = UDim2.fromOffset(272, 12)
+            UIX.cari.Size = UDim2.fromOffset(math.max(90, lw - 272 - 96), 34)
         end
     end
     UIX.tataIsi()
@@ -9126,10 +9109,11 @@ local function judul(page, txt)
 
     local l = Instance.new("TextButton")
     l.Name = "Hdr"
-    -- Baris judul kelompok itu sendiri tombolnya, jadi tingginya harus
-    -- memenuhi ukuran sentuh minimal. Tanda lipat di ujungnya cuma ikon.
-    l.Size = UDim2.new(1, 0, 0,
-        (sg:GetAttribute("Sentuh") == true) and 44 or 26)
+    -- Baris judul kelompok itu sendiri tombolnya. Tingginya tetap, karena
+    -- kanvasnya tetap: 30, sedikit di atas 26 yang dipakai laptop dulu,
+    -- supaya di hp yang kanvasnya mengecil ia masih enak ditekan. Tanda
+    -- lipat di ujungnya cuma ikon.
+    l.Size = UDim2.new(1, 0, 0, 30)
     l.BackgroundTransparency = 1
     l.AutoButtonColor = false
     l.Font = Enum.Font.GothamBold
@@ -9230,11 +9214,6 @@ local function kartu(page, tinggi)
     tinggi = math.floor(tinggi * (sg:GetAttribute("Kartu") or 1.24) + 0.5)
     -- Di hp tambahannya lebih kecil daripada tablet: layarnya pendek, jadi
     -- kartu yang terlalu tinggi bikin satu layar cuma memuat tiga fitur.
-    if sg:GetAttribute("Alat") == "hp" then
-        tinggi = tinggi + 6
-    elseif sg:GetAttribute("Sentuh") == true then
-        tinggi = tinggi + 10
-    end
     f.Size = UDim2.new(1, 0, 0, tinggi)
     f.BackgroundColor3 = T.card
     f.BackgroundTransparency = UIX.tembus or 0.25
@@ -9541,7 +9520,9 @@ end
 -- memilih target ESP, di situ tiap baris berlaku seperti centang.
 local function dropdown(page, nama, ket, opsi, ambil, pasang, banyak)
     local tinggiTutup = 58
-    local barisT = (sg:GetAttribute("Sentuh") == true) and 44 or 28
+    -- Tinggi baris pilihan juga tetap. 32 dipilih supaya sasaran jarinya
+    -- masih cukup sesudah kanvas mengecil di hp.
+    local barisT = 32
     local f = kartu(page, tinggiTutup)
     local dasar = f.Size.Y.Offset
     teks(f, nama, 13, T.text, 14, 10, -150, true)
@@ -10758,8 +10739,7 @@ KON.angka = {
     { "skala", 0.7, 2.0, function() return UIX.skala or 1 end,
         function(v)
             UIX.skala = v
-            if not UIX.scaleObj then UIX.scaleObj = Instance.new("UIScale", m) end
-            UIX.scaleObj.Scale = v
+            sg:SetAttribute("SkalaUser", v)
         end },
     { "posX", -4000, 4000, function() return m.Position.X.Offset end,
         function(v)
@@ -11162,15 +11142,11 @@ dropdown(pConfig, "Isi Akses Cepat", "fitur yang dipin muncul di halaman Utama",
     end, true)
 
 judul(pConfig, "Panel")
-dropdown(pConfig, "Kelas Perangkat",
-    "ukuran huruf ikut sesudah script dimuat ulang",
-    { { "auto", "Auto, dibaca sendiri" }, { "hp", "Paksa HP" },
-      { "tablet", "Paksa Tablet" }, { "meja", "Paksa Laptop" },
-      { "tv", "Paksa Konsol" } },
-    function() return sg:GetAttribute("PaksaAlat") or "auto" end,
-    function(v)
-        sg:SetAttribute("PaksaAlat", (v == "auto") and "" or v)
-    end)
+-- Dropdown "Kelas Perangkat" dicabut 1 Januari 07:46. Ia dulu memaksa kelas
+-- perangkat supaya huruf dan ukuran panel dihitung ulang dengan cara kelas
+-- itu. Sejak ukurannya dipatok pada satu kanvas, kelas perangkat tidak lagi
+-- menggerakkan apa pun, jadi dropdown itu cuma tombol mati. Yang mengatur
+-- besar kecil sekarang cuma satu: geser Skala Panel di bawah ini.
 geser(pConfig, "Transparansi Panel", "0 pekat, 0,9 nyaris tembus pandang",
     0, 0.9, 0.05, function() return UIX.tembus end,
     function(v)
@@ -11184,10 +11160,7 @@ geser(pConfig, "Skala Panel", "perbesar atau perkecil seluruh isi panel",
     0.7, 2.0, 0.05, function() return UIX.skala or 1 end,
     function(v)
         UIX.skala = v
-        if not UIX.scaleObj then
-            UIX.scaleObj = Instance.new("UIScale", m)
-        end
-        UIX.scaleObj.Scale = v
+        sg:SetAttribute("SkalaUser", v)
     end, "%.2f")
 -- Satu jalan untuk dua pintu. Tombol ini dan tombol Delete dulu punya salinan
 -- kodenya sendiri-sendiri, jadi waktu pembatalan ditambahkan ke tombol Delete
@@ -11269,11 +11242,11 @@ do
     local lbl = teks(f, "", 12, T.cool, 14, 24, -20, true)
     bungkus(f, lbl)
     repaints[#repaints+1] = function()
-        lbl.Text = string.format("%s  .  %s  .  nisbah %s  .  huruf %s",
+        lbl.Text = string.format(
+            "%s  .  %s  .  kanvas 883 x 760  .  diperkecil %s kali",
             tostring(sg:GetAttribute("Alat")),
             tostring(sg:GetAttribute("Layar")),
-            tostring(sg:GetAttribute("Nisbah")),
-            tostring(sg:GetAttribute("Skala")))
+            tostring(sg:GetAttribute("Muat")))
     end
 end
 
@@ -11533,10 +11506,11 @@ getgenv().__ARCH_HUB = getgenv().__POTATO_SEA
 do
     local x = Instance.new("TextButton")
     x.Name = "Close"
-    local sth = sg:GetAttribute("Sentuh") == true
-    x.Size = UDim2.fromOffset(sth and 44 or 26, sth and 44 or 26)
+    -- Ukurannya tetap, karena kanvasnya tetap. Di hp tombol ini ikut
+    -- mengecil bersama seluruh panel, bukan dibesarkan sendiri.
+    x.Size = UDim2.fromOffset(30, 30)
     x.AnchorPoint = Vector2.new(1, 0.5)
-    x.Position = UDim2.new(1, sth and -12 or -14, 0.5, 0)
+    x.Position = UDim2.new(1, -14, 0.5, 0)
     x.BackgroundColor3 = Color3.fromRGB(44, 50, 60)
     x.BorderSizePixel = 0
     x.AutoButtonColor = false
@@ -11553,22 +11527,26 @@ do
     local minta = false
     x.MouseEnter:Connect(function() x.BackgroundColor3 = Color3.fromRGB(70, 30, 34) end)
     x.MouseLeave:Connect(function() x.BackgroundColor3 = Color3.fromRGB(44, 50, 60) end)
-    if sth then
+    do
+        -- Tombol kecilkan sekarang selalu ada, bukan cuma di layar sentuh.
+        -- Kanvasnya satu untuk semua perangkat, jadi kalau tombol ini cuma
+        -- muncul di sentuh, kanvasnya jadi dua macam lagi. Di laptop pun ia
+        -- berguna, dan penekan lamanya tetap: orb dan tombol B.
         local kecil = Instance.new("TextButton")
-        kecil.Name = "KecilkanSentuh"
-        kecil.Size = UDim2.fromOffset(44, 44)
+        kecil.Name = "Kecilkan"
+        kecil.Size = UDim2.fromOffset(30, 30)
         kecil.AnchorPoint = Vector2.new(1, 0.5)
-        kecil.Position = UDim2.new(1, -64, 0.5, 0)
+        kecil.Position = UDim2.new(1, -52, 0.5, 0)
         kecil.BackgroundColor3 = T.card
         kecil.BorderSizePixel = 0
         kecil.AutoButtonColor = false
         kecil.Font = Enum.Font.GothamBold
-        kecil.TextSize = 20
+        kecil.TextSize = 18
         kecil.TextColor3 = T.text
         kecil.Text = "-"
         kecil.ZIndex = 3
         kecil.Parent = bar
-        Instance.new("UICorner", kecil).CornerRadius = UDim.new(0, 10)
+        Instance.new("UICorner", kecil).CornerRadius = UDim.new(0, 8)
         local ks = Instance.new("UIStroke", kecil)
         ks.Color = T.line
         ks.Thickness = 1
