@@ -10,7 +10,9 @@ local CS        = game:GetService("CollectionService")
 local Workspace = game:GetService("Workspace")
 local LP        = Players.LocalPlayer
 local AUX = {}
-local WADAH = { nama = "belum dicoba" }
+AUX.tr = function(t) return t end
+AUX.rakit = function(t) return t end
+local WADAH = { nama = "belum dicoba", calon = 0 }
 local function tempel(gui)
 local calon = {}
 if typeof(gethui) == "function" then
@@ -38,14 +40,15 @@ WADAH.nama = c[1]
 return c[1]
 end
 end
-WADAH.nama = "gagal, " .. tostring(#calon) .. " calon dicoba"
+WADAH.nama = "gagal"
+WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.4.2"
+local VERSI = "2.5.0"
 local UBAHAN = {
+"Notifikasi dan teks tombol ikut dua bahasa, bukan cuma label tetap",
 "Pilihan bahasa tersimpan sendiri, tidak perlu lewat preset",
 "Panel mulai dalam bahasa Inggris, Indonesia ada di Pengaturan",
-"Ikon tiap tab dan tiap judul seksi, digambar dari Frame",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -140,6 +143,7 @@ end
 local stats = { chests=0, shots=0, kills=0, heals=0, casts=0, loot=0, eats=0 }
 local mode, logLine = "idle", ""
 local function say(fmt, ...)
+fmt = AUX.tr(fmt)
 local ok, s = pcall(string.format, fmt, ...)
 logLine = ok and s or tostring(fmt)
 stats.logT = os.clock()
@@ -4799,7 +4803,7 @@ muda = muda + 1
 end
 end
 if nama == "Grinder" then MAT.bukaPeti(HID.tasRange or 2000) end
-MAT.pesan = string.format("%s jauh, %d ditarik, %d siap, %d terkirim",
+MAT.pesan = string.format(AUX.tr("%s jauh, %d ditarik, %d siap, %d terkirim"),
 label, muda + sisa, sisa, n)
 if (os.clock() - (MAT.lapor or 0)) > 2 then
 MAT.lapor = os.clock()
@@ -6561,7 +6565,7 @@ local n = 0
 for k, v in pairs(S) do
 if v == true and UIX.nama[k] then n = n + 1 end
 end
-jml.Text = (n > 0) and (tostring(n) .. " aktif") or ""
+jml.Text = (n > 0) and (tostring(n) .. AUX.tr(" aktif")) or ""
 local warna = (n > 0) and T.ok or T.off
 cStroke.Color = warna
 tepi.Color = warna
@@ -6645,7 +6649,7 @@ txt.TextSize = skalaHuruf(12)
 txt.TextColor3 = T.dim
 txt.TextXAlignment = Enum.TextXAlignment.Left
 txt.RichText = true
-txt.Text = "siap"
+txt.Text = AUX.tr("siap")
 txt.Parent = kaki
 UIX.kaki, UIX.kakiTxt, UIX.kakiTitik = kaki, txt, titik
 UIX.isi = { side, body, kaki }
@@ -7073,6 +7077,88 @@ AUX.EN = {
 ["Ubahan terakhir"] = "Latest changes",
 ["Kotak Preset"] = "Preset Box",
 ["tempel teks preset ke sini, lalu tekan tombol di bawahnya"] = "paste preset text here, then press the button below",
+["%.1f paket/dtk lolos, %d ditolak, damage/paket ~%.0f, magasin %s"] = "%.1f packets/s through, %d rejected, damage/packet ~%.0f, magazine %s",
+["%d fitur dikembalikan"] = "%d features restored",
+["%d fitur dimatikan, tekan Delete lagi dalam 4 detik"] = "%d features turned off, press Delete again within 4 seconds",
+["%d penanda ikan dibuang, ikannya sudah selesai"] = "%d fish markers dropped, those fish are done",
+["%s dimatikan lewat chip"] = "%s turned off from the chip",
+["Mode %s dimatikan"] = "Mode %s turned off",
+["Mode %s, %d fitur dinyalakan"] = "Mode %s, %d features turned on",
+["anti afk: %d pemutus bawaan dimatikan"] = "anti afk: %d built-in disconnectors disabled",
+["anti afk: memakai sentuhan VirtualUser"] = "anti afk: using VirtualUser taps",
+["anti afk: sentuhan ke-%d"] = "anti afk: tap number %d",
+["antrean penuh, %d paket dilewati"] = "queue full, %d packets skipped",
+["armor dikenali: %s"] = "armour detected: %s",
+["armor dilewati, pilih Armor Minimum"] = "armour skipped, pick Minimum Armour",
+["armor dilewati, tingkat tidak terbaca"] = "armour skipped, tier unreadable",
+["armor terpakai: %s"] = "armour equipped: %s",
+["auto heal: Bandage habis, HP %.0f persen"] = "auto heal: out of Bandages, HP %.0f percent",
+["auto load gagal: %s"] = "auto load failed: %s",
+["bahan: %s"] = "material: %s",
+["galeon: %s"] = "galleon: %s",
+["galeon: berdirilah di dalam galeon dulu"] = "galleon: stand inside the galleon first",
+["galeon: petak pemicu boss direkam"] = "galleon: boss trigger tile recorded",
+["ikan langka terdekat: %s"] = "nearest rare fish: %s",
+["lipat awal gagal: %s"] = "initial collapse failed: %s",
+["no fog aktif"] = "no fog on",
+["no fog aktif. game pakai streaming (radius %s), benda sangat jauh tetap belum dimuat"] = "no fog on. the game uses streaming (radius %s), very distant objects are still not loaded",
+["penanda %s dibuang, ikannya sudah selesai"] = "marker %s dropped, that fish is done",
+["penanda %s dibuang, ikannya sudah tidak ada"] = "marker %s dropped, that fish is gone",
+["penanda ikan langka: %s"] = "rare fish marker: %s",
+["preset %s: auto shot %s, rotasi %s, last hit %s (%s), auto equip %s"] = "preset %s: auto shot %s, rotation %s, last hit %s (%s), auto equip %s",
+["teleport ke %s"] = "teleport to %s",
+["teleport ke terumbu %s"] = "teleport to reef %s",
+["tembak saat pegang %s"] = "shoot while holding %s",
+["tes tembak: %s"] = "shot test: %s",
+["tidak ada fitur yang menyala"] = "no features are on",
+["tidak ada mahkota atau label Rare dalam 2000 studs"] = "no crown or Rare label within 2000 studs",
+[" aktif"] = " on",
+["mati"] = "off",
+["finder mati"] = "finder off",
+["esp terumbu mati"] = "reef esp off",
+["klik X lagi"] = "click X again",
+["belum ada target"] = "no target yet",
+["karakter belum siap"] = "character not ready yet",
+["tidak ada yang ketemu"] = "nothing found",
+["%d ketemu, lihat baris status"] = "%d found, see the status line",
+["tekan lagi untuk hapus "] = "press again to delete ",
+["tekan sekali lagi untuk unload"] = "press once more to unload",
+["Tersalin!"] = "Copied!",
+["Base belum tercatat"] = "Base not recorded yet",
+["PULANG"] = "GO HOME",
+["BELUM\nTERCATAT"] = "NOT\nRECORDED",
+["Tekan : %d dari %d"] = "Hits : %d of %d",
+["Warna : kurang (%s)"] = "Colour : short (%s)",
+["tidak ada fitur yang cocok dengan \""] = "no feature matches \"",
+["Mode aktif: %s  .  %d fitur menyala"] = "Active mode: %s  .  %d features on",
+["ubahan sendiri"] = "your own changes",
+["tidak ada"] = "none",
+["%d penanda dibuang"] = "%d markers dropped",
+["nyalakan ESP terumbu dulu"] = "turn on reef ESP first",
+["%s jauh, %d ditarik, %d siap, %d terkirim"] = "%s away, %d pulled, %d ready, %d sent",
+["kotaknya kosong, tempel presetnya dulu"] = "the box is empty, paste the preset first",
+["belum dicoba"] = "not tried yet",
+["gagal, %d calon dicoba"] = "failed, %d candidates tried",
+["Lokal"] = "Local",
+["isi preset bukan tabel"] = "preset content is not a table",
+["executor tidak punya writefile"] = "executor has no writefile",
+["gagal menyandi preset"] = "failed to encode the preset",
+["tersimpan sebagai %s"] = "saved as %s",
+["gagal menulis file"] = "failed to write the file",
+["executor tidak punya readfile"] = "executor has no readfile",
+["preset %s tidak ada"] = "preset %s does not exist",
+["gagal membaca file"] = "failed to read the file",
+["isi file rusak"] = "the file content is broken",
+["preset %s dimuat"] = "preset %s loaded",
+["tidak didukung"] = "not supported",
+["preset tidak ada"] = "preset does not exist",
+["preset dihapus"] = "preset deleted",
+["gagal menghapus"] = "failed to delete",
+["auto load dimatikan"] = "auto load turned off",
+["preset gagal dibaca"] = "could not read the preset",
+["ada di Kotak Preset, salin dari sana"] = "it is in the Preset Box, copy it from there",
+["executor tidak punya setclipboard"] = "executor has no setclipboard",
+["%d dimatikan, tekan lagi untuk kembali"] = "%d turned off, press again to restore",
 }
 function AUX.tr(s)
 if AUX.BHS ~= "en" then return s end
@@ -7756,7 +7842,7 @@ n = n + 1
 end
 end
 if sk.lbl then
-sk.lbl.Text = (n > 0) and (tostring(n) .. " aktif") or ""
+sk.lbl.Text = (n > 0) and (tostring(n) .. AUX.tr(" aktif")) or ""
 end
 end
 end
@@ -7841,7 +7927,7 @@ if id == aktif then kena = jml end
 end
 if UIX.kosong then
 if kata ~= "" and kena == 0 then
-UIX.kosong.Text = "tidak ada fitur yang cocok dengan \""
+UIX.kosong.Text = AUX.tr("tidak ada fitur yang cocok dengan \"")
 .. UIX.cari.Text .. "\" di halaman ini."
 .. " Angka di sebelah nama halaman lain"
 .. " menunjukkan di mana hasilnya ada."
@@ -7902,15 +7988,15 @@ kp.lampu.BackgroundColor3 = on and T.ok or T.off
 end
 local nyala = 0
 for _, v in pairs(S) do if v == true then nyala = nyala + 1 end end
-local nama = "tidak ada"
+local nama = AUX.tr("tidak ada")
 if UIX.modeAktif then
 for _, kp in ipairs(kepingan) do
-if kp.def.id == UIX.modeAktif then nama = kp.def.nama end
+if kp.def.id == UIX.modeAktif then nama = AUX.tr(kp.def.nama) end
 end
 elseif UIX.modePernah then
-nama = "ubahan sendiri"
+nama = AUX.tr("ubahan sendiri")
 end
-aktifLbl.Text = string.format("Mode aktif: %s  .  %d fitur menyala",
+aktifLbl.Text = string.format(AUX.tr("Mode aktif: %s  .  %d fitur menyala"),
 nama, nyala)
 end
 local function pakaiMode(def)
@@ -7938,9 +8024,9 @@ if UIX.segarPin then pcall(UIX.segarPin) end
 if UIX.hitungSeksi then pcall(UIX.hitungSeksi) end
 UIX.segarMode()
 if UIX.modeAktif then
-say("Mode %s, %d fitur dinyalakan", def.nama, #def.isi)
+say("Mode %s, %d fitur dinyalakan", AUX.tr(def.nama), #def.isi)
 else
-say("Mode %s dimatikan", def.nama)
+say("Mode %s dimatikan", AUX.tr(def.nama))
 end
 end
 for _, kp in ipairs(kepingan) do
@@ -8046,7 +8132,7 @@ stat.TextColor3 = T.text
 stat.TextXAlignment = Enum.TextXAlignment.Left
 stat.TextYAlignment = Enum.TextYAlignment.Top
 stat.RichText = true
-stat.Text = "  siap"
+stat.Text = "  " .. AUX.tr("siap")
 stat.Parent = statCard
 judul(pMain, "Pintasan")
 do
@@ -8227,20 +8313,20 @@ local d = DUNG.korPapan and DUNG.korPapan() or nil
 if not d or not (S.AutoCorrupt or S.CorruptESP) then
 lk.Text = "Konsol : -"
 lw.Text = "Warna : -"
-lt.Text = "Tekan : 0 dari 0"
+lt.Text = string.format(AUX.tr("Tekan : %d dari %d"), 0, 0)
 lw.TextColor3 = T.dim
 return
 end
 lk.Text = "Konsol : " .. tostring(d.konsol)
 lw.Text = "Warna : " .. tostring(d.warna)
-lt.Text = string.format("Tekan : %d dari %d", d.tekan or 0, d.total or 0)
+lt.Text = string.format(AUX.tr("Tekan : %d dari %d"), d.tekan or 0, d.total or 0)
 if (d.ulang or 0) > 0 or (d.dobel or 0) > 0 then
 lt.Text = lt.Text .. string.format(" . ulang %d, dobel %d",
 d.ulang or 0, d.dobel or 0)
 end
 lw.TextColor3 = (d.warna ~= "-") and T.acc or T.dim
 if d.warna == "-" and d.gagal and d.gagal ~= "" then
-lw.Text = "Warna : kurang (" .. tostring(d.gagal) .. ")"
+lw.Text = string.format(AUX.tr("Warna : kurang (%s)"), tostring(d.gagal))
 lw.TextColor3 = Color3.fromRGB(226, 170, 84)
 end
 end
@@ -8305,7 +8391,7 @@ local hit = teks(f, "tas 0, grinder 0, campfire 0", 11, T.dim, 14, 42, -20)
 bungkus(f, lbl)
 bungkus(f, hit)
 repaints[#repaints+1] = function()
-lbl.Text = MAT.tampil and MAT.tampil() or "mati"
+lbl.Text = MAT.tampil and MAT.tampil() or AUX.tr("mati")
 hit.Text = string.format("tas %d, grinder %d, campfire %d, peti %d, antar %d",
 MAT.masuk or 0, MAT.olah or 0, MAT.bakar or 0, MAT.peti or 0,
 MAT.antar or 0)
@@ -8367,7 +8453,8 @@ saklar(pMove, "NoClip", "No Clip  [V]",
 "tembus dinding, lambung kapal, dan pintu")
 judul(pMove, "Teleport")
 tombol(pMove, "BASE TP", "kembali ke titik awal script", function(b)
-b.Text = returnToBase() and "    Kembali Ke Base" or "    Base belum tercatat"
+b.Text = returnToBase() and AUX.rakit("Kembali Ke Base", "tombol")
+or AUX.rakit("Base belum tercatat", "tombol")
 task.delay(2, function() if b and b.Parent then b.Text = "    BASE TP" end end)
 end)
 judul(pConfig, "Sesi")
@@ -8446,7 +8533,7 @@ l.TextSize = 11
 l.TextColor3 = T.dim
 l.TextXAlignment = Enum.TextXAlignment.Left
 l.TextYAlignment = Enum.TextYAlignment.Top
-l.Text = "finder mati"
+l.Text = AUX.tr("finder mati")
 l.Parent = c
 IKAN.lbl = l
 repaints[#repaints+1] = function()
@@ -8457,22 +8544,22 @@ tombol(pHidup, "Teleport ke Ikan Terdekat", "pindah ke target terdekat yang dita
 function(b)
 local t = IKAN.hasil and IKAN.hasil[1]
 if not t then
-b.Text = "    belum ada target"
+b.Text = AUX.rakit("belum ada target", "tombol")
 elseif warp(CFrame.new(t.pos + Vector3.new(0, 8, 0))) then
 say("teleport ke %s", t.nama)
 b.Text = string.format("    menuju %s", t.nama)
 else
-b.Text = "    karakter belum siap"
+b.Text = AUX.rakit("karakter belum siap", "tombol")
 end
 task.delay(2.5, function()
-if b and b.Parent then b.Text = "    Teleport ke Ikan Terdekat" end
+if b and b.Parent then b.Text = AUX.rakit("Teleport ke Ikan Terdekat", "tombol") end
 end)
 end)
 tombol(pHidup, "Periksa Ikan Dekat", "lapor jalur ikan langka di sekitar",
 function(b)
 local hp = hrp()
 if not hp then
-b.Text = "    karakter belum siap"
+b.Text = AUX.rakit("karakter belum siap", "tombol")
 return
 end
 local temu, n = {}, 0
@@ -8499,10 +8586,10 @@ end
 end
 if n == 0 then
 say("tidak ada mahkota atau label Rare dalam 2000 studs")
-b.Text = "    tidak ada yang ketemu"
+b.Text = AUX.rakit("tidak ada yang ketemu", "tombol")
 else
 say("ikan langka terdekat: %s", table.concat(temu, " | "))
-b.Text = string.format("    %d ketemu, lihat baris status", n)
+b.Text = string.format(AUX.rakit("%d ketemu, lihat baris status", "tombol"), n)
 end
 task.delay(6, function()
 if b and b.Parent then b.Text = "    Periksa Ikan Dekat" end
@@ -8512,7 +8599,7 @@ tombol(pHidup, "Hapus Penanda Berbayar", "buang penanda berbayar yang tersimpan"
 function(b)
 local n = #IKAN.ping
 IKAN.ping = {}
-b.Text = string.format("    %d penanda dibuang", n)
+b.Text = string.format(AUX.rakit("%d penanda dibuang", "tombol"), n)
 task.delay(2.5, function()
 if b and b.Parent then b.Text = "    Hapus Penanda Berbayar" end
 end)
@@ -8531,7 +8618,7 @@ l.TextSize = 11
 l.TextColor3 = T.dim
 l.TextXAlignment = Enum.TextXAlignment.Left
 l.TextYAlignment = Enum.TextYAlignment.Top
-l.Text = "esp terumbu mati"
+l.Text = AUX.tr("esp terumbu mati")
 l.Parent = c
 IKAN.reefLbl = l
 repaints[#repaints+1] = function()
@@ -8542,15 +8629,15 @@ tombol(pHidup, "Teleport ke Terumbu Terdekat", "pindah ke permukaan tepat di ata
 function(b)
 local t = IKAN.reefHasil and IKAN.reefHasil[1]
 if not t then
-b.Text = "    nyalakan ESP terumbu dulu"
+b.Text = AUX.rakit("nyalakan ESP terumbu dulu", "tombol")
 elseif warp(CFrame.new(t.pos + Vector3.new(0, 160, 0))) then
 say("teleport ke terumbu %s", t.nama)
 b.Text = string.format("    menuju %s", t.nama)
 else
-b.Text = "    karakter belum siap"
+b.Text = AUX.rakit("karakter belum siap", "tombol")
 end
 task.delay(2.5, function()
-if b and b.Parent then b.Text = "    Teleport ke Terumbu Terdekat" end
+if b and b.Parent then b.Text = AUX.rakit("Teleport ke Terumbu Terdekat", "tombol") end
 end)
 end)
 judul(pVisual, "Lighting")
@@ -8632,7 +8719,7 @@ d.finish = FINISH_NAMA
 return d
 end
 function KON.terap(d)
-if type(d) ~= "table" then return false, "isi preset bukan tabel" end
+if type(d) ~= "table" then return false, AUX.tr("isi preset bukan tabel") end
 if type(d.S) == "table" then
 for k in pairs(S) do
 if type(d.S[k]) == "boolean" then S[k] = d.S[k] end
@@ -8693,33 +8780,34 @@ end)
 return ok and d or nil
 end
 function KON.simpan(n)
-if not KON.bisa() then return false, "executor tidak punya writefile" end
+if not KON.bisa() then return false, AUX.tr("executor tidak punya writefile") end
 local teksJson = KON.sandi(KON.kumpul())
-if not teksJson then return false, "gagal menyandi preset" end
+if not teksJson then return false, AUX.tr("gagal menyandi preset") end
 if typeof(makefolder) == "function" and typeof(isfolder) == "function" then
 if not isfolder(KON.folder) then pcall(makefolder, KON.folder) end
 end
 local ok = pcall(writefile, KON.jalur(n), teksJson)
-return ok, ok and ("tersimpan sebagai " .. KON.bersih(n)) or "gagal menulis file"
+return ok, ok and string.format(AUX.tr("tersimpan sebagai %s"), KON.bersih(n))
+or AUX.tr("gagal menulis file")
 end
 function KON.muat(n)
-if not KON.bisa() then return false, "executor tidak punya readfile" end
+if not KON.bisa() then return false, AUX.tr("executor tidak punya readfile") end
 local jalur = KON.jalur(n)
-if not isfile(jalur) then return false, "preset " .. KON.bersih(n) .. " tidak ada" end
+if not isfile(jalur) then return false, string.format(AUX.tr("preset %s tidak ada"), KON.bersih(n)) end
 local ok, teksJson = pcall(readfile, jalur)
-if not ok then return false, "gagal membaca file" end
+if not ok then return false, AUX.tr("gagal membaca file") end
 local d = KON.urai(teksJson)
-if not d then return false, "isi file rusak" end
+if not d then return false, AUX.tr("isi file rusak") end
 local ok2, kenapa = KON.terap(d)
 if not ok2 then return false, kenapa end
-return true, "preset " .. KON.bersih(n) .. " dimuat"
+return true, string.format(AUX.tr("preset %s dimuat"), KON.bersih(n))
 end
 function KON.hapus(n)
-if typeof(delfile) ~= "function" or not KON.bisa() then return false, "tidak didukung" end
+if typeof(delfile) ~= "function" or not KON.bisa() then return false, AUX.tr("tidak didukung") end
 local jalur = KON.jalur(n)
-if not isfile(jalur) then return false, "preset tidak ada" end
+if not isfile(jalur) then return false, AUX.tr("preset tidak ada") end
 local ok = pcall(delfile, jalur)
-return ok, ok and "preset dihapus" or "gagal menghapus"
+return ok, ok and AUX.tr("preset dihapus") or AUX.tr("gagal menghapus")
 end
 function KON.autoNama()
 if not KON.bisa() then return nil end
@@ -8865,7 +8953,7 @@ say("%s", kenapa)
 b.Text = "    " .. kenapa
 KON.segar()
 task.delay(2.5, function()
-if b and b.Parent then b.Text = "    Simpan Preset" end
+if b and b.Parent then b.Text = AUX.rakit("Simpan Preset", "tombol") end
 end)
 end)
 tombol(pConfig, "Muat Preset", "pakai setelan dari preset yang dipilih", function(b)
@@ -8874,13 +8962,13 @@ say("%s", kenapa)
 b.Text = "    " .. kenapa
 for _, f in ipairs(repaints) do pcall(f) end
 task.delay(2.5, function()
-if b and b.Parent then b.Text = "    Muat Preset" end
+if b and b.Parent then b.Text = AUX.rakit("Muat Preset", "tombol") end
 end)
 end)
 tombol(pConfig, "Hapus Preset", "tekan dua kali, berkasnya hilang", function(b)
 if b:GetAttribute("Minta") ~= true then
 b:SetAttribute("Minta", true)
-b.Text = "    tekan lagi untuk hapus " .. tostring(KON.nama)
+b.Text = AUX.rakit("tekan lagi untuk hapus ", "tombol") .. tostring(KON.nama)
 task.delay(3, function()
 if b and b.Parent and b:GetAttribute("Minta") == true then
 b:SetAttribute("Minta", false)
@@ -8895,7 +8983,7 @@ say("%s", kenapa)
 b.Text = "    " .. kenapa
 KON.segar()
 task.delay(2.5, function()
-if b and b.Parent then b.Text = "    Hapus Preset" end
+if b and b.Parent then b.Text = AUX.rakit("Hapus Preset", "tombol") end
 end)
 end)
 tombol(pConfig, "Auto Load Preset Ini", "muat preset otomatis saat dijalankan",
@@ -8904,16 +8992,16 @@ local auto = KON.autoNama()
 local hasil
 if auto == KON.bersih(KON.nama) then
 KON.setAuto(nil)
-hasil = "auto load dimatikan"
+hasil = AUX.tr("auto load dimatikan")
 else
 KON.setAuto(KON.nama)
-hasil = "auto load: " .. KON.bersih(KON.nama)
+hasil = string.format(AUX.tr("auto load: %s"), KON.bersih(KON.nama))
 end
 say("%s", hasil)
 b.Text = "    " .. hasil
 KON.segar()
 task.delay(2.5, function()
-if b and b.Parent then b.Text = "    Auto Load Preset Ini" end
+if b and b.Parent then b.Text = AUX.rakit("Auto Load Preset Ini", "tombol") end
 end)
 end)
 AUX.kotakPreset = nil
@@ -8986,7 +9074,7 @@ end
 end
 end
 if isi == "" then
-lapor("kotaknya kosong, tempel presetnya dulu", false)
+lapor(AUX.tr("kotaknya kosong, tempel presetnya dulu"), false)
 return
 end
 local d = KON.urai(isi)
@@ -9009,19 +9097,19 @@ local salin = (setclipboard) or (toclipboard) or (writeclipboard)
 or (syn and syn.write_clipboard)
 local hasil
 if teksJson == nil then
-hasil = "preset gagal dibaca"
+hasil = AUX.tr("preset gagal dibaca")
 elseif salin ~= nil and pcall(salin, teksJson) then
-hasil = "Tersalin!"
+hasil = AUX.tr("Tersalin!")
 if AUX.kotakPreset then AUX.kotakPreset.Text = teksJson end
 elseif AUX.kotakPreset then
 AUX.kotakPreset.Text = teksJson
-hasil = "ada di Kotak Preset, salin dari sana"
+hasil = AUX.tr("ada di Kotak Preset, salin dari sana")
 else
-hasil = "executor tidak punya setclipboard"
+hasil = AUX.tr("executor tidak punya setclipboard")
 end
 b.Text = "    " .. hasil
 task.delay(2.5, function()
-if b and b.Parent then b.Text = "    Salin Preset ke Clipboard" end
+if b and b.Parent then b.Text = AUX.rakit("Salin Preset ke Clipboard", "tombol") end
 end)
 end)
 tombol(pConfig, "Segarkan Daftar Preset", "baca ulang folder ArchHub", function()
@@ -9109,23 +9197,23 @@ function(b)
 local n = UIX.matikanSemua()
 local kata
 if n < 0 then
-kata = string.format("%d fitur dikembalikan", -n)
+kata = string.format(AUX.tr("%d fitur dikembalikan"), -n)
 elseif n == 0 then
-kata = "tidak ada fitur yang menyala"
+kata = AUX.tr("tidak ada fitur yang menyala")
 else
-kata = string.format("%d dimatikan, tekan lagi untuk kembali", n)
+kata = string.format(AUX.tr("%d dimatikan, tekan lagi untuk kembali"), n)
 end
 say("%s", kata)
 b.Text = "    " .. kata
 task.delay(3, function()
-if b and b.Parent then b.Text = "    Matikan Semua Fitur  [Delete]" end
+if b and b.Parent then b.Text = AUX.rakit("Matikan Semua Fitur  [Delete]", "tombol") end
 end)
 end)
 tombol(pConfig, "Sembunyikan Panel  [B]", "panel disembunyikan, script tetap jalan", function()
 m.Visible = false
 end)
 tombol(pConfig, "Unload Script  [End]", "semua fitur dimatikan dan panel ditutup", function(b)
-b.Text = "    tekan sekali lagi untuk unload"
+b.Text = AUX.rakit("tekan sekali lagi untuk unload", "tombol")
 if getgenv().__ARCH_HUB_CONFIRM then
 getgenv().__ARCH_HUB_CONFIRM = nil
 if getgenv().__POTATO_SEA and getgenv().__POTATO_SEA.u then
@@ -9159,7 +9247,7 @@ local lbl = teks(f, "", 12, T.cool, 14, 24, -20, true)
 bungkus(f, lbl)
 repaints[#repaints+1] = function()
 lbl.Text = string.format("%s  .  %s  .  lokal: %s",
-tostring(IKONWARTA.status), tostring(IKONWARTA.sumber),
+AUX.tr(tostring(IKONWARTA.status)), tostring(IKONWARTA.sumber),
 tostring(AUX.ikonAlasan))
 end
 end
@@ -9167,9 +9255,9 @@ tombol(pConfig, "Discord - Salin Undangan", "discord.gg/SgBZtPnTkd", function(b)
 local DISCORD = "https://discord.gg/SgBZtPnTkd"
 local copy = (setclipboard) or (toclipboard) or (writeclipboard) or (syn and syn.write_clipboard)
 local ok = copy ~= nil and pcall(copy, DISCORD)
-b.Text = ok and "    Tersalin!" or "    discord.gg/SgBZtPnTkd"
+b.Text = ok and AUX.rakit("Tersalin!", "tombol") or "    discord.gg/SgBZtPnTkd"
 task.delay(2.5, function()
-if b and b.Parent then b.Text = "    Discord - Salin Undangan" end
+if b and b.Parent then b.Text = AUX.rakit("Discord - Salin Undangan", "tombol") end
 end)
 end)
 do
@@ -9184,7 +9272,9 @@ lbl.Text = string.format(
 tostring(sg:GetAttribute("Alat")),
 tostring(sg:GetAttribute("Layar")),
 tostring(sg:GetAttribute("Muat")),
-tostring(WADAH.nama))
+(WADAH.nama == "gagal")
+and string.format(AUX.tr("gagal, %d calon dicoba"), WADAH.calon)
+or AUX.tr(tostring(WADAH.nama)))
 end
 end
 do
@@ -9261,7 +9351,7 @@ st.Color = T.acc
 st.Thickness = 2
 baseBtn.MouseButton1Click:Connect(function()
 local ok = returnToBase()
-baseBtn.Text = ok and "PULANG" or "BELUM\nTERCATAT"
+baseBtn.Text = ok and AUX.tr("PULANG") or AUX.tr("BELUM\nTERCATAT")
 task.delay(2, function()
 if baseBtn and baseBtn.Parent then baseBtn.Text = "TP\nBASE" end
 end)
@@ -9440,7 +9530,7 @@ x.MouseButton1Click:Connect(function()
 if not minta then
 minta = true
 x.Text = "?"
-ver.Text = "klik X lagi"
+ver.Text = AUX.tr("klik X lagi")
 task.delay(3, function()
 if x.Parent and minta then
 minta = false
