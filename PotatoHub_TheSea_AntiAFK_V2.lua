@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.26.0"
+local VERSI = "2.27.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -2528,7 +2528,8 @@ if not k then
 k = { umpan = { 0, 0, 0, 0 }, urut = {}, benar = {}, akhir = 0,
 sibuk = false, dengar = false, kirim = nil,
 umum = false, umumAt = 0, hidup = os.clock(),
-tebak = 0, pernahDekat = false }
+tebak = 0, pernahDekat = false,
+mentah = false, kedip = 0 }
 korKonsol[p] = k
 end
 if k.dengar then return k end
@@ -2555,6 +2556,16 @@ local beda = math.abs(c.R - og.R) + math.abs(c.G - og.G)
 + math.abs(c.B - og.B)
 if beda > 0.25 then return end
 end
+if k.mentah then
+local jeda = kini - (k.kedip or 0)
+k.kedip = kini
+if jeda < 2.5 then return end
+k.mentah = false
+k.urut = {}
+korPesan = "babak baru, mulai membaca"
+else
+k.kedip = kini
+end
 k.urut[#k.urut+1] = n
 k.akhir = kini
 k.hidup = kini
@@ -2575,10 +2586,12 @@ local hijau = (c.G > 0.7 and c.R < 0.3)
 local merah = (c.R > 0.7 and c.G < 0.3)
 if not (hijau or merah) then
 k.umum = false
+k.mentah = false
 return
 end
 k.umum = true
 k.umumAt = os.clock()
+k.mentah = false
 k.urut = {}
 k.akhir = 0
 korPapan.warna = "-"
@@ -2600,6 +2613,8 @@ end
 end
 end
 k.dengar = true
+k.mentah = true
+k.kedip = os.clock()
 return k
 end
 local function korPeriksa(p)
@@ -3635,6 +3650,7 @@ task.wait(0.5)
 end
 return diSlot(b)
 end
+local pernahAda = false
 for putaran = 1, 6 do
 if not jaOn then return false end
 if SIG.puzzle > awal or pintuBuka("BatteryDoor") then break end
@@ -3643,6 +3659,7 @@ if #semua == 0 then
 pesan("baterai belum ada, buka petinya dulu")
 break
 end
+pernahAda = true
 local kosong = {}
 for _, b in ipairs(semua) do
 if not diSlot(b) then kosong[#kosong+1] = b end
@@ -3672,6 +3689,10 @@ end
 if jaLanjut then jaLanjut = false break end
 end
 task.wait(0.8)
+end
+if not pernahAda and SIG.puzzle <= awal and not pintuBuka("BatteryDoor") then
+pesan("baterai tidak ketemu sama sekali, petinya belum terbuka")
+return false
 end
 if SIG.puzzle <= awal and not pintuBuka("BatteryDoor") then
 tungguPintu("BatteryDoor", "puzzle", 90, "pasang baterai")
@@ -9721,6 +9742,8 @@ AUX.KECERAHAN = v / 100
 if AUX.terapKecerahan then pcall(AUX.terapKecerahan) end
 end },
 { "colRange", 5, 200, function() return HID.colRange end, function(v) HID.colRange = v end },
+{ "tasRange", 50, 5000, function() return HID.tasRange or 2000 end,
+function(v) HID.tasRange = v; HID.tasJauhOk = nil end },
 { "healAt", 30, 100, function() return HID.healAt end, function(v) HID.healAt = v end },
 { "tembus", 0, 0.9, function() return UIX.tembus end,
 function(v)
@@ -9744,6 +9767,11 @@ end },
 KON.boolean = {
 { "ROTASI_GUN", function() return ROTASI_GUN end, function(v) ROTASI_GUN = v end },
 { "LAST_HIT", function() return LAST_HIT end, function(v) LAST_HIT = v end },
+{ "sackWood", function() return HID.sackWood end, function(v) HID.sackWood = v end },
+{ "sackMetal", function() return HID.sackMetal end, function(v) HID.sackMetal = v end },
+{ "sackGoo", function() return HID.sackGoo end, function(v) HID.sackGoo = v end },
+{ "sackFuel", function() return HID.sackFuel end, function(v) HID.sackFuel = v end },
+{ "antarJauh", function() return HID.antarJauh end, function(v) HID.antarJauh = v end },
 }
 KON.pilihan = {
 { "SHOT_MODE", { serbu = true, pintar = true, sapu = true },
@@ -9766,6 +9794,9 @@ if not KON.memuatAwal then pcall(KON.bahasaTulis, v) end
 end },
 { "espGaya", { aura = true, kotak = true },
 function() return AUX.ESP_OPSI.gaya end, function(v) AUX.ESP_OPSI.gaya = v end },
+{ "antarKe", { mati = true, grinder = true, bonfire = true },
+function() return HID.antarKe or "mati" end,
+function(v) HID.antarKe = v end },
 }
 function KON.kumpul()
 local d = { versi = 2, S = {}, N = {}, B = {}, P = {} }
