@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.33.0"
+local VERSI = "2.34.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -57,6 +57,44 @@ AUX.GD = Color3.fromRGB(120,190,230)
 local alive = true
 local conns = {}
 local function bind(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c; return c end
+AUX.KERJA = {}
+AUX.kerjaNama = {}
+function AUX.catat(nama, err)
+local r = AUX.kerjaNama[nama]
+if not r then
+r = { nama = nama, n = 0 }
+AUX.kerjaNama[nama] = r
+AUX.kerjaUrut = AUX.kerjaUrut or {}
+AUX.kerjaUrut[#AUX.kerjaUrut + 1] = nama
+end
+if err == nil then
+r.galat = nil
+return
+end
+r.galat = tostring(err)
+r.n = r.n + 1
+r.kapan = os.clock()
+end
+function AUX.jadwal(nama, irama, fn)
+AUX.catat(nama, nil)
+local j = { nama = nama, irama = irama, fn = fn, due = 0 }
+AUX.KERJA[#AUX.KERJA + 1] = j
+return j
+end
+function AUX.awasi(nama, fn)
+AUX.catat(nama, nil)
+local ok, err = pcall(fn)
+if ok then AUX.catat(nama, nil) else AUX.catat(nama, err) end
+return ok
+end
+function AUX.sakit()
+local out = {}
+for _, nama in ipairs(AUX.kerjaUrut or {}) do
+local r = AUX.kerjaNama[nama]
+if r and r.galat then out[#out + 1] = r end
+end
+return out
+end
 local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, AutoShot=false,
 ExploitWeapon=false, AutoHeal=false, AutoFish=false,
 AutoEat=false, Speed=false,
@@ -992,9 +1030,7 @@ end
 end)
 IKAN.reefRingkas = AUX.tr("esp terumbu mati")
 IKAN.reefHasil = {}
-task.spawn(function()
-while alive do
-pcall(function()
+AUX.jadwal("esp terumbu", 0.5, function()
 if not S.ReefESP then
 if next(IKAN.marks) then IKAN.bersih("reef:") end
 IKAN.reefRingkas = AUX.tr("esp terumbu mati")
@@ -1070,9 +1106,6 @@ out[i].nama, math.floor(out[i].d))
 end
 IKAN.reefRingkas = string.format(AUX.tr("%d terumbu\n%s"), #out,
 table.concat(bits, "\n"))
-end
-end)
-task.wait(0.5)
 end
 end)
 local Lighting = game:GetService("Lighting")
@@ -1335,13 +1368,8 @@ if not okp or sama ~= true then return false end
 end
 return true
 end
-task.spawn(function()
-while alive do
-pcall(function()
+AUX.jadwal("kecerahan", 0.25, function()
 if not AUX.kecerahanSehat() then AUX.terapKecerahan() end
-end)
-task.wait(0.25)
-end
 end)
 AUX.AMB_LIFT = Color3.fromRGB(150, 150, 150)
 AUX.shadowSaved = nil
@@ -1725,9 +1753,7 @@ return string.format(AUX.tr("KENA %s, HP %.1f -> %.1f (jarak %.0f)"), target.Nam
 end
 return string.format("diterima tapi HP %s tidak turun (jarak %.0f)", target.Name, d)
 end
-task.spawn(function()
-while alive do
-pcall(function()
+AUX.jadwal("exploit weapon", 0.1, function()
 if not S.ExploitWeapon then return end
 local c = char(); if not c then return end
 local daftar = {}
@@ -1754,9 +1780,6 @@ end
 end
 if (tonumber(LP:GetAttribute("Energy")) or 100) < 100 then
 LP:SetAttribute("Energy", 100)
-end
-end)
-task.wait(0.1)
 end
 end)
 do
@@ -1915,7 +1938,7 @@ return true
 end
 task.spawn(function()
 while alive do
-pcall(function()
+AUX.awasi("auto heal", function()
 if not S.AutoHeal then task.wait(0.4) return end
 if not network() then task.wait(1) return end
 local h = hum()
@@ -1969,7 +1992,7 @@ return HID.airY
 end
 task.spawn(function()
 while alive do
-pcall(function()
+AUX.awasi("auto fishing", function()
 if not S.AutoFish then task.wait(0.4) return end
 if not network() then task.wait(1) return end
 local hp = hrp(); if not hp then task.wait(0.5) return end
@@ -2009,7 +2032,7 @@ end
 end)
 task.spawn(function()
 while alive do
-pcall(function()
+AUX.awasi("auto eat", function()
 if not S.AutoEat then task.wait(0.4) return end
 if not network() then task.wait(1) return end
 if not hrp() then task.wait(0.5) return end
@@ -2229,7 +2252,7 @@ colArmorJml = {}
 end)
 task.spawn(function()
 while alive do
-pcall(function()
+AUX.awasi("auto collect", function()
 if not S.AutoCollect then
 colNyala = false
 task.wait(0.4)
@@ -2399,7 +2422,7 @@ m.lbl2.TextColor3 = warna
 end
 task.spawn(function()
 while alive do
-pcall(function()
+AUX.awasi("esp arena", function()
 if not S.ArenaESP then
 if next(arTanda) then arBersih() end
 task.wait(0.6)
@@ -5291,7 +5314,7 @@ end
 end)
 task.spawn(function()
 while alive do
-pcall(function()
+AUX.awasi("galeon penjaga", function()
 if S.GalleonRun and not GAL.jalan then
 GAL.jalan, GAL.on = true, true
 GAL.putaran = GAL.putaran + 1
@@ -6076,18 +6099,13 @@ task.wait(0.5)
 end
 end
 end)
-task.spawn(function()
-while alive do
-pcall(MAT.bacaJumlah)
-pcall(function()
+AUX.jadwal("hitung bahan", 2, function()
+MAT.bacaJumlah()
 local kini = os.clock()
 for m, t in pairs(MAT.jangan) do
 if (kini - t) > MAT.SABAR or not m.Parent then
 MAT.jangan[m] = nil
 end
-end
-end)
-task.wait(2)
 end
 end)
 local AFK = { jumlah = 0, akhir = 0, mati = {} }
@@ -6383,21 +6401,17 @@ okJendela, tolakJendela = 0, 0
 dmgAkum, pktAkum = 0, 0
 end
 end)
+AUX.catat("auto shot", ok and nil or err)
 if not ok then mode = "err"; say("%s", tostring(err)) end
 task.wait(0.02)
 end
 end)
-task.spawn(function()
-while alive do
-pcall(function()
+AUX.jadwal("senjata pamungkas", 0.4, function()
 if S.AutoShot and LAST_HIT and not tanganManual
 and tembakAkhir > 0
 and (os.clock() - tembakAkhir) > 1.5 then
 local f = finishGun()
 if f and f.Parent ~= char() then pakaiTool(f) end
-end
-end)
-task.wait(0.4)
 end
 end)
 local BOOST = { on = false, lvl = nil, lite = nil, efek = {}, lampu = {},
@@ -6521,9 +6535,7 @@ BOOST.fps = BOOST.nF / lama
 BOOST.nF, BOOST.nT = 0, now
 end
 end)
-task.spawn(function()
-while alive do
-pcall(function()
+AUX.jadwal("boost fps", 0.5, function()
 local mau = S.BoostFPS
 local lvl = tostring(HID.boostLevel or "sedang")
 if mau and BOOST.on and lvl ~= BOOST.lvl then
@@ -6536,9 +6548,6 @@ if lvl == "sedang" then BOOST.sapu() end
 elseif BOOST.on and not mau then
 BOOST.on = false
 BOOST.pulih()
-end
-end)
-task.wait(0.5)
 end
 end)
 do
@@ -6599,6 +6608,7 @@ end
 mode = "chests"
 AUX.openOne(targets[1])
 end)
+AUX.catat("auto chests", ok and nil or err)
 if not ok then mode = "err"; say("%s", tostring(err)) end
 task.wait(0.15)
 end
@@ -7842,6 +7852,9 @@ AUX.EN = {
 ["Peti"] = "Chests",
 ["Teleport"] = "Teleport",
 ["Sesi"] = "Session",
+["Kesehatan"] = "Health",
+["semua pekerjaan berkala sehat"] = "every periodic job is healthy",
+["berhenti karena galat:"] = "stopped by an error:",
 ["Pencari Ikan Langka"] = "Rare Fish Finder",
 ["Terumbu Bawah Air"] = "Underwater Reefs",
 ["Petunjuk Corrupt"] = "Corrupt Hints",
@@ -10422,6 +10435,29 @@ end
 table.sort(out)
 return out
 end
+judul(pConfig, "Kesehatan")
+do
+local f = kartu(pConfig, 64)
+local lbl = teks(f, "semua pekerjaan berkala sehat", 11, T.ok, 14, 10, -24)
+lbl.Size = UDim2.new(1, -24, 0, 46)
+lbl.TextWrapped = true
+lbl.TextTruncate = Enum.TextTruncate.None
+lbl.TextYAlignment = Enum.TextYAlignment.Top
+AUX.jadwal("baris kesehatan", 1, function()
+local sakit = AUX.sakit()
+if #sakit == 0 then
+AUX.hias(lbl, "semua pekerjaan berkala sehat")
+lbl.TextColor3 = T.ok
+return
+end
+local bagian = {}
+for _, r in ipairs(sakit) do
+bagian[#bagian + 1] = string.format("%s (%dx)", r.nama, r.n)
+end
+lbl.Text = AUX.tr("berhenti karena galat:") .. " " .. table.concat(bagian, ", ")
+lbl.TextColor3 = R
+end)
+end
 judul(pConfig, "Preset")
 do
 local konCard = kartu(pConfig, 58)
@@ -11055,9 +11091,7 @@ baseBtn.Visible = tampil
 flyBtn.Visible = tampil
 end
 end
-task.spawn(function()
-while alive do
-pcall(function()
+AUX.jadwal("denyut kartu", 0.08, function()
 local nadi = 0.12 + 0.3 * (0.5 + 0.5 * math.sin(os.clock() * 2.2))
 for _, d in ipairs(UIX.denyut) do
 local f = d.f
@@ -11073,9 +11107,6 @@ d.st.Transparency = 0.35
 end
 end
 end
-end
-end)
-task.wait(0.08)
 end
 end)
 local nextPaint = 0
@@ -11239,4 +11270,17 @@ do
 local hp = hrp()
 baseCF = hp and hp.CFrame or nil
 end
+task.spawn(function()
+while alive do
+local t = os.clock()
+for _, j in ipairs(AUX.KERJA) do
+if t >= j.due then
+local ok, err = pcall(j.fn)
+AUX.catat(j.nama, ok and nil or err)
+j.due = os.clock() + j.irama
+end
+end
+task.wait(0.03)
+end
+end)
 warn(AUX.tr("[ArchHub] siap. C terbang, B sembunyikan panel, X atau End unload."))
