@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.22.0"
+local VERSI = "2.23.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -2978,6 +2978,67 @@ end
 local function TT(v)
 return v + hitungGeser()
 end
+local JANGKAR = {
+masuk    = { "StartPoint", "EntrancePortal" },
+drum     = { "GasDrumFloor", "Gas Dispenser", "GasButton" },
+peti     = { "Containers" },
+padBerat = { "WeightPad", "OGScaleSpot", "Platform_Weight" },
+boss     = { "ArenaCenter", "WraithRing" },
+}
+local jangkarPos, jangkarT = {}, {}
+local function titikJangkar(kunci)
+local daftar = JANGKAR[kunci]
+if not daftar then return nil end
+local jam = os.clock()
+if jangkarPos[kunci] and (jam - (jangkarT[kunci] or 0)) < 5 then
+return jangkarPos[kunci]
+end
+local cd = akar()
+if not cd then return jangkarPos[kunci] end
+for _, nama in ipairs(daftar) do
+local o = cd:FindFirstChild(nama, true)
+local pos = posOf(o)
+if pos then
+jangkarPos[kunci] = pos
+jangkarT[kunci] = jam
+return pos
+end
+end
+return jangkarPos[kunci]
+end
+local function TJ(kunci, v)
+return titikJangkar(kunci) or TT(v)
+end
+local function titikMakhluk(kunci, cadangan, jauh)
+local cc = Workspace:FindFirstChild("CreatureContainer")
+local ketemu, jarak = nil, jauh or 1200
+for _, c in ipairs(cc and cc:GetChildren() or {}) do
+if string.find(string.lower(c.Name), kunci, 1, true) then
+local h = c:FindFirstChildWhichIsA("Humanoid")
+local pv = AUX.pivotOf(c)
+if pv and (not h or h.Health > 0) then
+local d = (pv - cadangan).Magnitude
+if d < jarak then ketemu, jarak = pv, d end
+end
+end
+end
+return ketemu or cadangan
+end
+local function titikBatu()
+local cd = akar()
+local dw = cd and cd:FindFirstChild("DestructableWalls", true)
+local out = {}
+for _, d in ipairs(dw and dw:GetChildren() or {}) do
+local pos = posOf(d)
+if pos then out[#out+1] = pos end
+end
+if #out == 0 then return TTL(JA.batu) end
+local asal = TJ("drum", JA.drum)
+table.sort(out, function(a, b)
+return (a - asal).Magnitude < (b - asal).Magnitude
+end)
+return out
+end
 local function TTL(list)
 local g = hitungGeser()
 local out = {}
@@ -3030,7 +3091,7 @@ return TTL(JA.slot)
 end
 local function titikPadBatre()
 local sl = slotBatre()
-if #sl == 0 then return TT(JA.padBatre) end
+if #sl == 0 then return TT(JA.padBatre) end  -- slotnya sendiri sudah benda
 local t = Vector3.new()
 for _, v in ipairs(sl) do t = t + v end
 t = t / #sl
@@ -3046,7 +3107,7 @@ return d.Position + Vector3.new(0, 2, 0)
 end
 end
 end
-return TT(JA.padBerat)
+return TJ("padBerat", JA.padBerat)
 end
 local function titikSisi()
 return titikPad() + Vector3.new(14, 0, -2)
@@ -3055,7 +3116,9 @@ local function titikBoss()
 local cd = akar()
 local p = posOf(cd and cd:FindFirstChild("BossPortalExit"))
 if p then return p + Vector3.new(0, 4, 0) end
-return TT(JA.boss)
+local hidup = titikMakhluk("corruptboss", TJ("boss", JA.boss), 400)
+if hidup then return hidup + Vector3.new(0, 4, 0) end
+return TJ("boss", JA.boss) + Vector3.new(0, 4, 0)
 end
 local function tunggu(batas, syarat)
 local mulai = os.clock()
@@ -3213,7 +3276,7 @@ end
 local function tahapPortal()
 local cd = akar()
 local hp = hrp()
-if cd and hp and (hp.Position - TT(JA.masuk)).Magnitude < 1500 then
+if cd and hp and (hp.Position - TJ("masuk", JA.masuk)).Magnitude < 1500 then
 pesan("sudah di dalam dungeon")
 return true
 end
@@ -3287,12 +3350,12 @@ end
 local function tahapAwalMusuh()
 tunggu(10, function()
 local h = hrp()
-return h ~= nil and (h.Position - TT(JA.masuk)).Magnitude < 400
+return h ~= nil and (h.Position - TJ("masuk", JA.masuk)).Magnitude < 400
 end)
 local m = {}
 tunggu(8, function()
 local h = hrp()
-m = musuhDekat(h and h.Position or TT(JA.masuk), 400)
+m = musuhDekat(h and h.Position or TJ("masuk", JA.masuk), 400)
 return #m > 0
 end)
 if #m == 0 then
@@ -3308,13 +3371,13 @@ local function tahapBatu()
 pasangSinyal()
 local function isiTas(jml)
 local hp = hrp()
-local dari = hp and hp.Position or TT(JA.drum)
+local dari = hp and hp.Position or TJ("drum", JA.drum)
 local tank = bendaDF("OilTank", dari, 600)
 if #tank == 0 then
-tank = bendaDF("OilTank", TT(JA.drum), 600)
+tank = bendaDF("OilTank", TJ("drum", JA.drum), 600)
 end
 table.sort(tank, function(x, y)
-local g = TT(JA.drum)
+local g = TJ("drum", JA.drum)
 return (x.Position - g).Magnitude
 < (y.Position - g).Magnitude
 end)
@@ -3363,10 +3426,10 @@ end
 pesan(string.format("%d drum masuk tas", n))
 return n
 end
-keTitik(TT(JA.drum), 5)
+keTitik(TJ("drum", JA.drum), 5)
 task.wait(SETTLE)
 isiTas(4)
-for i, titik in ipairs(TTL(JA.batu)) do
+for i, titik in ipairs(titikBatu()) do
 if not jaOn then return false end
 local awal = SIG.ledak
 keTitik(titik, 5)
@@ -3470,7 +3533,7 @@ end
 end
 if #daftar == 0 then
 pesan("peti tidak ketemu")
-keTitik(TT(JA.peti), 4)
+keTitik(TJ("peti", JA.peti), 4)
 return true
 end
 table.sort(daftar, function(a, b)
@@ -3548,7 +3611,7 @@ end
 for putaran = 1, 6 do
 if not jaOn then return false end
 if SIG.puzzle > awal or pintuBuka("BatteryDoor") then break end
-local semua = bendaDF("Battery", TT(JA.batre), 500)
+local semua = bendaDF("Battery", titikPadBatre(), 500)
 if #semua == 0 then
 pesan("baterai belum ada, buka petinya dulu")
 break
@@ -3760,7 +3823,8 @@ local URUT = {
 { "Musuh tengah",   function() return tahapAwalMusuh() end },
 { "Pintu batu",     function() return tahapBatu() end },
 { "Musuh jelly",    function()
-return tahapMusuh("jelly", TT(JA.jelly), "Console1Door") end },
+return tahapMusuh("jelly",
+titikMakhluk("jelly", TT(JA.jelly)), "Console1Door") end },
 { "Peragaan 1",     function()
 return tahapKonsol(1, titikKonsol(1), "MimicDoor") end },
 { "Peti baterai",   function() return tahapPeti() end },
@@ -3768,7 +3832,8 @@ return tahapKonsol(1, titikKonsol(1), "MimicDoor") end },
 { "Peragaan 2",     function()
 return tahapKonsol(2, titikKonsol(2), "MinigunDoor") end },
 { "Musuh minigun",  function()
-return tahapMusuh("minigunner", TT(JA.minigun), "WeightDoor") end },
+return tahapMusuh("minigunner",
+titikMakhluk("minigunner", TT(JA.minigun)), "WeightDoor") end },
 { "Timbangan",      function() return tahapBerat() end },
 { "Peragaan 3",     function()
 return tahapKonsol(3, titikKonsol(3), "BossDoor") end },
