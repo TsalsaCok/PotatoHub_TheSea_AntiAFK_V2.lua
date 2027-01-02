@@ -44,11 +44,11 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.19.1"
+local VERSI = "2.20.0"
 local UBAHAN = {
+"Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
 "Galeon memakai pengumuman hijau game sebagai penanda muncul dan tenggelam",
-"Posisi kapal diingat antar sesi, lompatan pertama langsung ke sana",
 }
 local W  = Color3.fromRGB(255,255,255)
 local G  = Color3.fromRGB(120,220,120)
@@ -4159,14 +4159,16 @@ function GAL.cariKapal()
 local hp = hrp()
 if not hp then return false end
 local asal = GAL.titikDepan() or hp.Position
-local ingat = GAL.muatKapal and GAL.muatKapal() or nil
-if ingat then
-GAL.kata("menengok tempat kapal terakhir")
+local calon = GAL.titikCalon and GAL.titikCalon() or {}
+for i, ingat in ipairs(calon) do
+if not GAL.on then return false end
+GAL.kata(string.format("menengok titik kapal yang diingat, %d dari %d",
+i, #calon))
 GAL.ke(ingat + Vector3.new(0, 40, 0), 0)
 pcall(function() LP:RequestStreamingAroundPosition(ingat) end)
 task.wait(1.5)
 if GAL.luar() then
-GAL.kata("kapal terbaca di tempat yang sama, lanjut naik")
+GAL.kata("kapal terbaca di titik yang diingat, lanjut naik")
 return true
 end
 end
@@ -4531,62 +4533,135 @@ for _, d in ipairs(pg:GetDescendants()) do pcall(galDengarLabel, d) end
 bind(pg.DescendantAdded, function(d) pcall(galDengarLabel, d) end)
 end)
 GAL.simpanKapalT = 0
-function GAL.simpanKapal(pos)
-if not (typeof(writefile) == "function" and pos) then return end
-if (os.clock() - GAL.simpanKapalT) < 10 then return end
-GAL.simpanKapalT = os.clock()
-pcall(function()
-if typeof(isfolder) == "function" and typeof(makefolder) == "function"
-and not isfolder("ArchHub") then
-makefolder("ArchHub")
+GAL.titikSesi = nil
+GAL.seedNilai = nil
+function GAL.seed()
+if GAL.seedNilai then return GAL.seedNilai end
+for _, wadah in ipairs({ Workspace, game:GetService("ReplicatedStorage") }) do
+local ok, daftar = pcall(function() return wadah:GetAttributes() end)
+if ok and daftar then
+for k, v in pairs(daftar) do
+if string.find(string.lower(tostring(k)), "seed", 1, true) then
+local n = tonumber(v)
+if n then
+GAL.seedNilai = tostring(math.floor(n))
+return GAL.seedNilai
 end
-writefile(GAL.BERKAS_KAPAL,
-string.format("%.1f,%.1f,%.1f", pos.X, pos.Y, pos.Z))
-end)
 end
-function GAL.muatKapal()
-if not (typeof(readfile) == "function" and typeof(isfile) == "function") then
+end
+end
+end
+local pg = LP:FindFirstChildOfClass("PlayerGui")
+for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+if d:IsA("TextLabel") or d:IsA("TextButton") then
+local ok, t = pcall(function() return d.Text end)
+if ok and type(t) == "string" and #t > 0 and #t < 80
+and string.find(string.lower(t), "seed", 1, true) then
+local n = string.match(t, "(%d+)")
+if n then
+GAL.seedNilai = n
+return GAL.seedNilai
+end
+end
+end
+end
+local ok, j = pcall(function() return game.JobId end)
+if ok and type(j) == "string" and #j > 0 then
+return "job:" .. string.sub(j, 1, 12)
+end
 return nil
+end
+GAL.BUKU_MAX = 10
+function GAL.bukuBaca()
+if not (typeof(readfile) == "function" and typeof(isfile) == "function") then
+return {}
 end
 local ok, isi = pcall(function()
 if isfile(GAL.BERKAS_KAPAL) then return readfile(GAL.BERKAS_KAPAL) end
 return nil
 end)
-if not (ok and isi) then return nil end
-local x, y, z = string.match(tostring(isi),
-"(-?[%d%.]+),(-?[%d%.]+),(-?[%d%.]+)")
-if not x then return nil end
-return Vector3.new(tonumber(x), tonumber(y), tonumber(z))
+if not (ok and isi) then return {} end
+local out = {}
+for baris in string.gmatch(tostring(isi), "[^\n]+") do
+local kunci, x, y, z = string.match(baris,
+"^([^|]*)|(-?[%d%.]+),(-?[%d%.]+),(-?[%d%.]+)$")
+if not x then
+x, y, z = string.match(baris, "^(-?[%d%.]+),(-?[%d%.]+),(-?[%d%.]+)$")
+kunci = ""
 end
-function GAL.simpanBoss()
-if not (typeof(writefile) == "function") then return end
-local g = GAL.geserBoss
-if not g then return end
+if x and tonumber(x) then
+out[#out+1] = { kunci = kunci or "",
+pos = Vector3.new(tonumber(x), tonumber(y), tonumber(z)) }
+end
+end
+return out
+end
+function GAL.bukuTulis(daftar)
+if typeof(writefile) ~= "function" then return end
+local baris = {}
+for i, e in ipairs(daftar) do
+if i > GAL.BUKU_MAX then break end
+baris[#baris+1] = string.format("%s|%.1f,%.1f,%.1f",
+e.kunci or "", e.pos.X, e.pos.Y, e.pos.Z)
+end
 pcall(function()
 if typeof(isfolder) == "function" and typeof(makefolder) == "function"
 and not isfolder("ArchHub") then
 makefolder("ArchHub")
 end
-writefile(GAL.BERKAS,
-string.format("%.3f,%.3f,%.3f", g.X, g.Y, g.Z))
+writefile(GAL.BERKAS_KAPAL, table.concat(baris, "\n"))
 end)
 end
-function GAL.muatBoss()
-if GAL.geserBoss then return GAL.geserBoss end
-if not (typeof(readfile) == "function" and typeof(isfile) == "function") then
-return nil
+function GAL.simpanKapal(pos)
+if not pos then return end
+GAL.titikSesi = pos
+if typeof(writefile) ~= "function" then return end
+if (os.clock() - GAL.simpanKapalT) < 10 then return end
+GAL.simpanKapalT = os.clock()
+local kunci = GAL.seed() or ""
+local daftar = GAL.bukuBaca()
+local baru = { { kunci = kunci, pos = pos } }
+for _, e in ipairs(daftar) do
+if e.kunci ~= kunci then baru[#baru+1] = e end
 end
-local ok, isi = pcall(function()
-if isfile(GAL.BERKAS) then return readfile(GAL.BERKAS) end
-return nil
+GAL.bukuTulis(baru)
+end
+function GAL.titikCalon()
+local out = {}
+local sudah = {}
+local function tambah(p)
+if not p then return end
+local k = string.format("%.0f,%.0f", p.X, p.Z)
+if sudah[k] then return end
+sudah[k] = true
+out[#out+1] = p
+end
+tambah(GAL.titikSesi)
+local kunci = GAL.seed()
+local daftar = GAL.bukuBaca()
+for _, e in ipairs(daftar) do
+if kunci and e.kunci == kunci then tambah(e.pos) end
+end
+local n = 0
+for _, e in ipairs(daftar) do
+if not (kunci and e.kunci == kunci) then
+tambah(e.pos)
+n = n + 1
+if n >= 4 then break end
+end
+end
+return out
+end
+task.spawn(function()
+while alive do
+task.wait(2)
+local g = GAL.luar()
+if g then
+local pos = GAL.titik(g)
+if pos then pcall(GAL.simpanKapal, pos) end
+end
+end
 end)
-if not (ok and isi) then return nil end
-local x, y, z = string.match(tostring(isi),
-"(-?[%d%.]+),(-?[%d%.]+),(-?[%d%.]+)")
-if not x then return nil end
-GAL.geserBoss = Vector3.new(tonumber(x), tonumber(y), tonumber(z))
-return GAL.geserBoss
-end
 function GAL.rekamBoss()
 local hp = hrp()
 local d = GAL.dalam()
@@ -4799,8 +4874,8 @@ end
 local str, rad = "?", "?"
 pcall(function() str = Workspace.StreamingEnabled and "hidup" or "mati" end)
 pcall(function() rad = tostring(Workspace.StreamingTargetRadius) end)
-return string.format("pivot %s . jarak %s . streaming %s r%s",
-pivot, jarak, str, rad)
+return string.format("pivot %s . jarak %s . streaming %s r%s . seed %s",
+pivot, jarak, str, rad, tostring(GAL.seed and GAL.seed() or "-"))
 end
 GAL.stop = function()
 GAL.on = false
@@ -7735,6 +7810,10 @@ AUX.EN = {
 "the ship sweep is fixed, yesterday's stopped far short of the ship",
 ["Posisi kapal diingat antar sesi, lompatan pertama langsung ke sana"] =
 "the ship position is remembered between sessions, the first hop goes straight there",
+["Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan"] =
+"the galleon point is recorded per map seed, including while you play by hand",
+["kapal terbaca di titik yang diingat, lanjut naik"] =
+"ship readable at a remembered point, heading up",
 ["Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam"] =
 "fix: a ship that drops off the panel because of distance is no longer read as sunk",
 ["kapal lenyap dari dekat, dihitung tenggelam"] =
