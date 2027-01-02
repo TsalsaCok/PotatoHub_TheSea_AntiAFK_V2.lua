@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.20.0"
+local VERSI = "2.20.1"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -4836,7 +4836,7 @@ GAL.URUT = {
 { "8 Tenggelam",    function() return GAL.tahapTenggelam() end },
 }
 GAL.keadaan = function()
-if not GAL.on then return "mati" end
+if not GAL.on then return AUX.tr("mati") end
 local t = GAL.URUT[GAL.tahap]
 return string.format("%s . %s", t and AUX.tr(t[1]) or AUX.tr("siap"),
 AUX.tr(GAL.pesan))
@@ -4848,34 +4848,53 @@ end
 GAL.diagnosa = function()
 local ic = Workspace:FindFirstChild("IslandContainer")
 local g = ic and ic:FindFirstChild("GhostGalleon") or nil
-local kelas, anak, bagian = "-", "-", "-"
+local kelas, anak, bagian = "-", "-", nil
 if g then
 pcall(function() kelas = g.ClassName end)
 pcall(function() anak = tostring(#g:GetChildren()) end)
 local bp = g:FindFirstChildWhichIsA("BasePart", true)
-bagian = bp and bp.Name or "tidak ada"
+bagian = bp and bp.Name or nil
 end
-return string.format("%s . %s . %s anak . bagian %s",
-ic and "wadah ada" or "wadah tidak ada",
-g and ("galeon ada, " .. tostring(kelas)) or "galeon tidak ada",
-tostring(anak), tostring(bagian))
+return string.format("%s . %s . %s %s . %s %s",
+AUX.tr(ic and "wadah ada" or "wadah tidak ada"),
+g and (AUX.tr("galeon ada") .. ", " .. tostring(kelas))
+or AUX.tr("galeon tidak ada"),
+tostring(anak), AUX.tr("anak"),
+AUX.tr("bagian"), bagian and tostring(bagian) or AUX.tr("tidak ada"))
 end
 GAL.diagnosa2 = function()
 local ic = Workspace:FindFirstChild("IslandContainer")
 local g = ic and ic:FindFirstChild("GhostGalleon") or nil
 local pv = g and GAL.titik(g) or nil
 local pivot = pv and string.format("%d, %d, %d",
-math.floor(pv.X), math.floor(pv.Y), math.floor(pv.Z)) or "gagal"
+math.floor(pv.X), math.floor(pv.Y), math.floor(pv.Z))
+or AUX.tr("gagal")
 local jarak = "-"
 local hp = hrp()
 if hp and pv then
 jarak = string.format("%d st", math.floor((pv - hp.Position).Magnitude))
 end
 local str, rad = "?", "?"
-pcall(function() str = Workspace.StreamingEnabled and "hidup" or "mati" end)
+pcall(function()
+str = AUX.tr(Workspace.StreamingEnabled and "hidup" or "mati")
+end)
 pcall(function() rad = tostring(Workspace.StreamingTargetRadius) end)
-return string.format("pivot %s . jarak %s . streaming %s r%s . seed %s",
-pivot, jarak, str, rad, tostring(GAL.seed and GAL.seed() or "-"))
+return string.format("%s %s . %s %s . %s %s r%s . seed %s",
+AUX.tr("pivot"), pivot, AUX.tr("jarak"), jarak,
+AUX.tr("streaming"), str, rad,
+tostring(GAL.seed and GAL.seed() or "-"))
+end
+GAL.diagnosa3 = function()
+local calon = GAL.titikCalon and GAL.titikCalon() or {}
+local p = calon[1]
+local buku = GAL.bukuBaca and GAL.bukuBaca() or {}
+if not p then
+return string.format("%s . %d %s",
+AUX.tr("belum ada titik tersimpan"), #buku, AUX.tr("peta tercatat"))
+end
+return string.format("%s %d, %d, %d . %d %s",
+AUX.tr("ingat"), math.floor(p.X), math.floor(p.Y), math.floor(p.Z),
+#buku, AUX.tr("peta tercatat"))
 end
 GAL.stop = function()
 GAL.on = false
@@ -7812,6 +7831,20 @@ AUX.EN = {
 "the ship position is remembered between sessions, the first hop goes straight there",
 ["Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan"] =
 "the galleon point is recorded per map seed, including while you play by hand",
+["Tahap Galeon"] = "Galleon Stage",
+["wadah ada"] = "container present",
+["wadah tidak ada"] = "no container",
+["galeon ada"] = "galleon present",
+["galeon tidak ada"] = "no galleon",
+["anak"] = "children",
+["bagian"] = "part",
+["pivot"] = "pivot",
+["jarak"] = "distance",
+["streaming"] = "streaming",
+["gagal"] = "failed",
+["ingat"] = "remembered",
+["peta tercatat"] = "maps recorded",
+["belum ada titik tersimpan"] = "no point stored yet",
 ["kapal terbaca di titik yang diingat, lanjut naik"] =
 "ship readable at a remembered point, heading up",
 ["Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam"] =
@@ -9113,12 +9146,13 @@ tombol(pCorrupt, "    Rekam Petak Pemicu Boss",
 "berdiri di petak pemicu boss, lalu tekan",
 function() GAL.rekamBoss() end)
 do
-local f = kartu(pCorrupt, 96)
+local f = kartu(pCorrupt, 112)
 teks(f, "Tahap Galeon", 12, T.dim, 14, 8, -20)
 local lbl = teks(f, "mati", 12, T.acc, 14, 24, -20, true)
 local jam = teks(f, "Sisa waktu : -", 11, T.dim, 14, 42, -20)
 local d1 = teks(f, "-", 11, T.dim, 14, 58, -20)
 local d2 = teks(f, "-", 11, T.dim, 14, 74, -20)
+local d3 = teks(f, "-", 11, T.dim, 14, 90, -20)
 bungkus(f, lbl)
 bungkus(f, jam)
 repaints[#repaints+1] = function()
@@ -9128,6 +9162,7 @@ lbl.TextColor3 = (t == "mati") and T.dim or T.acc
 jam.Text = AUX.tr("Sisa waktu : ") .. (GAL.jamTampil and GAL.jamTampil() or "-")
 d1.Text = GAL.diagnosa and GAL.diagnosa() or "-"
 d2.Text = GAL.diagnosa2 and GAL.diagnosa2() or "-"
+d3.Text = GAL.diagnosa3 and GAL.diagnosa3() or "-"
 end
 end
 judul(pMaterial, "Tas")
