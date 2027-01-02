@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.36.0"
+local VERSI = "2.38.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -6702,6 +6702,181 @@ task.wait(20)
 pcall(sapu)
 end
 end)
+AUX.KRJ = {
+pilih = "Wooden Floor",
+jumlah = 1,
+jalan = false,
+jadi = 0,
+minta = 0,
+pesan = "",
+}
+AUX.KRJ.CADANGAN = {
+{ "Wooden Floor", 3, 0, 0, 0 },
+{ "Torch", 3, 0, 0, 0 },
+{ "Wooden Gate", 4, 0, 0, 0 },
+{ "Wooden Fence", 4, 0, 0, 0 },
+{ "Small Shelter", 5, 1, 0, 0 },
+{ "Cooking Pot", 5, 3, 0, 0 },
+{ "Dan's Bunker", 20, 20, 0, 5 },
+{ "Stephen's Shelter", 40, 40, 0, 10 },
+{ "Erik's Study", 10, 10, 0, 0 },
+{ "Chuck Wagon", 30, 15, 0, 0 },
+{ "Wooden Wall", 5, 0, 0, 0 },
+{ "Wooden Stairs", 5, 0, 0, 0 },
+{ "Wooden Window", 5, 0, 0, 0 },
+{ "Corner Stairs", 5, 0, 0, 0 },
+{ "Wooden Door", 6, 0, 0, 0 },
+{ "Tree Plot", 7, 0, 0, 0 },
+{ "Sundial", 10, 0, 0, 0 },
+{ "Radio", 4, 4, 0, 0 },
+{ "Wrench", 0, 3, 0, 0 },
+{ "Storage Bin", 12, 0, 0, 0 },
+{ "Watchtower", 12, 0, 0, 0 },
+{ "Sawmill", 10, 2, 0, 0 },
+{ "Decorations Table", 9, 3, 0, 0 },
+{ "Map Radar", 9, 4, 0, 0 },
+{ "Crab Trap", 12, 8, 0, 0 },
+{ "Pump Jack", 10, 15, 0, 0 },
+{ "Pizza Oven", 30, 10, 0, 0 },
+{ "Santa's Grotto", 30, 20, 0, 10 },
+{ "Ladder", 3, 0, 0, 0 },
+{ "Metal Gate", 0, 5, 0, 0 },
+{ "Metal Fence", 0, 5, 0, 0 },
+{ "Potion Table", 10, 5, 0, 1 },
+{ "Weather Vane", 10, 15, 0, 5 },
+{ "Magnet", 10, 30, 0, 0 },
+{ "Outpost", 40, 35, 0, 15 },
+{ "Metal Floor", 0, 5, 0, 0 },
+{ "Metal Door", 0, 5, 0, 0 },
+{ "Metal Window", 0, 9, 0, 0 },
+{ "Metal Wall", 0, 10, 0, 0 },
+{ "Spike Trap", 5, 5, 0, 5 },
+{ "Ammo Factory", 30, 20, 0, 4 },
+{ "Oil Drill", 35, 20, 0, 5 },
+{ "Cannon", 15, 30, 0, 4 },
+{ "Galleon Bell", 20, 20, 0, 10 },
+{ "Grenade Factory", 30, 20, 0, 4 },
+{ "Lightning Rod", 15, 30, 0, 8 },
+{ "Kraken Arm", 30, 30, 0, 12 },
+{ "Autoturret", 15, 35, 0, 8 },
+}
+function AUX.krjMenu()
+local pg = LP:FindFirstChildOfClass("PlayerGui")
+if not pg then return nil end
+return pg:FindFirstChild("Crafting")
+end
+local function krjAngka(lbl)
+if not lbl then return nil end
+local ok, t = pcall(function() return lbl.Text end)
+if not ok then return nil end
+return tonumber(string.match(tostring(t), "%d+"))
+end
+function AUX.krjResep()
+local menu = AUX.krjMenu()
+if not menu then return nil end
+local out, lihat = {}, {}
+local ok = pcall(function()
+for _, d in ipairs(menu:GetDescendants()) do
+if d:IsA("TextLabel") and d.Name == "item" then
+local nama = tostring(d.Text or "")
+if nama ~= "" and nama ~= "???" then
+local kartu, naik = d.Parent, 0
+while kartu and naik < 5 do
+if kartu:FindFirstChild("Wood", true) then break end
+kartu = kartu.Parent
+naik = naik + 1
+end
+if kartu and not lihat[nama] then
+lihat[nama] = true
+out[#out + 1] = {
+nama,
+krjAngka(kartu:FindFirstChild("Wood", true)) or 0,
+krjAngka(kartu:FindFirstChild("Metal", true)) or 0,
+krjAngka(kartu:FindFirstChild("Cloth", true)) or 0,
+krjAngka(kartu:FindFirstChild("Goo", true)) or 0,
+stok = krjAngka(kartu:FindFirstChild("lbl", true)),
+}
+end
+end
+end
+end
+end)
+if not ok or #out == 0 then return nil end
+return out
+end
+function AUX.krjDaftar()
+local hidup = AUX.krjResep()
+if hidup then AUX.KRJ.terbaca = hidup end
+return AUX.KRJ.terbaca or AUX.KRJ.CADANGAN
+end
+function AUX.krjCari(nama)
+for _, r in ipairs(AUX.krjDaftar()) do
+if r[1] == nama then return r end
+end
+return nil
+end
+function AUX.krjPunya()
+return {
+Wood = MAT.golongan.Wood,
+Metal = MAT.golongan.Metal,
+Goo = MAT.golongan.Goo,
+Cloth = nil,
+}
+end
+function AUX.krjSanggup(r)
+if not r then return nil end
+local punya = AUX.krjPunya()
+local batas = nil
+for i, nama in ipairs({ "Wood", "Metal", "Cloth", "Goo" }) do
+local biaya = r[i + 1] or 0
+if biaya > 0 then
+local ada = punya[nama]
+if ada == nil then return nil end
+local bisa = math.floor(ada / biaya)
+if not batas or bisa < batas then batas = bisa end
+end
+end
+return batas
+end
+function AUX.krjJalan()
+if AUX.KRJ.jalan then return end
+local nama = AUX.KRJ.pilih
+local n = math.max(1, math.floor(AUX.KRJ.jumlah or 1))
+AUX.KRJ.jalan = true
+AUX.KRJ.jadi = 0
+AUX.KRJ.minta = n
+AUX.KRJ.pesan = AUX.tr("mulai membuat")
+task.spawn(function()
+local tolak = 0
+for i = 1, n do
+if not alive or not AUX.KRJ.jalan then break end
+if not network() then
+AUX.KRJ.pesan = AUX.tr("jaringan game belum terbaca")
+break
+end
+local ok, res = invoke("Craft", nama)
+if ok and res == true then
+tolak = 0
+AUX.KRJ.jadi = AUX.KRJ.jadi + 1
+AUX.KRJ.pesan = string.format(AUX.tr("jadi %d dari %d"),
+AUX.KRJ.jadi, n)
+else
+tolak = tolak + 1
+AUX.KRJ.pesan = string.format(
+AUX.tr("ditolak server, sudah jadi %d dari %d"),
+AUX.KRJ.jadi, n)
+if tolak >= 2 then break end
+end
+task.wait(0.35)
+end
+AUX.KRJ.jalan = false
+if AUX.KRJ.jadi >= n then
+AUX.KRJ.pesan = string.format(AUX.tr("selesai, %d %s dibuat"),
+AUX.KRJ.jadi, nama)
+say("crafted %d %s", AUX.KRJ.jadi, nama)
+end
+end)
+end
 local T = {
 bg    = Color3.fromRGB(10, 22, 30),
 side  = Color3.fromRGB(7, 16, 22),
@@ -7824,6 +7999,7 @@ player   = Color3.fromRGB(140, 176, 240),
 dunia    = Color3.fromRGB(122, 196, 220),
 corrupt  = Color3.fromRGB(182, 126, 226),
 material = Color3.fromRGB(214, 190, 110),
+craft    = Color3.fromRGB(196, 158, 120),
 config   = Color3.fromRGB(170, 184, 196),
 }
 AUX.PINKAT = {
@@ -7858,7 +8034,7 @@ AntiAFK       = { "config",   "perisai", 8 },
 AUX.IKONTAB = {
 main = "rumah", combat = "silang", hidup = "tambah", player = "panah",
 dunia = "mata", corrupt = "berlian", material = "kotak",
-config = "gerigi",
+craft = "kotak", config = "gerigi",
 }
 AUX.IKONKATA = {
 { "mode", "rumah" },
@@ -7919,6 +8095,34 @@ AUX.EN = {
 ["Peti"] = "Chests",
 ["Teleport"] = "Teleport",
 ["Sesi"] = "Session",
+["Kerajinan"] = "Crafting",
+["Meja Kerajinan"] = "Crafting Table",
+["Cara Kerjanya"] = "How It Works",
+["Berdasar rekaman 2 Januari: membuat barang memakai satu paket Craft dengan nama barangnya saja, tanpa jumlah."]
+= "From the 2 January recording: crafting uses one Craft packet carrying only the item name, with no amount.",
+["Jadi jumlah di bawah dikirim sebagai pengiriman berulang, satu per satu, berjeda sepertiga detik."]
+= "So the amount below is sent as repeated packets, one at a time, a third of a second apart.",
+["Barang yang jadi masuk ke stok, bukan langsung terpasang di pulau. Memasangnya tetap Anda sendiri."]
+= "What you craft goes into stock, not straight onto your island. Placing it is still up to you.",
+["Daftar barangnya dibaca dari menu meja begitu Anda pernah membukanya sekali di sesi ini."]
+= "The item list is read from the table's own menu once you have opened it a single time this session.",
+["Barang"] = "Item",
+["pilih apa yang mau dibuat"] = "pick what to make",
+["Jumlah"] = "Amount",
+["berapa kali paket Craft dikirim"] = "how many Craft packets to send",
+["Buat Sekarang"] = "Craft Now",
+["kirim paket Craft sebanyak jumlah di atas"] = "send as many Craft packets as the amount above",
+["pilih barangnya dulu"] = "pick an item first",
+["resepnya belum terbaca, buka menu mejanya sekali"] = "recipe not read yet, open the table's menu once",
+["biaya satuan"] = "cost each",
+["tanpa bahan"] = "no materials",
+["bahan cukup untuk"] = "materials enough for",
+["mulai membuat"] = "starting",
+["jaringan game belum terbaca"] = "game network not found yet",
+["jadi %d dari %d"] = "made %d of %d",
+["ditolak server, sudah jadi %d dari %d"] = "server refused, made %d of %d so far",
+["selesai, %d %s dibuat"] = "done, %d %s made",
+["dihentikan"] = "stopped",
 ["Buka Peti Saat Lewat"] = "Open Chests In Passing",
 ["peti terbuka sendiri begitu Anda cukup dekat, tanpa teleport ke mana pun"]
 = "chests open by themselves once you are close enough, with no teleport anywhere",
@@ -9390,6 +9594,7 @@ local pCombat = tab("combat", "Tempur")
 local pHidup  = tab("hidup",  "Bertahan")
 local pPlayer = tab("player", "Gerak")
 local pVisual = tab("dunia",  "Tampilan")
+local pCraft  = tab("craft",  "Kerajinan")
 local pConfig = tab("config", "Pengaturan")
 local pChest  = pMaterial
 local pMove   = pPlayer
@@ -10025,6 +10230,71 @@ b.Text = returnToBase() and AUX.rakit("Kembali Ke Base", "tombol")
 or AUX.rakit("Base belum tercatat", "tombol")
 task.delay(2, function() if b and b.Parent then b.Text = "    BASE TP" end end)
 end)
+judul(pCraft, "Meja Kerajinan")
+catatan(pCraft, "Cara Kerjanya", {
+"Berdasar rekaman 2 Januari: membuat barang memakai satu paket Craft dengan nama barangnya saja, tanpa jumlah.",
+"Jadi jumlah di bawah dikirim sebagai pengiriman berulang, satu per satu, berjeda sepertiga detik.",
+"Barang yang jadi masuk ke stok, bukan langsung terpasang di pulau. Memasangnya tetap Anda sendiri.",
+"Daftar barangnya dibaca dari menu meja begitu Anda pernah membukanya sekali di sesi ini.",
+})
+do
+local opsiBarang = {}
+for _, r in ipairs(AUX.krjDaftar()) do
+opsiBarang[#opsiBarang + 1] = { r[1], r[1] }
+end
+dropdown(pCraft, "Barang", "pilih apa yang mau dibuat", opsiBarang,
+function() return AUX.KRJ.pilih end,
+function(v) AUX.KRJ.pilih = v end)
+geser(pCraft, "Jumlah", "berapa kali paket Craft dikirim", 1, 50, 1,
+function() return AUX.KRJ.jumlah end,
+function(v) AUX.KRJ.jumlah = v end)
+local f = kartu(pCraft, 64)
+local lbl = teks(f, "pilih barangnya dulu", 11, T.dim, 14, 10, -24)
+lbl.Size = UDim2.new(1, -24, 0, 46)
+lbl.TextWrapped = true
+lbl.TextTruncate = Enum.TextTruncate.None
+lbl.TextYAlignment = Enum.TextYAlignment.Top
+tombol(pCraft, "Buat Sekarang", "kirim paket Craft sebanyak jumlah di atas",
+function(b)
+if AUX.KRJ.jalan then
+AUX.KRJ.jalan = false
+AUX.KRJ.pesan = AUX.tr("dihentikan")
+return
+end
+AUX.krjJalan()
+end)
+AUX.jadwal("baris kerajinan", 0.4, function()
+if AUX.KRJ.jalan or AUX.KRJ.pesan ~= "" then
+lbl.Text = AUX.KRJ.pesan
+lbl.TextColor3 = AUX.KRJ.jalan and T.acc or T.ok
+return
+end
+local r = AUX.krjCari(AUX.KRJ.pilih)
+if not r then
+AUX.hias(lbl, "resepnya belum terbaca, buka menu mejanya sekali")
+lbl.TextColor3 = T.dim
+return
+end
+local bagian = {}
+for i, nama in ipairs({ "Wood", "Metal", "Cloth", "Goo" }) do
+local biaya = r[i + 1] or 0
+if biaya > 0 then
+bagian[#bagian + 1] = string.format("%s %d", nama, biaya)
+end
+end
+local sanggup = AUX.krjSanggup(r)
+local baris = string.format("%s: %s", AUX.tr("biaya satuan"),
+#bagian > 0 and table.concat(bagian, ", ") or AUX.tr("tanpa bahan"))
+if sanggup ~= nil then
+baris = baris .. string.format("   %s %d",
+AUX.tr("bahan cukup untuk"), sanggup)
+lbl.TextColor3 = (sanggup >= (AUX.KRJ.jumlah or 1)) and T.ok or R
+else
+lbl.TextColor3 = T.dim
+end
+lbl.Text = baris
+end)
+end
 judul(pConfig, "Sesi")
 saklar(pConfig, "AntiAFK", "Anti AFK",
 "menahan tendangan menganggur 20 menit")
