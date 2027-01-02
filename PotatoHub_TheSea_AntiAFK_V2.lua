@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.39.0"
+local VERSI = "2.40.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -7118,6 +7118,7 @@ end)
 if m:GetAttribute("Digeser") ~= true then
 m.Position = UDim2.fromOffset(math.max(8, px), math.max(8, py))
 end
+if UIX.orbUkurUlang then pcall(UIX.orbUkurUlang) end
 end
 ukurPanel()
 do
@@ -7620,7 +7621,21 @@ hit.Size = UDim2.fromScale(1, 1)
 hit.BackgroundTransparency = 1
 hit.Text = ""
 hit.Parent = orb
-local BESAR = (sg:GetAttribute("Sentuh") == true) and 72 or 62
+local function ukurOrb()
+local alat = sg:GetAttribute("Alat")
+if alat ~= "hp" and alat ~= "tablet" then return 62 end
+local pendek = 600
+local cam = Workspace.CurrentCamera
+local vp = cam and cam.ViewportSize or nil
+if vp and type(vp.X) == "number" and type(vp.Y) == "number" then
+local p = math.min(vp.X, vp.Y)
+if p > 0 then pendek = p end
+end
+local porsi = (alat == "hp") and 0.085 or 0.078
+local atas = (alat == "hp") and 56 or 64
+return math.clamp(math.floor(pendek * porsi + 0.5), 40, atas)
+end
+local BESAR = ukurOrb()
 local KECIL = math.floor(BESAR * 0.62)
 orb.Size = UDim2.fromOffset(KECIL, KECIL)
 local cepat = TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
@@ -7669,6 +7684,14 @@ end
 end)
 local function ukuranOrb()
 return UIX.kecil and BESAR or KECIL
+end
+UIX.orbUkurUlang = function()
+local b = ukurOrb()
+if b == BESAR then return end
+BESAR = b
+KECIL = math.floor(BESAR * 0.62)
+local u = ukuranOrb()
+orb.Size = UDim2.fromOffset(u, u)
 end
 hit.MouseEnter:Connect(function()
 local u = ukuranOrb() + 8
