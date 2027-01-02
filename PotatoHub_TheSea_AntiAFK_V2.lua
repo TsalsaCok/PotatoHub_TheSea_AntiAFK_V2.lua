@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.38.0"
+local VERSI = "2.39.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -3826,9 +3826,12 @@ local w = d:GetAttribute("Weight")
 if not w and d.Parent then w = d.Parent:GetAttribute("Weight") end
 return tonumber(w)
 end
+local diabaikan = 0
+local BATAS_BAWAH = 10
 local function crate(diAtas)
 local out, sudah = {}, {}
 local pad = titikPad()
+diabaikan = 0
 local function sapu(wadah)
 for _, m in ipairs(wadah and wadah:GetChildren() or {}) do
 local kand = {}
@@ -3850,7 +3853,11 @@ end
 for _, d in ipairs(kand) do
 if d and not sudah[d] and beratOf(d) then
 local jd = (d.Position - pad).Magnitude
-if (jd <= 8) == diAtas and jd < 450 then
+local turun = pad.Y - d.Position.Y
+if turun > BATAS_BAWAH then
+sudah[d] = true
+diabaikan = diabaikan + 1
+elseif (jd <= 8) == diAtas and jd < 450 then
 sudah[d] = true
 out[#out+1] = d
 end
@@ -3933,8 +3940,15 @@ pesan(string.format("semua crate sudah di pad, masih kurang %d kg",
 minta - kini))
 break
 elseif #luar == 0 then
-pesan(string.format("kurang %d kg, crate tidak ketemu di mana pun",
+if diabaikan > 0 then
+pesan(string.format(
+"kurang %d kg, crate tidak ketemu, %d box penanda di bawah lantai diabaikan",
+minta - kini, diabaikan))
+else
+pesan(string.format(
+"kurang %d kg, crate tidak ketemu di mana pun",
 minta - kini))
+end
 else
 pesan(string.format("kurang %d kg tapi tidak ada crate yang muat",
 minta - kini))
