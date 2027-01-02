@@ -44,10 +44,10 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.19.0"
+local VERSI = "2.19.1"
 local UBAHAN = {
+"Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
 "Galeon memakai pengumuman hijau game sebagai penanda muncul dan tenggelam",
-"Sapuan pencari kapal diperbaiki, yang kemarin mentok jauh sebelum kapalnya",
 "Posisi kapal diingat antar sesi, lompatan pertama langsung ke sana",
 }
 local W  = Color3.fromRGB(255,255,255)
@@ -4716,6 +4716,7 @@ local titikB = GAL.titik(b)
 local cek = 0
 local sejak = os.clock()
 local pernahTerbaca = (GAL.luar() ~= nil)
+local titikKapal = pernahTerbaca and GAL.titik(GAL.luar()) or nil
 while GAL.on do
 if GAL.tenggelamAt > sejak then
 GAL.kata("kapal tenggelam, siap membunyikan lonceng lagi")
@@ -4723,11 +4724,14 @@ return true
 end
 if GAL.luar() ~= nil then
 pernahTerbaca = true
-if GAL.simpanKapal then
-pcall(GAL.simpanKapal, GAL.titik(GAL.luar()))
-end
-elseif pernahTerbaca then
+titikKapal = GAL.titik(GAL.luar()) or titikKapal
+if GAL.simpanKapal then pcall(GAL.simpanKapal, titikKapal) end
+elseif pernahTerbaca and titikKapal then
+local hp = hrp()
+if hp and (hp.Position - titikKapal).Magnitude <= 500 then
+GAL.kata("kapal lenyap dari dekat, dihitung tenggelam")
 return true
+end
 end
 local hp = hrp()
 if hp and titikB then
@@ -7731,6 +7735,10 @@ AUX.EN = {
 "the ship sweep is fixed, yesterday's stopped far short of the ship",
 ["Posisi kapal diingat antar sesi, lompatan pertama langsung ke sana"] =
 "the ship position is remembered between sessions, the first hop goes straight there",
+["Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam"] =
+"fix: a ship that drops off the panel because of distance is no longer read as sunk",
+["kapal lenyap dari dekat, dihitung tenggelam"] =
+"the ship vanished at close range, counted as sunk",
 ["pengumuman: kapal hantu sudah muncul"] = "announcement: the ghost galleon has appeared",
 ["pengumuman: kapal hantu sudah tenggelam"] = "announcement: the ghost galleon has sunk",
 ["menengok tempat kapal terakhir"] = "checking where the ship was last time",
