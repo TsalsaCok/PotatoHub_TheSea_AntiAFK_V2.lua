@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.34.0"
+local VERSI = "2.36.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -99,7 +99,7 @@ local S = { Chest=false, Fly=false, ESP=false, NoFog=false, NoShadow=false, Auto
 ExploitWeapon=false, AutoHeal=false, AutoFish=false,
 AutoEat=false, Speed=false,
 PlayerESP=false, FishESP=false, ReefESP=false,
-AutoCollect=false,
+AutoCollect=false, ChestLewat=false,
 EspLoot=true, EspPeti=true, EspMakhluk=true, EspBoss=true,
 ColAmmo=true, ColSenjata=true, ColBahan=true, ColArmor=true,
 ColLain=false, ColPrompt=true,
@@ -208,6 +208,8 @@ task.wait(0.6)
 return true
 end
 local chestDone = {}
+AUX.chestCoba = {}
+AUX.petiTunggu = {}
 function AUX.chestTargets()
 local hp = hrp(); if not hp then return {} end
 local out = {}
@@ -225,9 +227,39 @@ end
 table.sort(out, function(a,b) return a.d < b.d end)
 return out
 end
+function AUX.petiDekat()
+local hp = hrp()
+if not hp then return nil end
+local folder = Workspace:FindFirstChild("Chests")
+if not folder then return nil end
+local kini = os.clock()
+local pilih, pilihD = nil, nil
+for _, c in ipairs(folder:GetChildren()) do
+if c:IsA("Model") and not chestDone[c]
+and (AUX.petiTunggu[c] or 0) < kini then
+local okp, pr = pcall(function()
+return c:FindFirstChildWhichIsA("ProximityPrompt", true)
+end)
+pr = okp and pr or nil
+if pr and pr.Enabled ~= false then
+local p = AUX.pivotOf(c)
+local maks = pr.MaxActivationDistance
+if type(maks) ~= "number" or maks <= 0 then maks = 10 end
+local d = p and (p - hp.Position).Magnitude or nil
+if d and d <= (maks * 0.6) and (not pilihD or d < pilihD) then
+pilih, pilihD = { inst = c, pos = p, pr = pr, d = d }, d
+end
+end
+end
+end
+return pilih
+end
 function AUX.openOne(t)
 warp(CFrame.new(t.pos + Vector3.new(0, 5, 0)))
 task.wait(SETTLE)
+return AUX.petiPicu(t)
+end
+function AUX.petiPicu(t)
 local okp, pr = pcall(function()
 return t.inst:FindFirstChildWhichIsA("ProximityPrompt", true)
 end)
@@ -242,11 +274,16 @@ local ok, res = invoke("OpenChest", t.inst)
 task.wait(ACT_WAIT)
 berhasil = (ok and res) == true
 end
-chestDone[t.inst] = true
 if berhasil then
+chestDone[t.inst] = true
 stats.chests = stats.chests + 1
 say("opened %s", t.inst.Name)
 return true
+end
+AUX.chestCoba[t.inst] = (AUX.chestCoba[t.inst] or 0) + 1
+if AUX.chestCoba[t.inst] >= 3 then
+chestDone[t.inst] = true
+say("%s tidak mau terbuka setelah 3 kali, dilewati", t.inst.Name)
 end
 return false
 end
@@ -2201,6 +2238,17 @@ local PROMPT_TOLAK = {
 }
 local function promptBoleh(p)
 if p.Name == "GatePrompt" then return false end
+do
+local ind = p.Parent
+for _ = 1, 8 do
+if not ind then break end
+local n = ind.Name
+if n == "Chests" or string.find(n, "ChestPuzzle", 1, true) then
+return false
+end
+ind = ind.Parent
+end
+end
 do
 local ind = p.Parent
 for _ = 1, 5 do
@@ -6613,6 +6661,25 @@ if not ok then mode = "err"; say("%s", tostring(err)) end
 task.wait(0.15)
 end
 end)
+task.spawn(function()
+while alive do
+AUX.awasi("peti saat lewat", function()
+if not S.ChestLewat then task.wait(0.4) return end
+if not network() then task.wait(1) return end
+local t = AUX.petiDekat()
+if not t then return end
+local hp = hrp()
+local maks = t.pr.MaxActivationDistance
+if type(maks) ~= "number" or maks <= 0 then maks = 10 end
+if not hp or (t.pos - hp.Position).Magnitude > (maks * 0.6) then
+return
+end
+AUX.petiTunggu[t.inst] = os.clock() + 1.2
+AUX.petiPicu(t)
+end)
+task.wait(0.15)
+end
+end)
 AUX.promptAsli = setmetatable({}, { __mode = "k" })
 AUX.promptCepat = function(pr)
 local ok, lama = pcall(function() return pr.HoldDuration end)
@@ -7852,6 +7919,10 @@ AUX.EN = {
 ["Peti"] = "Chests",
 ["Teleport"] = "Teleport",
 ["Sesi"] = "Session",
+["Buka Peti Saat Lewat"] = "Open Chests In Passing",
+["peti terbuka sendiri begitu Anda cukup dekat, tanpa teleport ke mana pun"]
+= "chests open by themselves once you are close enough, with no teleport anywhere",
+["%s tidak mau terbuka setelah 3 kali, dilewati"] = "%s would not open after 3 tries, skipped",
 ["Kesehatan"] = "Health",
 ["semua pekerjaan berkala sehat"] = "every periodic job is healthy",
 ["berhenti karena galat:"] = "stopped by an error:",
@@ -9903,8 +9974,11 @@ end
 end
 judul(pChest, "Peti")
 saklar(pChest, "Chest", "Auto Chests", "buka peti yang belum dijarah di sekitar")
+saklar(pChest, "ChestLewat", "Buka Peti Saat Lewat",
+"peti terbuka sendiri begitu Anda cukup dekat, tanpa teleport ke mana pun")
 tombol(pChest, "Reset Daftar Peti", "peti yang sudah ditandai dicoba lagi", function(b)
 chestDone = {}
+AUX.chestCoba = {}
 say("chest list cleared")
 b.Text = AUX.tr("    Daftar Peti Direset")
 task.delay(2, function()
