@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.27.0"
+local VERSI = "2.28.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -142,6 +142,10 @@ return (pcall(function(...) n:FireServer(name, ...) end, ...))
 end
 local stats = { chests=0, shots=0, kills=0, heals=0, casts=0, loot=0, eats=0 }
 local mode, logLine = "idle", ""
+AUX.lepas = function(part, dx, dy, dz)
+fire("GiveUpOwnership", part,
+string.format("~v%.4f,%.4f,%.4f", dx or 0, dy or 0, dz or 0))
+end
 local function say(fmt, ...)
 fmt = AUX.tr(fmt)
 local ok, s = pcall(string.format, fmt, ...)
@@ -1431,7 +1435,16 @@ local function pickGun()
 local c = char(); if not c then return nil end
 local g = gunOf(c)
 if g then return g end
-if not AUTO_EQUIP then return nil end
+if not AUTO_EQUIP then
+if not AUX.gunDiTas then
+local bpc = LP:FindFirstChildOfClass("Backpack")
+if gunOf(bpc) then
+AUX.gunDiTas = true
+say("senjata ada di Backpack, pegang dulu supaya auto shot jalan")
+end
+end
+return nil
+end
 local bp = LP:FindFirstChildOfClass("Backpack")
 local b = gunOf(bp)
 if b then
@@ -1896,7 +1909,7 @@ part.CFrame = CFrame.new(sasaran)
 part.AssemblyLinearVelocity = Vector3.new()
 end)
 task.wait(0.05)
-fire("GiveUpOwnership", part, Vector3.new())
+AUX.lepas(part)
 return true
 end
 task.spawn(function()
@@ -3312,7 +3325,7 @@ part.CFrame = CFrame.new(sasaran)
 part.AssemblyLinearVelocity = Vector3.new()
 end)
 task.wait(0.15)
-fire("GiveUpOwnership", part, Vector3.new())
+AUX.lepas(part)
 return true
 end
 local function tahapPortal()
@@ -3630,7 +3643,7 @@ b.CFrame = CFrame.new(slot)
 b.AssemblyLinearVelocity = Vector3.new()
 end)
 task.wait(0.15)
-fire("GiveUpOwnership", b, Vector3.new())
+AUX.lepas(b)
 task.wait(0.45)
 for _ = 1, 3 do
 if not (b.Parent and jaOn) then break end
@@ -3645,7 +3658,7 @@ b.CFrame = CFrame.new(slot)
 b.AssemblyLinearVelocity = Vector3.new()
 end)
 task.wait(0.15)
-fire("GiveUpOwnership", b, Vector3.new())
+AUX.lepas(b)
 task.wait(0.5)
 end
 return diSlot(b)
@@ -3724,17 +3737,39 @@ if not w and d.Parent then w = d.Parent:GetAttribute("Weight") end
 return tonumber(w)
 end
 local function crate(diAtas)
-local out = {}
-local df = Workspace:FindFirstChild("DebrisField")
-for _, m in ipairs(df and df:GetChildren() or {}) do
+local out, sudah = {}, {}
+local pad = titikPad()
+local function sapu(wadah)
+for _, m in ipairs(wadah and wadah:GetChildren() or {}) do
+local kand = {}
+if m:IsA("BasePart") then
+kand[1] = m
+elseif m:IsA("Model") then
+kand[1] = m.PrimaryPart
+if not kand[1] then
+for _, d in ipairs(m:GetDescendants()) do
+if d:IsA("BasePart") then kand[1] = d break end
+end
+end
 for _, d in ipairs(m:GetChildren()) do
 if d:IsA("BasePart") and beratOf(d) then
-local jd = (d.Position - titikPad()).Magnitude
-local atas = jd <= 8
-if atas == diAtas and jd < 450 then out[#out+1] = d end
+kand[#kand+1] = d
 end
 end
 end
+for _, d in ipairs(kand) do
+if d and not sudah[d] and beratOf(d) then
+local jd = (d.Position - pad).Magnitude
+if (jd <= 8) == diAtas and jd < 450 then
+sudah[d] = true
+out[#out+1] = d
+end
+end
+end
+end
+end
+sapu(cariPuzzle("WeightPuzzle"))
+sapu(Workspace:FindFirstChild("DebrisField"))
 table.sort(out, function(x, y)
 return (beratOf(x) or 0) > (beratOf(y) or 0)
 end)
@@ -3745,8 +3780,9 @@ local w = beratOf(c) or 0
 for coba = 1, 3 do
 if not (c.Parent and jaOn) then return false end
 local sebelum = kg("Current")
+local sudut = (i * 2.2) + (coba * 0.7)
 bawaKe(c, titikPad() + Vector3.new(
-((i + coba) % 3) - 1, 1.4, ((i + coba + 1) % 3) - 1))
+math.cos(sudut) * 2.4, 1.4, math.sin(sudut) * 2.4))
 task.wait(0.7)
 if kg("Current") >= sebelum + w - 1 then return true end
 pesan(string.format("crate %d kg meleset, diulang", w))
@@ -3767,16 +3803,27 @@ elseif kini > minta then
 local lebih = kini - minta
 pesan(string.format("kelebihan %d kg, menurunkan crate", lebih))
 local atas = crate(true)
+local turun = 0
 for i = #atas, 1, -1 do
 local w = beratOf(atas[i]) or 0
 if w <= lebih then
 bawaKe(atas[i], titikSisi() + Vector3.new(
 (i % 4) * 2 - 3, 2, (i % 3) * 2 - 2))
 lebih = lebih - w
+turun = turun + 1
 task.wait(0.5)
 end
 if lebih <= 0 then break end
 if not jaOn then return false end
+end
+if turun == 0 then
+pesan("tidak ada crate yang bisa dikurangi, pad dikosongkan")
+for i = #atas, 1, -1 do
+if not jaOn then return false end
+bawaKe(atas[i], titikSisi() + Vector3.new(
+(i % 4) * 2 - 3, 2, (i % 3) * 2 - 2))
+task.wait(0.4)
+end
 end
 else
 local kurang = minta - kini
@@ -3791,8 +3838,17 @@ end
 if kurang <= 0 then break end
 end
 if #pilih == 0 then
+if #luar == 0 and #crate(true) > 0 then
+pesan(string.format("semua crate sudah di pad, masih kurang %d kg",
+minta - kini))
+break
+elseif #luar == 0 then
+pesan(string.format("kurang %d kg, crate tidak ketemu di mana pun",
+minta - kini))
+else
 pesan(string.format("kurang %d kg tapi tidak ada crate yang muat",
 minta - kini))
+end
 task.wait(1.5)
 else
 pesan(string.format("kurang %d kg, mengumpulkan %d crate di samping pad",
@@ -6960,7 +7016,7 @@ WALK_SPEED = 60, colRange = 15, fishAcak = 0, healAt = 85,
 tembus = 0.25
 },
 B = {
-AUTO_EQUIP = false, LAST_HIT = false, ROTASI_GUN = true
+LAST_HIT = false, ROTASI_GUN = true
 },
 P = {
 AIM_MODE = "target", SHOT_MODE = "serbu", bahasa = "en",
@@ -7924,7 +7980,8 @@ AUX.EN = {
 ["penanda %s dibuang, ikannya sudah selesai"] = "marker %s dropped, that fish is done",
 ["penanda %s dibuang, ikannya sudah tidak ada"] = "marker %s dropped, that fish is gone",
 ["penanda ikan langka: %s"] = "rare fish marker: %s",
-["preset %s: auto shot %s, rotasi %s, last hit %s (%s), auto equip %s"] = "preset %s: auto shot %s, rotation %s, last hit %s (%s), auto equip %s",
+["senjata ada di Backpack, pegang dulu supaya auto shot jalan"] = "a gun is in your Backpack, hold it so auto shot can run",
+["preset %s: auto shot %s, rotasi %s, last hit %s (%s)"] = "preset %s: auto shot %s, rotation %s, last hit %s (%s)",
 ["teleport ke %s"] = "teleport to %s",
 ["teleport ke terumbu %s"] = "teleport to reef %s",
 ["tembak saat pegang %s"] = "shoot while holding %s",
@@ -8051,6 +8108,7 @@ AUX.EN = {
 ["executor tidak punya getcustomasset"] = "executor has no getcustomasset",
 ["gagal kirim"] = "send failed",
 ["huruf, angka, strip, dan garis bawah saja"] = "letters, digits, hyphen and underscore only",
+["tidak ada crate yang bisa dikurangi, pad dikosongkan"] = "no crate on the pad can be removed, clearing the pad",
 ["kelebihan %d kg, menurunkan crate"] = "%d kg over, taking a crate off",
 ["keluar lewat portal"] = "leaving through the portal",
 ["kembali ke depan lonceng"] = "back in front of the bell",
@@ -8058,6 +8116,8 @@ AUX.EN = {
 ["kotak %s nomor %d dari %d"] = "box %s number %d of %d",
 ["kotak ini tidak punya pendeteksi, lewat kursor"] = "this box has no detector, using the cursor",
 ["kurang %d kg = %d merah + %d hijau + %d biru"] = "%d kg short = %d red + %d green + %d blue",
+["semua crate sudah di pad, masih kurang %d kg"] = "every crate is on the pad and it is still %d kg short",
+["kurang %d kg, crate tidak ketemu di mana pun"] = "%d kg short, no crate found anywhere",
 ["kurang %d kg tapi tidak ada crate yang muat"] = "%d kg short but no crate fits",
 ["kurang %d kg, mengumpulkan %d crate di samping pad"] = "%d kg short, gathering %d crates beside the pad",
 ["ladang goo, %d tuas merah, %d tarikan, %d generator"] = "goo field, %d red levers, %d pulls, %d generators",
@@ -10539,8 +10599,8 @@ if not ok3 then say("lipat awal gagal: %s", tostring(err3)) end
 end
 if ok then
 local function w(b) return b and "ON" or "OFF" end
-say("preset %s: auto shot %s, rotasi %s, last hit %s (%s), auto equip %s",
-n, w(S.AutoShot), w(ROTASI_GUN), w(LAST_HIT), FINISH_NAMA, w(AUTO_EQUIP))
+say("preset %s: auto shot %s, rotasi %s, last hit %s (%s)",
+n, w(S.AutoShot), w(ROTASI_GUN), w(LAST_HIT), FINISH_NAMA)
 end
 end
 end)
