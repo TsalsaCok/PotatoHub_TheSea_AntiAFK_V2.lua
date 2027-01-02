@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.28.0"
+local VERSI = "2.30.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -1811,6 +1811,7 @@ tasJauhOk = nil,
 antarKe = "mati",
 antarJauh = true,
 sackWood = true, sackMetal = true, sackGoo = true, sackFuel = false,
+pintasan = true,
 corruptTahap = "1",   -- tahap awal Corrupt Jalur Penuh -- ambang armor: auto, wooden, bronze, iron, warrior, diamond
 airY     = 153.666, -- tinggi permukaan air, dipakai kalau tidak terdeteksi
 }
@@ -2542,7 +2543,7 @@ k = { umpan = { 0, 0, 0, 0 }, urut = {}, benar = {}, akhir = 0,
 sibuk = false, dengar = false, kirim = nil,
 umum = false, umumAt = 0, hidup = os.clock(),
 tebak = 0, pernahDekat = false,
-mentah = false, kedip = 0 }
+mulai = {}, urutT = {} }
 korKonsol[p] = k
 end
 if k.dengar then return k end
@@ -2552,13 +2553,22 @@ for n = 1, 4 do
 local sel = menu:FindFirstChild(tostring(n))
 if sel and sel:IsA("GuiObject") then
 bind(sel:GetPropertyChangedSignal("BackgroundTransparency"), function()
-if sel.BackgroundTransparency > 0.2 then return end
+local tembus = sel.BackgroundTransparency
 local kini = os.clock()
+if tembus <= 0.2 then
+if not k.mulai[n] then k.mulai[n] = kini end
+return
+end
+if tembus <= 0.5 then return end
+local mulaiNyala = k.mulai[n]
+if not mulaiNyala then return end
+k.mulai[n] = nil
+local lama = kini - mulaiNyala
 if k.umum then
 if (kini - (k.umumAt or 0)) <= 4 then return end
 k.umum = false
 end
-if korGiliran(p) then
+if lama < 0.3 and korGiliran(p) then
 k.umpan[n] = (k.umpan[n] or 0) + 1
 return
 end
@@ -2569,17 +2579,27 @@ local beda = math.abs(c.R - og.R) + math.abs(c.G - og.G)
 + math.abs(c.B - og.B)
 if beda > 0.25 then return end
 end
-if k.mentah then
-local jeda = kini - (k.kedip or 0)
-k.kedip = kini
-if jeda < 2.5 then return end
-k.mentah = false
-k.urut = {}
-korPesan = "babak baru, mulai membaca"
-else
-k.kedip = kini
-end
 k.urut[#k.urut+1] = n
+k.urutT[#k.urut] = kini
+if #k.urut >= 4 then
+local awalE = #k.urut - 3
+local rentang = (k.urutT[#k.urut] or 0)
+- (k.urutT[awalE] or 0)
+local beda = {}
+local unik = 0
+for i = awalE, #k.urut do
+local w = k.urut[i]
+if not beda[w] then beda[w] = true unik = unik + 1 end
+end
+if rentang < 0.12 and unik == 4 then
+for i = #k.urut, awalE, -1 do
+k.urut[i] = nil
+k.urutT[i] = nil
+end
+korPesan = "pengumuman babak, bukan peragaan"
+return
+end
+end
 k.akhir = kini
 k.hidup = kini
 korPesan = string.format("membaca urutan, %d warna", #k.urut)
@@ -2599,13 +2619,13 @@ local hijau = (c.G > 0.7 and c.R < 0.3)
 local merah = (c.R > 0.7 and c.G < 0.3)
 if not (hijau or merah) then
 k.umum = false
-k.mentah = false
 return
 end
 k.umum = true
 k.umumAt = os.clock()
-k.mentah = false
 k.urut = {}
+k.urutT = {}
+k.mulai = {}
 k.akhir = 0
 korPapan.warna = "-"
 korPapan.total = 0
@@ -2626,8 +2646,6 @@ end
 end
 end
 k.dengar = true
-k.mentah = true
-k.kedip = os.clock()
 return k
 end
 local function korPeriksa(p)
@@ -2636,6 +2654,7 @@ if k.sibuk or #k.urut == 0 then return end
 if not korGiliran(p) then return end
 local urut = k.urut
 k.urut = {}
+k.urutT = {}
 k.sibuk = true
 local nama = {}
 for _, n in ipairs(urut) do nama[#nama+1] = KOR_NAMA[n] or n end
@@ -7787,6 +7806,9 @@ AUX.EN = {
 ["Target ESP"] = "ESP Targets",
 ["Mode Finder"] = "Finder Mode",
 ["Level Boost"] = "Boost Level",
+["Pintasan Layang"] = "Floating Shortcuts",
+["tombol FLY dan TP BASE di pojok layar, fiturnya sendiri tetap jalan"] =
+"the FLY and TP BASE buttons in the screen corner, the features themselves keep working",
 ["Isi Akses Cepat"] = "Quick Access Contents",
 ["Serbu"] = "Rush",
 ["Sapu"] = "Sweep",
@@ -8172,6 +8194,7 @@ AUX.EN = {
 ["portal siap lagi, larian diulang"] = "portal ready again, running once more",
 ["pulau tuas tidak ketemu, dekati dulu pulaunya"] = "the lever island was not found, get closer to it first",
 ["salah, teka-tekinya mulai dari awal"] = "wrong, the puzzle starts over",
+["pengumuman babak, bukan peragaan"] = "round announcement, not a display",
 ["sembunyikan atau buka panel"] = "hide or show the panel",
 ["semi menunggu pintu peragaan 1 terbuka"] = "semi waiting for display 1's door to open",
 ["semua peti dibuka"] = "every chest opened",
@@ -9782,6 +9805,11 @@ dropdown(pVisual, "Level Boost",
 { { "ringan", "Ringan" }, { "sedang", "Sedang" } },
 function() return HID.boostLevel or "sedang" end,
 function(v) HID.boostLevel = v end)
+judul(pVisual, "Pintasan")
+saklarVar(pVisual, "Pintasan Layang",
+"tombol FLY dan TP BASE di pojok layar, fiturnya sendiri tetap jalan",
+function() return HID.pintasan ~= false end,
+function(v) HID.pintasan = v end)
 local KON = { folder = "ArchHub", nama = "default", pilih = nil, daftar = {} }
 KON.angka = {
 { "SHOOT_RANGE", 50, 5000, function() return SHOOT_RANGE end, function(v) SHOOT_RANGE = v end },
@@ -9832,6 +9860,8 @@ KON.boolean = {
 { "sackGoo", function() return HID.sackGoo end, function(v) HID.sackGoo = v end },
 { "sackFuel", function() return HID.sackFuel end, function(v) HID.sackFuel = v end },
 { "antarJauh", function() return HID.antarJauh end, function(v) HID.antarJauh = v end },
+{ "pintasan", function() return HID.pintasan ~= false end,
+function(v) HID.pintasan = v end },
 }
 KON.pilihan = {
 { "SHOT_MODE", { serbu = true, pintar = true, sapu = true },
@@ -10759,6 +10789,9 @@ local on = S.Fly == true
 flySt.Color = on and T.ok or T.off
 flyBtn.TextColor3 = on and T.text or T.dim
 flyBtn.BackgroundColor3 = on and T.card:Lerp(T.ok, 0.25) or T.card
+local tampil = HID.pintasan ~= false
+baseBtn.Visible = tampil
+flyBtn.Visible = tampil
 end
 end
 task.spawn(function()
