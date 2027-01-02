@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.32.0"
+local VERSI = "2.33.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -8172,6 +8172,16 @@ AUX.EN = {
 ["Boss, oranye"] = "Boss, orange",
 ["DITOLAK server, magasin %s"] = "REJECTED by server, magazine %s",
 ["KENA %s, HP %.1f -> %.1f (jarak %.0f)"] = "HIT %s, HP %.1f -> %.1f (range %.0f)",
+["Syarat Auto Corrupt"] = "Auto Corrupt Requirements",
+["Syarat Galeon Jalur Penuh"] = "Full Galleon Run Requirements",
+["Anda harus sudah berada di dalam dungeon. Dari luar, isi dungeon belum terkirim ke client dan larian tidak punya apa pun untuk dibaca."] = "You must already be inside the dungeon. From outside, its contents have not been sent to the client and the run has nothing to read.",
+["Tahap Awal harus cocok dengan tahap yang sedang Anda hadapi. Jalur penuh mulai dari situ, bukan dari tahap yang tertinggal."] = "Starting Stage must match the stage you are actually facing. The full path begins there, not at whichever stage you skipped.",
+["Mulai tahap kedua, larian menunggu delapan pintu acuan terbaca dulu. Itu yang dipakai mengukur denah seed ini, dan tanpanya semua teleport ke dalam ruangan akan meleset."] = "From the second stage on, the run waits until the eight reference doors are read. They are what measures this seed's layout, and without them every teleport into a room misses.",
+["Teka-teki konsol menuntut executor yang punya fireproximityprompt. Tanpa itu, tombol warnanya tidak bisa ditekan sama sekali."] = "The console puzzle needs an executor with fireproximityprompt. Without it the colour buttons cannot be pressed at all.",
+["Loncengnya harus sudah dibangun di pulau. Kalau belum ada, larian berhenti di tahap pertama dan mengatakannya."] = "The bell must already be built on the island. If it is not there, the run stops at the first stage and says so.",
+["Rekam Petak Pemicu Boss sekali tiap seed peta, sambil berdiri di petaknya. Tanpa rekaman itu, teleport ke arena boss memakai perkiraan dan bisa meleset."] = "Record the boss trigger tile once per map seed, standing on the tile. Without that recording, the teleport to the boss arena is an estimate and can miss.",
+["Tempat Anda berdiri saat saklarnya dinyalakan jadi titik pulang sesudah bossnya kalah. Jadi nyalakan di tempat yang Anda tuju untuk putaran berikutnya."] = "Where you stand when you switch it on becomes the return point after the boss dies. So switch it on where you want to be for the next round.",
+["Selama menunggu kapal tenggelam, Anda bebas ke mana saja, asal tidak berada di dalam galeon. Selama masih ada orang di dalamnya, kapal itu tidak akan tenggelam."] = "While waiting for the ship to sink you may go anywhere, as long as you are not inside the galleon. It will not sink while anyone is still aboard.",
 ["Keadaan Anti AFK"] = "Anti AFK State",
 ["Keadaan Bahan"] = "Material State",
 ["Konsol : "] = "Console : ",
@@ -8735,6 +8745,146 @@ return l
 end
 local function ketTeks(f, txt, x, y, w)
 return bungkus(f, teks(f, txt, 11, T.dim, x, y, w), y)
+end
+local function catatan(page, tajuk, baris)
+local f = Instance.new("Frame")
+f.Name = "Catatan"
+f.Size = UDim2.new(1, 0, 0, 0)
+f.AutomaticSize = Enum.AutomaticSize.Y
+f.BackgroundColor3 = T.card
+f.BackgroundTransparency = UIX.tembus or 0.25
+f.BorderSizePixel = 0
+f.LayoutOrder = nextOrd()
+f.Parent = UIX.grup[page] or page
+Instance.new("UICorner", f).CornerRadius = UDim.new(0, 12)
+local st = Instance.new("UIStroke", f)
+st.Color = T.cool
+st.Thickness = 1
+st.Transparency = 0.6
+f:SetAttribute("Tepi", true)
+UIX.kaca[#UIX.kaca+1] = f
+do
+local ll = Instance.new("UIListLayout", f)
+ll.Padding = UDim.new(0, 6)
+ll.SortOrder = Enum.SortOrder.LayoutOrder
+local pd = Instance.new("UIPadding", f)
+pd.PaddingTop = UDim.new(0, 8)
+pd.PaddingBottom = UDim.new(0, 8)
+pd.PaddingLeft = UDim.new(0, 10)
+pd.PaddingRight = UDim.new(0, 10)
+end
+local hdr = Instance.new("TextButton")
+hdr.Size = UDim2.new(1, 0, 0, 26)
+hdr.BackgroundTransparency = 1
+hdr.Text = ""
+hdr.AutoButtonColor = false
+hdr.LayoutOrder = 1
+hdr.Parent = f
+local lencana = Instance.new("Frame")
+lencana.Size = UDim2.fromOffset(20, 20)
+lencana.Position = UDim2.new(0, 0, 0.5, -10)
+lencana.BackgroundColor3 = T.cool
+lencana.BackgroundTransparency = 0.78
+lencana.BorderSizePixel = 0
+lencana.Parent = hdr
+Instance.new("UICorner", lencana).CornerRadius = UDim.new(1, 0)
+do
+local lst = Instance.new("UIStroke", lencana)
+lst.Color = T.cool
+lst.Thickness = 1
+lst.Transparency = 0.45
+end
+do
+local i = Instance.new("TextLabel")
+i.Size = UDim2.fromScale(1, 1)
+i.BackgroundTransparency = 1
+i.Font = Enum.Font.GothamBold
+i.TextSize = skalaHuruf(11)
+i.TextColor3 = T.cool
+i.Text = "i"
+i.Parent = lencana
+end
+local jl = Instance.new("TextLabel")
+jl.Size = UDim2.new(1, -52, 1, 0)
+jl.Position = UDim2.fromOffset(28, 0)
+jl.BackgroundTransparency = 1
+jl.Font = Enum.Font.GothamBold
+jl.TextSize = skalaHuruf(12)
+jl.TextColor3 = T.cool
+jl.TextXAlignment = Enum.TextXAlignment.Left
+AUX.hias(jl, tajuk)
+jl.Parent = hdr
+local panah = Instance.new("TextLabel")
+panah.Size = UDim2.fromOffset(18, 18)
+panah.Position = UDim2.new(1, -18, 0.5, -9)
+panah.BackgroundTransparency = 1
+panah.Font = Enum.Font.GothamBold
+panah.TextSize = skalaHuruf(11)
+panah.TextColor3 = T.dim
+panah.Text = "+"
+panah.Parent = hdr
+local isi = Instance.new("Frame")
+isi.Name = "Isi"
+isi.Size = UDim2.new(1, 0, 0, 0)
+isi.AutomaticSize = Enum.AutomaticSize.Y
+isi.BackgroundTransparency = 1
+isi.BorderSizePixel = 0
+isi.Visible = false
+isi.LayoutOrder = 2
+isi.Parent = f
+do
+local ll = Instance.new("UIListLayout", isi)
+ll.Padding = UDim.new(0, 5)
+ll.SortOrder = Enum.SortOrder.LayoutOrder
+end
+for i, teksBaris in ipairs(baris) do
+local row = Instance.new("Frame")
+row.Size = UDim2.new(1, 0, 0, 0)
+row.AutomaticSize = Enum.AutomaticSize.Y
+row.BackgroundTransparency = 1
+row.BorderSizePixel = 0
+row.LayoutOrder = i
+row.Parent = isi
+local titik = Instance.new("Frame")
+titik.Size = UDim2.fromOffset(4, 4)
+titik.Position = UDim2.fromOffset(6, 7)
+titik.BackgroundColor3 = T.ok
+titik.BorderSizePixel = 0
+titik.Parent = row
+Instance.new("UICorner", titik).CornerRadius = UDim.new(1, 0)
+local l = Instance.new("TextLabel")
+l.Size = UDim2.new(1, -20, 0, 0)
+l.Position = UDim2.fromOffset(20, 0)
+l.AutomaticSize = Enum.AutomaticSize.Y
+l.BackgroundTransparency = 1
+l.Font = Enum.Font.Gotham
+l.TextSize = skalaHuruf(11)
+l.TextColor3 = T.dim
+l.TextXAlignment = Enum.TextXAlignment.Left
+l.TextYAlignment = Enum.TextYAlignment.Top
+l.TextWrapped = true
+AUX.hias(l, teksBaris)
+l.Parent = row
+end
+local buka = false
+local TSX = game:GetService("TweenService")
+local gerak = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+hdr.MouseButton1Click:Connect(function()
+buka = not buka
+isi.Visible = buka
+panah.Text = buka and "\u{2013}" or "+"
+TSX:Create(st, gerak,
+{ Transparency = buka and 0.25 or 0.6 }):Play()
+TSX:Create(jl, gerak,
+{ TextColor3 = buka and T.text or T.cool }):Play()
+end)
+hdr.MouseEnter:Connect(function()
+TSX:Create(panah, gerak, { TextColor3 = T.cool }):Play()
+end)
+hdr.MouseLeave:Connect(function()
+TSX:Create(panah, gerak, { TextColor3 = T.dim }):Play()
+end)
+return f
 end
 local function saklar(page, key, nama, ket)
 local f = kartu(page, ket and 58 or 44)
@@ -9587,6 +9737,12 @@ geser(pHidup, "Sebaran Umpan",
 "sebaran lemparan, 0 berarti satu titik",
 0, 1, 0.1, function() return HID.fishAcak end, function(v) HID.fishAcak = v end, "%.1f")
 judul(pCorrupt, "Dungeon Corrupt")
+catatan(pCorrupt, "Syarat Auto Corrupt", {
+"Anda harus sudah berada di dalam dungeon. Dari luar, isi dungeon belum terkirim ke client dan larian tidak punya apa pun untuk dibaca.",
+"Tahap Awal harus cocok dengan tahap yang sedang Anda hadapi. Jalur penuh mulai dari situ, bukan dari tahap yang tertinggal.",
+"Mulai tahap kedua, larian menunggu delapan pintu acuan terbaca dulu. Itu yang dipakai mengukur denah seed ini, dan tanpanya semua teleport ke dalam ruangan akan meleset.",
+"Teka-teki konsol menuntut executor yang punya fireproximityprompt. Tanpa itu, tombol warnanya tidak bisa ditekan sama sekali.",
+})
 saklar(pCorrupt, "AutoCorrupt", "Auto Corrupt",
 "portal, drum, dan jelly Anda sendiri")
 saklar(pCorrupt, "CorruptESP", "Petunjuk Corrupt",
@@ -9655,6 +9811,12 @@ end
 end
 end
 judul(pCorrupt, "Galeon Hantu")
+catatan(pCorrupt, "Syarat Galeon Jalur Penuh", {
+"Loncengnya harus sudah dibangun di pulau. Kalau belum ada, larian berhenti di tahap pertama dan mengatakannya.",
+"Rekam Petak Pemicu Boss sekali tiap seed peta, sambil berdiri di petaknya. Tanpa rekaman itu, teleport ke arena boss memakai perkiraan dan bisa meleset.",
+"Tempat Anda berdiri saat saklarnya dinyalakan jadi titik pulang sesudah bossnya kalah. Jadi nyalakan di tempat yang Anda tuju untuk putaran berikutnya.",
+"Selama menunggu kapal tenggelam, Anda bebas ke mana saja, asal tidak berada di dalam galeon. Selama masih ada orang di dalamnya, kapal itu tidak akan tenggelam.",
+})
 saklar(pCorrupt, "GalleonRun", "Galeon Jalur Penuh",
 "lonceng sampai hadiah, berputar sendiri")
 tombol(pCorrupt, "    Rekam Petak Pemicu Boss",
