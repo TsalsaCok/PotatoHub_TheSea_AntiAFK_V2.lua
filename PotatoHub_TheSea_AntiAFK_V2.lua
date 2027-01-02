@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.40.0"
+local VERSI = "2.40.1"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -7118,7 +7118,7 @@ end)
 if m:GetAttribute("Digeser") ~= true then
 m.Position = UDim2.fromOffset(math.max(8, px), math.max(8, py))
 end
-if UIX.orbUkurUlang then pcall(UIX.orbUkurUlang) end
+if AUX.orbUkurUlang then pcall(AUX.orbUkurUlang) end
 end
 ukurPanel()
 do
@@ -7685,7 +7685,7 @@ end)
 local function ukuranOrb()
 return UIX.kecil and BESAR or KECIL
 end
-UIX.orbUkurUlang = function()
+AUX.orbUkurUlang = function()
 local b = ukurOrb()
 if b == BESAR then return end
 BESAR = b
