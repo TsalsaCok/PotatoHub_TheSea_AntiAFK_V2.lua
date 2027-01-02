@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.24.0"
+local VERSI = "2.26.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -4023,7 +4023,8 @@ end)
 end
 local GAL = { on = false, jalan = false, tahap = 0, pesan = "mati",
 sisa = "-", putaran = 0, warna = { "Red", "Green", "Blue" },
-cocok = {}, dengarCP = nil, titikTunggu = nil, geserBoss = nil }
+cocok = {}, dengarCP = nil, titikTunggu = nil, geserBoss = nil,
+geserBossLokal = false }
 function GAL.kata(t)
 GAL.pesan = t
 say("galeon: %s", t)
@@ -4574,6 +4575,59 @@ string.format("~v%.4f,%.4f,%.4f", b.X, b.Y, b.Z))
 return GAL.tunggu(function() return GAL.beres(warna) end, 6,
 "kotak " .. warna)
 end
+function GAL.titikAlas()
+local titik = {}
+for _, w in ipairs(GAL.warna) do
+local p = GAL.titik(GAL.tempat(w))
+if not p then return nil end
+titik[w] = p
+end
+local pusat = titik.Green or titik[GAL.warna[1]]
+if not pusat then return nil end
+local jauh = 0
+for _, p in pairs(titik) do
+jauh = math.max(jauh, (p - pusat).Magnitude)
+end
+if jauh > 60 then return nil end
+return pusat
+end
+function GAL.tarik(warna, hc, tp)
+local ok, boleh = invoke("AttemptDrag", hc)
+if not ok then
+GAL.kata("tarikan " .. warna .. ": paketnya gagal terkirim")
+return false
+end
+if boleh ~= true then
+GAL.kata("tarikan " .. warna .. ": ditolak server, balasan "
+.. tostring(boleh))
+return false
+end
+GAL.kata("tarikan " .. warna .. ": izin diterima dari jarak ini")
+pcall(function()
+hc.CFrame = CFrame.new(tp + Vector3.new(0, 3, 0))
+hc.AssemblyLinearVelocity = Vector3.new()
+end)
+task.wait(0.25)
+local b = hc.Position - tp
+fire("GiveUpOwnership", hc,
+string.format("~v%.4f,%.4f,%.4f", b.X, b.Y, b.Z))
+return GAL.tunggu(function() return GAL.beres(warna) end, 3,
+"tarikan " .. warna)
+end
+function GAL.taruhDekat(warna)
+if GAL.beres(warna) then return true end
+local tp = GAL.titik(GAL.tempat(warna))
+if not tp then return false end
+for _, a in ipairs(GAL.daftarKotak(warna)) do
+if not GAL.on then return false end
+if GAL.beres(warna) then return true end
+if a.hc.Parent then
+if GAL.tarik(warna, a.hc, tp) then return true end
+if GAL.sentuh(warna, a.f, a.hc) then return true end
+end
+end
+return GAL.beres(warna)
+end
 function GAL.taruh(warna)
 if GAL.beres(warna) then return true end
 local t = GAL.tempat(warna)
@@ -4603,6 +4657,17 @@ return GAL.beres(warna)
 end
 function GAL.tahapKotak()
 GAL.pasangDengar()
+local pusat = GAL.titikAlas()
+if pusat then
+GAL.kata("berdiri sekali di alas tengah, mengerjakan ketiga warna")
+GAL.ke(pusat + Vector3.new(0, 0, 6), 4)
+task.wait(0.4)
+for _, w in ipairs(GAL.warna) do
+if not GAL.on then return false end
+if GAL.bossAda() then return true end
+GAL.taruhDekat(w)
+end
+end
 for _, w in ipairs(GAL.warna) do
 if not GAL.on then return false end
 if GAL.bossAda() then return true end
@@ -4739,27 +4804,32 @@ end
 function GAL.bukuTulis(daftar)
 return GAL.bukuTulisKe(GAL.BERKAS_KAPAL, daftar)
 end
+function GAL.kunciBoss(lokal)
+return (lokal and "L:" or "") .. (GAL.seed() or "")
+end
 function GAL.simpanBoss()
 if not GAL.geserBoss then return false end
-local kunci = GAL.seed() or ""
+local kunci = GAL.kunciBoss(GAL.geserBossLokal)
+local lama = GAL.kunciBoss(not GAL.geserBossLokal)
 local baru = { { kunci = kunci, pos = GAL.geserBoss } }
 for _, e in ipairs(GAL.bukuBacaDari(GAL.BERKAS)) do
-if e.kunci ~= kunci then baru[#baru+1] = e end
+if e.kunci ~= kunci and e.kunci ~= lama then baru[#baru+1] = e end
 end
 return GAL.bukuTulisKe(GAL.BERKAS, baru) == true
 end
 function GAL.muatBoss()
 local daftar = GAL.bukuBacaDari(GAL.BERKAS)
-local kunci = GAL.seed() or ""
+for _, cari in ipairs({ GAL.kunciBoss(true), GAL.kunciBoss(false), "L:" }) do
 for _, e in ipairs(daftar) do
-if e.kunci == kunci then
+local cocok = (cari == "L:")
+and (string.sub(e.kunci, 1, 2) == "L:")
+or (e.kunci == cari)
+if cocok then
 GAL.geserBoss = e.pos
+GAL.geserBossLokal = (string.sub(e.kunci, 1, 2) == "L:")
 return e.pos
 end
 end
-if daftar[1] then
-GAL.geserBoss = daftar[1].pos
-return daftar[1].pos
 end
 return nil
 end
@@ -4829,17 +4899,41 @@ if pos then pcall(GAL.simpanKapal, pos) end
 end
 end
 end)
+function GAL.pivotDalam()
+local d = GAL.dalam()
+if not d then return nil end
+local ok, cf = pcall(function() return d:GetPivot() end)
+if ok and cf then return cf end
+return nil
+end
 function GAL.rekamBoss()
 local hp = hrp()
 local d = GAL.dalam()
+if not (hp and d) then
+say("galeon: berdirilah di dalam galeon dulu")
+return false
+end
+GAL.geserBoss, GAL.geserBossLokal = nil, false
+local cf = GAL.pivotDalam()
+if cf then
+local ok, lok = pcall(function() return cf:PointToObjectSpace(hp.Position) end)
+if ok and lok then
+GAL.geserBoss = lok
+GAL.geserBossLokal = true
+end
+end
+if not GAL.geserBoss then
 local pangkal = GAL.titik(d)
-if not (hp and pangkal) then
+if not pangkal then
 say("galeon: berdirilah di dalam galeon dulu")
 return false
 end
 GAL.geserBoss = hp.Position - pangkal
+end
 if GAL.simpanBoss() then
-say("galeon: petak pemicu boss direkam dan tersimpan")
+say(GAL.geserBossLokal
+and "galeon: petak pemicu boss direkam dan tersimpan"
+or "galeon: petak pemicu boss tersimpan dalam bentuk lama, arah kapal tidak terbaca")
 else
 say("galeon: petak pemicu boss direkam untuk sesi ini, berkas tidak bisa ditulis")
 end
@@ -4847,9 +4941,17 @@ return true
 end
 function GAL.titikBoss()
 local g = GAL.geserBoss or GAL.muatBoss()
-local d = GAL.dalam()
-local pangkal = GAL.titik(d)
-if g and pangkal then return pangkal + g end
+if not g then return nil end
+if GAL.geserBossLokal then
+local cf = GAL.pivotDalam()
+if cf then
+local ok, p = pcall(function() return cf:PointToWorldSpace(g) end)
+if ok and p then return p end
+end
+return nil
+end
+local pangkal = GAL.titik(GAL.dalam())
+if pangkal then return pangkal + g end
 return nil
 end
 function GAL.tahapBoss()
@@ -8029,6 +8131,7 @@ AUX.EN = {
 ["Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan"] =
 "the galleon point is recorded per map seed, including while you play by hand",
 ["Tahap Galeon"] = "Galleon Stage",
+["galeon: petak pemicu boss tersimpan dalam bentuk lama, arah kapal tidak terbaca"] = "galleon: boss trigger tile saved in the old form, the ship's facing could not be read",
 ["pulang ke api unggun"] = "heading home to the campfire",
 ["keluar langsung ditolak, memakai portal"] = "direct exit refused, using the portal",
 ["keluar langsung berhasil, sudah di api unggun"] = "direct exit worked, already at the campfire",
