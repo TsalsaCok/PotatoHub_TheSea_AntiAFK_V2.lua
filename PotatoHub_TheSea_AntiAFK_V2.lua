@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.23.0"
+local VERSI = "2.24.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -2934,6 +2934,15 @@ BossDoor     = Vector3.new(3755, 1694, 1705),
 }
 local jaGeser, jaGeserT, jaDenahPesan = Vector3.new(), 0, false
 local jaGeserAda = false
+local jaPusatRef, jaPusatKini = Vector3.new(), Vector3.new()
+local jaCos, jaSin = 1, 0
+local function petakan(v)
+local xr, zr = v.X - jaPusatRef.X, v.Z - jaPusatRef.Z
+return Vector3.new(
+jaPusatKini.X + (xr * jaCos + zr * jaSin),
+jaPusatKini.Y + (v.Y - jaPusatRef.Y),
+jaPusatKini.Z + (-xr * jaSin + zr * jaCos))
+end
 local function posOf(inst)
 if not inst then return nil end
 if inst:IsA("BasePart") then return inst.Position end
@@ -2947,25 +2956,42 @@ if jaGeserAda and (os.clock() - jaGeserT) < 5 then return jaGeser end
 local cd = akar()
 local d = cd and cd:FindFirstChild("Doors")
 if not d then return jaGeser end
-local jml, total = 0, Vector3.new()
-local beda = {}
+local jml = 0
+local pasang = {}
 for nama, ref in pairs(PINTU_REF) do
-local pintu = d:FindFirstChild(nama)
-local p = posOf(pintu)
+local p = posOf(d:FindFirstChild(nama))
 if p then
 jml = jml + 1
-beda[#beda+1] = p - ref
-total = total + (p - ref)
+pasang[#pasang+1] = { ref = ref, kini = p }
 end
 end
 if jml == 0 then return jaGeser end
-local rata = total / jml
-jaGeser = rata
+local pr, pk = Vector3.new(), Vector3.new()
+for _, e in ipairs(pasang) do
+pr = pr + e.ref
+pk = pk + e.kini
+end
+pr = pr / jml
+pk = pk / jml
+local atas, bawah = 0, 0
+for _, e in ipairs(pasang) do
+local xr, zr = e.ref.X - pr.X, e.ref.Z - pr.Z
+local xk, zk = e.kini.X - pk.X, e.kini.Z - pk.Z
+atas = atas + (zr * xk - xr * zk)
+bawah = bawah + (xr * xk + zr * zk)
+end
+local c, sn = 1, 0
+if jml >= 2 and (atas * atas + bawah * bawah) > 1 then
+local th = math.atan2(atas, bawah)
+c, sn = math.cos(th), math.sin(th)
+end
+jaPusatRef, jaPusatKini, jaCos, jaSin = pr, pk, c, sn
+jaGeser = pk - pr
 jaGeserAda = true
 jaGeserT = os.clock()
 local jauh = 0
-for _, b in ipairs(beda) do
-jauh = math.max(jauh, (b - rata).Magnitude)
+for _, e in ipairs(pasang) do
+jauh = math.max(jauh, (petakan(e.ref) - e.kini).Magnitude)
 end
 if jauh > 30 and not jaDenahPesan then
 jaDenahPesan = true
@@ -2976,7 +3002,9 @@ end
 return jaGeser
 end
 local function TT(v)
-return v + hitungGeser()
+hitungGeser()
+if not jaGeserAda then return v end
+return petakan(v)
 end
 local JANGKAR = {
 masuk    = { "StartPoint", "EntrancePortal" },
@@ -3040,9 +3068,8 @@ end)
 return out
 end
 local function TTL(list)
-local g = hitungGeser()
 local out = {}
-for i, v in ipairs(list) do out[i] = v + g end
+for i, v in ipairs(list) do out[i] = TT(v) end
 return out
 end
 local function cariPuzzle(nama)
