@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.20.1"
+local VERSI = "2.21.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -2933,6 +2933,7 @@ FinalDoor    = Vector3.new(3901, 1694, 1866),
 BossDoor     = Vector3.new(3755, 1694, 1705),
 }
 local jaGeser, jaGeserT, jaDenahPesan = Vector3.new(), 0, false
+local jaGeserAda = false
 local function posOf(inst)
 if not inst then return nil end
 if inst:IsA("BasePart") then return inst.Position end
@@ -2942,8 +2943,7 @@ local b = inst:FindFirstChildWhichIsA("BasePart", true)
 return b and b.Position or nil
 end
 local function hitungGeser()
-if (os.clock() - jaGeserT) < 5 then return jaGeser end
-jaGeserT = os.clock()
+if jaGeserAda and (os.clock() - jaGeserT) < 5 then return jaGeser end
 local cd = akar()
 local d = cd and cd:FindFirstChild("Doors")
 if not d then return jaGeser end
@@ -2961,6 +2961,8 @@ end
 if jml == 0 then return jaGeser end
 local rata = total / jml
 jaGeser = rata
+jaGeserAda = true
+jaGeserT = os.clock()
 local jauh = 0
 for _, b in ipairs(beda) do
 jauh = math.max(jauh, (b - rata).Magnitude)
@@ -3283,15 +3285,14 @@ end
 return false
 end
 local function tahapAwalMusuh()
-local masuk = TT(JA.masuk)
 tunggu(10, function()
 local h = hrp()
-return h ~= nil and (h.Position - masuk).Magnitude < 400
+return h ~= nil and (h.Position - TT(JA.masuk)).Magnitude < 400
 end)
 local m = {}
 tunggu(8, function()
 local h = hrp()
-m = musuhDekat(h and h.Position or masuk, 400)
+m = musuhDekat(h and h.Position or TT(JA.masuk), 400)
 return #m > 0
 end)
 if #m == 0 then
@@ -3886,6 +3887,18 @@ pesan("mulai dari tahap " .. jaTahap)
 while jaOn and alive and jaTahap <= #URUT do
 if penuh and not S.CorruptRun then break end
 if (not penuh) and not S.AutoCorrupt then break end
+if jaTahap >= 2 and not jaGeserAda then
+pesan("menunggu pintu acuan dungeon terbaca")
+tunggu(20, function()
+hitungGeser()
+return jaGeserAda
+end)
+if not jaGeserAda then
+pesan("pintu acuan dungeon tidak terbaca, berhenti")
+break
+end
+pesan("denah dungeon terukur")
+end
 local t = URUT[jaTahap]
 pesan(t[1])
 local jalanOk, hasil = pcall(t[2])
@@ -4612,8 +4625,24 @@ end
 writefile(GAL.BERKAS_KAPAL, table.concat(baris, "\n"))
 end)
 end
+GAL.SAMA = 200
 function GAL.simpanKapal(pos)
 if not pos then return end
+if pos.Y < 0 then return end
+local lama = GAL.titikSesi
+if lama == nil and GAL.bukuBaca then
+local kunci = GAL.seed() or ""
+for _, e in ipairs(GAL.bukuBaca()) do
+if e.kunci == kunci then lama = e.pos break end
+end
+end
+if lama then
+local dx, dz = pos.X - lama.X, pos.Z - lama.Z
+if math.sqrt(dx * dx + dz * dz) <= GAL.SAMA and pos.Y < lama.Y then
+GAL.titikSesi = lama
+return
+end
+end
 GAL.titikSesi = pos
 if typeof(writefile) ~= "function" then return end
 if (os.clock() - GAL.simpanKapalT) < 10 then return end
@@ -7832,6 +7861,9 @@ AUX.EN = {
 ["Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan"] =
 "the galleon point is recorded per map seed, including while you play by hand",
 ["Tahap Galeon"] = "Galleon Stage",
+["denah dungeon terukur"] = "dungeon layout measured",
+["pintu acuan dungeon tidak terbaca, berhenti"] = "dungeon reference doors never loaded, stopping",
+["menunggu pintu acuan dungeon terbaca"] = "waiting for the dungeon reference doors to load",
 ["wadah ada"] = "container present",
 ["wadah tidak ada"] = "no container",
 ["galeon ada"] = "galleon present",
