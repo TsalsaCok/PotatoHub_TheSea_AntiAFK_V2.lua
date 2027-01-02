@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.30.0"
+local VERSI = "2.32.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -4602,8 +4602,7 @@ pcall(function() cam.CameraType = jenis end)
 return ok
 end
 function GAL.sentuh(warna, f, hc)
-local kunci = "~s" .. tostring(f.Name)
-fire("Collect", kunci)
+invoke("AttemptDrag", hc)
 task.wait(0.1)
 fire("GiveUpOwnership", hc, "~v-0.0001,-0.0001,0")
 if GAL.tunggu(function() return GAL.beres(warna) end, 2,
@@ -4617,22 +4616,15 @@ return GAL.tunggu(function() return GAL.beres(warna) end, 2,
 "sentuhan " .. warna)
 end
 function GAL.seret(warna, f, hc, tp)
-local kunci = "~s" .. tostring(f.Name)
 GAL.kata("menyeret kotak " .. warna)
 GAL.lepasTool()
 task.wait(0.2)
-for _ = 1, 3 do
-if not GAL.on then return false end
-fire("Collect", kunci)
-task.wait(0.12)
-end
+invoke("AttemptDrag", hc)
+task.wait(0.15)
 GAL.ke(tp + Vector3.new(0, 0, 6), 4)
 task.wait(0.25)
-for _ = 1, 3 do
-if not GAL.on then return false end
-fire("Collect", kunci)
-task.wait(0.12)
-end
+invoke("AttemptDrag", hc)
+task.wait(0.15)
 fire("GiveUpOwnership", hc, "~v-0.0001,-0.0001,0")
 if GAL.tunggu(function() return GAL.beres(warna) end, 3,
 "seretan paket " .. warna) then
@@ -4646,24 +4638,21 @@ if GAL.tunggu(function() return GAL.beres(warna) end, 3,
 "seretan kursor " .. warna) then
 return true
 end
-for _ = 1, 5 do
+for _ = 1, 3 do
 if not GAL.on then return false end
-fire("Collect", kunci)
-task.wait(0.3)
+invoke("AttemptDrag", hc)
+task.wait(0.25)
 end
 GAL.ke(tp + Vector3.new(0, 0, 6), 4)
 task.wait(0.5)
-for _ = 1, 5 do
-if not GAL.on then return false end
-fire("Collect", kunci)
-task.wait(0.3)
-end
+invoke("AttemptDrag", hc)
+task.wait(0.25)
 pcall(function()
 hc.CFrame = CFrame.new(tp + Vector3.new(0, 3, 0))
 hc.AssemblyLinearVelocity = Vector3.new()
 end)
 task.wait(0.4)
-fire("Collect", kunci)
+invoke("AttemptDrag", hc)
 task.wait(0.2)
 local b = hc.Position - tp
 fire("GiveUpOwnership", hc,
@@ -5097,11 +5086,15 @@ end
 end
 return true
 end
+function GAL.titikKembali()
+if GAL.titikPulang then return GAL.titikPulang, true end
+return titikAntar("bonfire"), false
+end
 function GAL.keApi()
-local api = titikAntar("bonfire")
-if not api then return false end
-GAL.ke(api, 2)
-GAL.kata("pulang ke api unggun")
+local titik, milikPemain = GAL.titikKembali()
+if not titik then return false end
+GAL.ke(titik, 2)
+GAL.kata(milikPemain and "pulang ke titik awal Anda" or "pulang ke api unggun")
 return true
 end
 function GAL.tahapKeluar()
@@ -5109,13 +5102,13 @@ if not GAL.diDalam() then
 GAL.keApi()
 return true
 end
-local api = titikAntar("bonfire")
+local api = GAL.titikKembali()
 if api then
 GAL.kata("mencoba keluar langsung tanpa portal")
 GAL.ke(api, 2)
 task.wait(1.5)
 if not GAL.diDalam() then
-GAL.kata("keluar langsung berhasil, sudah di api unggun")
+GAL.kata("keluar langsung berhasil, sudah di titik pulang")
 return true
 end
 GAL.kata("keluar langsung ditolak, memakai portal")
@@ -5179,10 +5172,7 @@ if not t then return false end
 return GAL.ke(t, 0)
 end
 function GAL.tahapTenggelam()
-GAL.kata("menunggu galeon tenggelam di depan lonceng")
-GAL.keLonceng()
-local b = GAL.lonceng()
-local titikB = GAL.titik(b)
+GAL.kata("menunggu kabar galeon tenggelam")
 local cek = 0
 local sejak = os.clock()
 local pernahTerbaca = (GAL.luar() ~= nil)
@@ -5203,13 +5193,9 @@ GAL.kata("kapal lenyap dari dekat, dihitung tenggelam")
 return true
 end
 end
-local hp = hrp()
-if hp and titikB then
-local jauh = (hp.Position - titikB).Magnitude
-if GAL.diDalam() or jauh > 60 then
-GAL.kata("kembali ke depan lonceng")
-GAL.keLonceng()
-end
+if GAL.diDalam() then
+GAL.kata("masih di dalam galeon, keluar dulu")
+GAL.keApi()
 end
 cek = cek + 1
 if cek > 1200 then
@@ -5309,6 +5295,8 @@ pcall(function()
 if S.GalleonRun and not GAL.jalan then
 GAL.jalan, GAL.on = true, true
 GAL.putaran = GAL.putaran + 1
+local hpM = hrp()
+GAL.titikPulang = hpM and hpM.Position or nil
 GAL.rekamTitik()
 GAL.kata("larian dimulai")
 while GAL.on and S.GalleonRun and alive do
@@ -5380,6 +5368,7 @@ local f = m:GetAttribute("BonfireFuel")
 return type(f) == "number" and f > 0
 end
 function MAT.lolos(m, mode)
+if m:GetAttribute("PuzzleCrate") == true then return false end
 local r = MAT.jenis(m)
 if mode == "bakar" then return MAT.bakarBisa(m) end
 if mode == "olah" then return r ~= nil or MAT.petiKah(m) end
@@ -5442,7 +5431,51 @@ pcall(function() p = b:GetPivot().Position end)
 if not p then return b, nil end
 local naik = MAT.NAIK_BAKAR
 if nama == "Grinder" then naik = MAT.NAIK end
+local mulut = b:FindFirstChild("Grinding")
+if mulut then
+local mp = nil
+for _, d in ipairs(mulut:GetDescendants()) do
+if d:IsA("BasePart") then mp = d.Position break end
+end
+if not mp then
+local ok2, pv2 = pcall(function() return mulut:GetPivot().Position end)
+if ok2 and pv2 and pv2.Magnitude > 1 then mp = pv2 end
+end
+if mp then return b, Vector3.new(mp.X, p.Y + naik, mp.Z) end
+end
 return b, p + Vector3.new(0, naik, 0)
+end
+function MAT.titikDepan(b, titik)
+if not (b and titik) then return nil end
+local hp = hrp()
+local arah = nil
+if hp then
+local d = hp.Position - titik
+d = Vector3.new(d.X, 0, d.Z)
+if d.Magnitude > 1 then arah = d.Unit end
+end
+if not arah then arah = Vector3.new(0, 0, 1) end
+local ok, ukur = pcall(function() return b:GetExtentsSize() end)
+local lebar = (ok and ukur) and math.max(ukur.X, ukur.Z) * 0.5 or 4
+return titik + arah * (lebar + 3) - Vector3.new(0, MAT.NAIK_BAKAR, 0)
+end
+function MAT.tasKeAtas(titik)
+local c = char()
+if not (c and titik) then return false end
+for _, t in ipairs(c:GetChildren()) do
+if t:IsA("Tool") and string.find(string.lower(t.Name), "sack", 1, true) then
+local h = t:FindFirstChild("Handle")
+or t:FindFirstChildWhichIsA("BasePart", true)
+if h then
+local ok = pcall(function()
+h.CFrame = CFrame.new(titik)
+h.AssemblyLinearVelocity = Vector3.new()
+end)
+return ok
+end
+end
+end
+return false
 end
 function MAT.bukaPeti(jangkauan)
 local hp = hrp()
@@ -5480,20 +5513,7 @@ end
 return nil, false
 end
 function MAT.pegangHarpoon()
-local t, ditangan = MAT.cariHarpoon()
-if not t then return false end
-if ditangan then return true end
-local c = char()
-if not c then return false end
-if MAT.toolLama == nil then
-for _, lain in ipairs(c:GetChildren()) do
-if lain:IsA("Tool") then MAT.toolLama = lain.Name break end
-end
-end
-pcall(function() t.Parent = c end)
-task.wait(0.15)
-local _, kini = MAT.cariHarpoon()
-return kini == true
+return select(2, MAT.cariHarpoon()) == true
 end
 function MAT.kembalikanTool()
 local nama = MAT.toolLama
@@ -5562,8 +5582,8 @@ task.wait(3)
 return 0
 end
 if not MAT.pegangHarpoon() then
-MAT.kata("Harpoon tidak ada di tangan maupun di ransel")
-task.wait(3)
+MAT.kata("pegang Harpoon dulu, selama tidak dipegang tidak ada yang terkirim")
+task.wait(2)
 return 0
 end
 local n = 0
@@ -5632,11 +5652,9 @@ if (os.clock() - (MAT.lapor or 0)) > 2 then
 MAT.lapor = os.clock()
 say("bahan: %s", MAT.pesan)
 end
-if not select(2, MAT.cariHarpoon()) then
 if not MAT.pegangHarpoon() then
-MAT.kata("Harpoon lepas dari tangan")
-task.wait(2)
-end
+MAT.kata("harpoon tidak dipegang, pengiriman dijeda")
+task.wait(1)
 end
 task.wait(0.1)
 end
@@ -5932,6 +5950,47 @@ end
 end
 return false
 end
+function MAT.ujiDepan(b, titik, depan, mode, hidup)
+if not (b and titik and depan) then return false end
+local df = Workspace:FindFirstChild("DebrisField")
+if not df then return nil end
+if DUNG.keTitik then DUNG.keTitik(depan, 3) end
+task.wait(0.8)
+if not MAT.pegangTas() then return nil end
+if MAT.sapu(mode, hidup, 1) == 0 then
+MAT.kata("belum ada barang untuk menguji titik jatuh")
+return nil
+end
+local jatuh = nil
+local c = nil
+local okc = pcall(function()
+c = df.ChildAdded:Connect(function(m)
+if jatuh then return end
+task.wait(0.15)
+local pp = partUtama(m)
+if pp and not jatuh then jatuh = pp.Position end
+end)
+end)
+if not okc then return nil end
+MAT.tasKeAtas(titik)
+fire("DropItem")
+local habis = os.clock() + 2.5
+while not jatuh and os.clock() < habis do task.wait(0.1) end
+pcall(function() c:Disconnect() end)
+if not jatuh then
+MAT.kata("titik jatuh tidak terukur, berdiri di mulut mesin dulu")
+return nil
+end
+local d = (jatuh - titik).Magnitude
+MAT.kata(string.format(
+"uji titik jatuh: barang mendarat %d stud dari mulut mesin", math.floor(d + 0.5)))
+if d <= 8 then
+MAT.kata("berdiri di depan mesin dipakai")
+return true
+end
+MAT.kata("berdiri di depan meleset, kembali berdiri di mulut mesin")
+return false
+end
 function MAT.jalanTerus(nama, label, mode, hidup)
 if HID.antarJauh then
 return MAT.jauhTerus(nama, label, mode, hidup)
@@ -5942,7 +6001,12 @@ MAT.kata(nama .. " tidak ketemu di pulau")
 task.wait(3)
 return 0
 end
-if DUNG.keTitik then DUNG.keTitik(titik, 3) end
+local depan = MAT.titikDepan(b, titik)
+if MAT.depanOk == nil and depan then
+MAT.depanOk = MAT.ujiDepan(b, titik, depan, mode, hidup)
+end
+local berdiri = (MAT.depanOk == true and depan) or titik
+if DUNG.keTitik then DUNG.keTitik(berdiri, 3) end
 task.wait(0.8)
 if not MAT.pegangTas() then
 MAT.kata("tas tidak ada di tangan maupun di ransel")
@@ -5959,13 +6023,18 @@ hampa = hampa + 1
 else
 hampa = 0
 end
+if MAT.jauhDariMesin then
+MAT.pesan = AUX.tr("jauh dari mesin, isi tas ditahan dulu")
+else
 for _ = 1, masuk + 1 do
 if not (alive and hidup()) then break end
+if MAT.depanOk == true then MAT.tasKeAtas(titik) end
 fire("DropItem")
 n = n + 1
 task.wait(0.25)
 end
-if nama == "Grinder" then
+end
+if nama == "Grinder" and not MAT.jauhDariMesin then
 MAT.bukaPeti(30)
 end
 MAT.pesan = string.format(AUX.tr("%s, muat %d, %d masuk, %d keluar"), AUX.tr(label),
@@ -5980,10 +6049,8 @@ else
 task.wait(0.05)
 end
 local hp = hrp()
-if hp and (hp.Position - titik).Magnitude > 25 then
-if DUNG.keTitik then DUNG.keTitik(titik, 3) end
-task.wait(0.4)
-end
+MAT.jauhDariMesin = (hp ~= nil)
+and ((hp.Position - titik).Magnitude > 25)
 end
 return n
 end
@@ -6534,6 +6601,28 @@ AUX.openOne(targets[1])
 end)
 if not ok then mode = "err"; say("%s", tostring(err)) end
 task.wait(0.15)
+end
+end)
+AUX.promptAsli = setmetatable({}, { __mode = "k" })
+AUX.promptCepat = function(pr)
+local ok, lama = pcall(function() return pr.HoldDuration end)
+if not ok or type(lama) ~= "number" or lama <= 0 then return end
+AUX.promptAsli[pr] = lama
+pcall(function() pr.HoldDuration = 0 end)
+end
+task.spawn(function()
+local function sapu()
+for _, d in ipairs(Workspace:GetDescendants()) do
+if d:IsA("ProximityPrompt") then AUX.promptCepat(d) end
+end
+end
+pcall(sapu)
+bind(Workspace.DescendantAdded, function(d)
+if d:IsA("ProximityPrompt") then AUX.promptCepat(d) end
+end)
+while alive do
+task.wait(20)
+pcall(sapu)
 end
 end)
 local T = {
@@ -8082,7 +8171,6 @@ AUX.EN = {
 ["Bahan Bakar"] = "Fuel",
 ["Boss, oranye"] = "Boss, orange",
 ["DITOLAK server, magasin %s"] = "REJECTED by server, magazine %s",
-["Harpoon tidak ada di tangan maupun di ransel"] = "Harpoon is neither in hand nor in the backpack",
 ["KENA %s, HP %.1f -> %.1f (jarak %.0f)"] = "HIT %s, HP %.1f -> %.1f (range %.0f)",
 ["Keadaan Anti AFK"] = "Anti AFK State",
 ["Keadaan Bahan"] = "Material State",
@@ -8133,7 +8221,6 @@ AUX.EN = {
 ["tidak ada crate yang bisa dikurangi, pad dikosongkan"] = "no crate on the pad can be removed, clearing the pad",
 ["kelebihan %d kg, menurunkan crate"] = "%d kg over, taking a crate off",
 ["keluar lewat portal"] = "leaving through the portal",
-["kembali ke depan lonceng"] = "back in front of the bell",
 ["kotak "] = "box ",
 ["kotak %s nomor %d dari %d"] = "box %s number %d of %d",
 ["kotak ini tidak punya pendeteksi, lewat kursor"] = "this box has no detector, using the cursor",
@@ -8207,6 +8294,13 @@ AUX.EN = {
 ["tas 0, grinder 0, campfire 0"] = "sack 0, grinder 0, campfire 0",
 ["tas jarak jauh ditolak server, mendatangi satu per satu"] = "the server rejected the ranged sack, going one by one",
 ["tas kosong di pintu ke-%d, mengambil drum lagi"] = "sack empty at door %d, fetching another drum",
+["pegang Harpoon dulu, selama tidak dipegang tidak ada yang terkirim"] = "hold the Harpoon first, nothing is sent while it is not held",
+["harpoon tidak dipegang, pengiriman dijeda"] = "harpoon not held, delivery paused",
+["belum ada barang untuk menguji titik jatuh"] = "no item yet to test the drop point",
+["titik jatuh tidak terukur, berdiri di mulut mesin dulu"] = "drop point could not be measured, standing at the machine mouth for now",
+["uji titik jatuh: barang mendarat %d stud dari mulut mesin"] = "drop point test: the item landed %d studs from the machine mouth",
+["berdiri di depan mesin dipakai"] = "standing in front of the machine is in use",
+["berdiri di depan meleset, kembali berdiri di mulut mesin"] = "standing in front missed, back to standing at the machine mouth",
 ["tas tidak ada di tangan maupun di ransel"] = "the sack is neither in hand nor in the backpack",
 ["HUD tempur melayang dibubarkan, isinya pindah ke kartu Tempur di tab Main"] =
 "the floating combat HUD is gone, its readout moved to the Combat card in Main",
@@ -8236,6 +8330,9 @@ AUX.EN = {
 "the galleon point is recorded per map seed, including while you play by hand",
 ["Tahap Galeon"] = "Galleon Stage",
 ["galeon: petak pemicu boss tersimpan dalam bentuk lama, arah kapal tidak terbaca"] = "galleon: boss trigger tile saved in the old form, the ship's facing could not be read",
+["pulang ke titik awal Anda"] = "back at the spot you started from",
+["jauh dari mesin, isi tas ditahan dulu"] = "away from the machine, the sack is held for now",
+["keluar langsung berhasil, sudah di titik pulang"] = "the direct exit worked, already at the return point",
 ["pulang ke api unggun"] = "heading home to the campfire",
 ["keluar langsung ditolak, memakai portal"] = "direct exit refused, using the portal",
 ["keluar langsung berhasil, sudah di api unggun"] = "direct exit worked, already at the campfire",
@@ -8274,6 +8371,8 @@ AUX.EN = {
 "ship readable in the same place, heading up",
 ["kapal sudah lahir tapi masih di luar jangkauan, mendekat"] =
 "the ship has spawned but is still out of range, closing in",
+["menunggu kabar galeon tenggelam"] = "waiting for word that the galleon sank",
+["masih di dalam galeon, keluar dulu"] = "still inside the galleon, getting out first",
 ["kapal tenggelam, siap membunyikan lonceng lagi"] =
 "ship sunk, ready to ring the bell again",
 ["kapal belum terbaca dari sini, mendekat dulu"] =
