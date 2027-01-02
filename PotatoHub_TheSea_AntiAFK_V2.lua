@@ -44,7 +44,7 @@ WADAH.nama = "gagal"
 WADAH.calon = #calon
 return nil
 end
-local VERSI = "2.21.0"
+local VERSI = "2.22.0"
 local UBAHAN = {
 "Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan",
 "Perbaikan: kapal yang hilang dari panel karena jauh tidak lagi dikira tenggelam",
@@ -4249,6 +4249,21 @@ GAL.bersih(pos, 220, 4, "musuh geladak")
 task.wait(1)
 pr = prt and prt:FindFirstChildWhichIsA("ProximityPrompt", true)
 end
+do
+local dlm = GAL.dalam()
+local keluarP = dlm and dlm:FindFirstChild("ExitPortal")
+local titikDalam = GAL.titik(keluarP) or GAL.titik(dlm)
+if titikDalam then
+GAL.kata("mencoba masuk langsung tanpa portal")
+GAL.ke(titikDalam, 6)
+task.wait(1.5)
+if GAL.diDalam() then
+GAL.kata("masuk langsung berhasil")
+return true
+end
+GAL.kata("masuk langsung ditolak, memakai portal")
+end
+end
 GAL.kata("masuk lewat portal")
 for _ = 1, 6 do
 if not GAL.on then return false end
@@ -4585,12 +4600,12 @@ end
 return nil
 end
 GAL.BUKU_MAX = 10
-function GAL.bukuBaca()
+function GAL.bukuBacaDari(berkas)
 if not (typeof(readfile) == "function" and typeof(isfile) == "function") then
 return {}
 end
 local ok, isi = pcall(function()
-if isfile(GAL.BERKAS_KAPAL) then return readfile(GAL.BERKAS_KAPAL) end
+if isfile(berkas) then return readfile(berkas) end
 return nil
 end)
 if not (ok and isi) then return {} end
@@ -4609,8 +4624,11 @@ end
 end
 return out
 end
-function GAL.bukuTulis(daftar)
-if typeof(writefile) ~= "function" then return end
+function GAL.bukuBaca()
+return GAL.bukuBacaDari(GAL.BERKAS_KAPAL)
+end
+function GAL.bukuTulisKe(berkas, daftar)
+if typeof(writefile) ~= "function" then return false end
 local baris = {}
 for i, e in ipairs(daftar) do
 if i > GAL.BUKU_MAX then break end
@@ -4622,8 +4640,36 @@ if typeof(isfolder) == "function" and typeof(makefolder) == "function"
 and not isfolder("ArchHub") then
 makefolder("ArchHub")
 end
-writefile(GAL.BERKAS_KAPAL, table.concat(baris, "\n"))
+writefile(berkas, table.concat(baris, "\n"))
 end)
+return true
+end
+function GAL.bukuTulis(daftar)
+return GAL.bukuTulisKe(GAL.BERKAS_KAPAL, daftar)
+end
+function GAL.simpanBoss()
+if not GAL.geserBoss then return false end
+local kunci = GAL.seed() or ""
+local baru = { { kunci = kunci, pos = GAL.geserBoss } }
+for _, e in ipairs(GAL.bukuBacaDari(GAL.BERKAS)) do
+if e.kunci ~= kunci then baru[#baru+1] = e end
+end
+return GAL.bukuTulisKe(GAL.BERKAS, baru) == true
+end
+function GAL.muatBoss()
+local daftar = GAL.bukuBacaDari(GAL.BERKAS)
+local kunci = GAL.seed() or ""
+for _, e in ipairs(daftar) do
+if e.kunci == kunci then
+GAL.geserBoss = e.pos
+return e.pos
+end
+end
+if daftar[1] then
+GAL.geserBoss = daftar[1].pos
+return daftar[1].pos
+end
+return nil
 end
 GAL.SAMA = 200
 function GAL.simpanKapal(pos)
@@ -4700,8 +4746,11 @@ say("galeon: berdirilah di dalam galeon dulu")
 return false
 end
 GAL.geserBoss = hp.Position - pangkal
-GAL.simpanBoss()
-say("galeon: petak pemicu boss direkam")
+if GAL.simpanBoss() then
+say("galeon: petak pemicu boss direkam dan tersimpan")
+else
+say("galeon: petak pemicu boss direkam untuk sesi ini, berkas tidak bisa ditulis")
+end
 return true
 end
 function GAL.titikBoss()
@@ -4758,7 +4807,29 @@ end
 end
 return true
 end
+function GAL.keApi()
+local api = titikAntar("bonfire")
+if not api then return false end
+GAL.ke(api, 2)
+GAL.kata("pulang ke api unggun")
+return true
+end
 function GAL.tahapKeluar()
+if not GAL.diDalam() then
+GAL.keApi()
+return true
+end
+local api = titikAntar("bonfire")
+if api then
+GAL.kata("mencoba keluar langsung tanpa portal")
+GAL.ke(api, 2)
+task.wait(1.5)
+if not GAL.diDalam() then
+GAL.kata("keluar langsung berhasil, sudah di api unggun")
+return true
+end
+GAL.kata("keluar langsung ditolak, memakai portal")
+end
 local d = GAL.dalam()
 local ex = d and d:FindFirstChild("ExitPortal")
 local pos = GAL.titik(ex)
@@ -4769,13 +4840,18 @@ end
 GAL.kata("keluar lewat portal")
 for _ = 1, 8 do
 if not GAL.on then return false end
-if not GAL.diDalam() then return true end
+if not GAL.diDalam() then
+GAL.keApi()
+return true
+end
 GAL.ke(pos, 6)
 task.wait(0.6)
 GAL.tekan(ex:FindFirstChildWhichIsA("ProximityPrompt", true))
 task.wait(1.2)
 end
-return not GAL.diDalam()
+if GAL.diDalam() then return false end
+GAL.keApi()
+return true
 end
 function GAL.rekamTitik()
 local b = GAL.lonceng()
@@ -7861,6 +7937,15 @@ AUX.EN = {
 ["Titik galeon dicatat per seed peta, termasuk saat Anda main dengan tangan"] =
 "the galleon point is recorded per map seed, including while you play by hand",
 ["Tahap Galeon"] = "Galleon Stage",
+["pulang ke api unggun"] = "heading home to the campfire",
+["keluar langsung ditolak, memakai portal"] = "direct exit refused, using the portal",
+["keluar langsung berhasil, sudah di api unggun"] = "direct exit worked, already at the campfire",
+["mencoba keluar langsung tanpa portal"] = "trying to leave directly without the portal",
+["masuk langsung ditolak, memakai portal"] = "direct entry refused, using the portal",
+["masuk langsung berhasil"] = "direct entry worked",
+["mencoba masuk langsung tanpa portal"] = "trying to enter directly without the portal",
+["galeon: petak pemicu boss direkam untuk sesi ini, berkas tidak bisa ditulis"] = "galleon: boss trigger tile recorded for this session only, the file could not be written",
+["galeon: petak pemicu boss direkam dan tersimpan"] = "galleon: boss trigger tile recorded and saved",
 ["denah dungeon terukur"] = "dungeon layout measured",
 ["pintu acuan dungeon tidak terbaca, berhenti"] = "dungeon reference doors never loaded, stopping",
 ["menunggu pintu acuan dungeon terbaca"] = "waiting for the dungeon reference doors to load",
